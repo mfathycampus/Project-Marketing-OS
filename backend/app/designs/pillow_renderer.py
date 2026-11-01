@@ -84,7 +84,7 @@ def _rgb(color: str, fallback: str) -> tuple[int, int, int]:
 
 
 def _paste_media(canvas: Image.Image, path: str, box: tuple[int, int, int, int], radius: int = 24,
-                 focus: tuple[float, float] | None = None) -> None:
+                 focus: tuple[float, float] | None = None, scrim: bool = True) -> None:
     """Crop a library image to a stable card without failing the design if it is unavailable."""
     if not path or not Path(path).is_file():
         return
@@ -92,9 +92,31 @@ def _paste_media(canvas: Image.Image, path: str, box: tuple[int, int, int, int],
         with Image.open(path) as source:
             image = ImageOps.fit(source.convert("RGB"), (box[2] - box[0], box[3] - box[1]),
                                  method=Image.Resampling.LANCZOS, centering=focus or (0.5, 0.5))
+        if scrim:
+            overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+            od = ImageDraw.Draw(overlay)
+            for y in range(image.height):
+                alpha = int(115 * max(0.0, min(1.0, (y / max(1, image.height) - 0.35) / 0.65)))
+                od.line((0, y, image.width, y), fill=(0, 0, 0, alpha))
+            image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
         mask = Image.new("L", image.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, image.width, image.height), radius=radius, fill=255)
         canvas.paste(image, (box[0], box[1]), mask)
+    except (OSError, ValueError):
+        return
+
+
+def _paste_logo(canvas: Image.Image, path: str, position: str, scale: float = 1.0) -> None:
+    if not path or not Path(path).is_file():
+        return
+    try:
+        with Image.open(path) as source:
+            logo = source.convert("RGBA")
+            logo.thumbnail((int(170 * scale), int(90 * scale)), Image.Resampling.LANCZOS)
+        pad = max(24, int(42 * scale))
+        x = pad if position.endswith("left") else canvas.width - pad - logo.width
+        y = pad if position.startswith("top") else canvas.height - pad - logo.height
+        canvas.paste(logo, (x, y), logo)
     except (OSError, ValueError):
         return
 
@@ -281,6 +303,7 @@ class PillowRenderer:
             groups.append([Block(v["cta"], 52, True, primary, line_height=1.2, pill=white, pad=(22, 64))])
             _space_between(c, groups, 90, h - 90)
 
+        _paste_logo(img, req.logo, req.logo_position, min(w, h) / 1080)
         buf = io.BytesIO()
         img.save(buf, "PNG", optimize=True)
         return DesignResult(png=buf.getvalue(), width=w, height=h)
@@ -349,6 +372,7 @@ class PillowRenderer:
             groups.append([Block(v["cta"], body_size + 4, True, primary, pill=white, pad=(16, 34))])
             _space_between(c, groups, int(h * (.42 if vertical else .16)), h - margin)
 
+        _paste_logo(img, req.logo, req.logo_position, scale)
         buf = io.BytesIO(); img.save(buf, "PNG", optimize=True)
         return DesignResult(png=buf.getvalue(), width=w, height=h)
 

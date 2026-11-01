@@ -21,6 +21,13 @@ def render_html(req: DesignRequest) -> str:
     image_position = "50% 50%"
     if req.image_focus:
         image_position = f"{req.image_focus[0] * 100:.1f}% {req.image_focus[1] * 100:.1f}%"
+    logo_src, logo_style = "", "display:none;"
+    if req.logo and os.path.isfile(req.logo):
+        mime = mimetypes.guess_type(req.logo)[0] or "image/png"
+        logo_src = f"data:{mime};base64," + base64.b64encode(Path(req.logo).read_bytes()).decode("ascii")
+        vertical = "top:28px;" if req.logo_position.startswith("top") else "bottom:28px;"
+        horizontal = "left:28px;" if req.logo_position.endswith("left") else "right:28px;"
+        logo_style = f"display:block;position:absolute;{vertical}{horizontal}max-width:170px;max-height:90px;object-fit:contain;z-index:4;"
     if req.image_path and os.path.isfile(req.image_path):
         raw_image = Path(req.image_path).read_bytes()
         mime = mimetypes.guess_type(req.image_path)[0] or "image/png"
@@ -35,6 +42,7 @@ def render_html(req: DesignRequest) -> str:
         AFTER=escape(req.values.get("after", "")), STEP_1=escape(req.values.get("step_1", "")),
         STEP_2=escape(req.values.get("step_2", "")), STEP_3=escape(req.values.get("step_3", "")),
         IMAGE_SRC=image_src, IMAGE_STYLE=image_style, IMAGE_POSITION=image_position,
+        LOGO_SRC=logo_src, LOGO_STYLE=logo_style,
     )
     return Template(raw).safe_substitute(ctx)
 

@@ -484,7 +484,7 @@ function BrandBrain({ pid }) {
   const [prod, setProd] = useState({ name: "", price: "", description: "", features: "" });
   const [rule, setRule] = useState({ kind: "forbidden_word", text: "" });
   const [media] = useFetch("/media");
-  useEffect(() => { if (bb) { setBrand(bb.brand || { name: "", description: "", mission: "", tone: "", language: "ar", dialect: "", primary_color: "#0F766E", secondary_color: "#F59E0B" }); setAud(bb.audience || { demographics: "", interests: [], pain_points: [], goals: [] }); } }, [bb && bb.products.length, bb && bb.rules.length, bb === null]);
+  useEffect(() => { if (bb) { setBrand(bb.brand || { name: "", description: "", mission: "", tone: "", language: "ar", dialect: "", primary_color: "#0F766E", secondary_color: "#F59E0B", logo_position: "top_right" }); setAud(bb.audience || { demographics: "", interests: [], pain_points: [], goals: [] }); } }, [bb && bb.products.length, bb && bb.rules.length, bb === null]);
   if (!bb || !brand || !aud) return html`<${Busy} text="تحميل..." />`;
   const split = (s) => s.split(/[،,\n]/).map((x) => x.trim()).filter(Boolean);
   const saveBrand = async (e) => { e.preventDefault(); await api(`/projects/${pid}/brand`, { method: "PUT", body: brand }); await api(`/projects/${pid}/audience`, { method: "PUT", body: aud }); reload(); };
@@ -501,6 +501,8 @@ function BrandBrain({ pid }) {
         <div class="field" style="max-width:120px"><label>اللون الأساسي</label><input type="color" value=${brand.primary_color} onInput=${(e) => B("primary_color", e.target.value)} /></div>
         <div class="field" style="max-width:120px"><label>اللون الثانوي</label><input type="color" value=${brand.secondary_color} onInput=${(e) => B("secondary_color", e.target.value)} /></div>
         <${LogoPicker} value=${brand.logo_media_id} media=${media} onChange=${(v) => B("logo_media_id", v)} />
+        <div class="field" style="flex:0 0 180px"><label>موضع الشعار في المنشور</label><select value=${brand.logo_position || "top_right"} onChange=${(e) => B("logo_position", e.target.value)}>
+          <option value="top_right">أعلى اليمين</option><option value="top_left">أعلى اليسار</option><option value="bottom_right">أسفل اليمين</option><option value="bottom_left">أسفل اليسار</option></select></div>
         <div class="field" style="flex:0 0 180px"><label>الموقع (للبطاقة الختامية)</label><input dir="ltr" value=${brand.website || ""} onInput=${(e) => B("website", e.target.value)} placeholder="maeen.app" /></div>
         <div class="field" style="flex:0 0 200px"><label>العرض (اختياري)</label><input value=${brand.offer || ""} onInput=${(e) => B("offer", e.target.value)} placeholder="جرّب مجانًا 7 أيام" /></div>
         <div class="field" style="flex:0 0 180px"><label>قالب الفيديو</label><select value=${brand.video_style || "modern"} onChange=${(e) => B("video_style", e.target.value)}>

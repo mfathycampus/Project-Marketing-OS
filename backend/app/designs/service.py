@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.content.service import move
 from app.content.state_machine import ContentStatus as S
 from app.designs.provider import DesignProvider, DesignRequest
+from app.designs.assets import choose_best_image
 from app.designs.registry import REGISTRY, DesignSpecError, build_values
 from app.models import ContentItem, DesignAsset, DesignJob, Project, VideoAsset
 from app.storage.local import LocalStorage
@@ -51,7 +52,19 @@ class DesignService:
         project = self.session.get(Project, item.project_id)
         brand = project.brand_profile
         template_key = item.design.get("template_key", "")
-        values = build_values(template_key, item.headline, item.cta, item.design.get("fields", {}))
+        fields = {**(item.design.get("fields", {}) or {})}
+        image_media_id = fields.get("image_media_id")
+        if not image_media_id:
+            candidate = choose_best_image(
+                get_library().list(),
+                " ".join([item.headline, item.caption, str(fields.get("description", ""))]),
+                template_key,
+            )
+            if candidate:
+                image_media_id = candidate["id"]
+                fields["image_media_id"] = image_media_id
+                item.design = {**item.design, "fields": fields, "image_selection": "automatic"}
+        values = build_values(template_key, item.headline, item.cta, fields)
         image_media_id = item.design.get("fields", {}).get("image_media_id")
         req = DesignRequest(
             template_key=template_key,
@@ -60,6 +73,7 @@ class DesignService:
             secondary_color=brand.secondary_color if brand else "#F59E0B",
             brand_name=brand.name if brand else project.name,
             logo=get_library().resolve(getattr(brand, "logo_media_id", None)) or "",
+            logo_position=getattr(brand, "logo_position", "top_right") or "top_right",
             video_style=getattr(brand, "video_style", None) or "modern",
             website=getattr(brand, "website", "") or "",
             offer=getattr(brand, "offer", "") or "",

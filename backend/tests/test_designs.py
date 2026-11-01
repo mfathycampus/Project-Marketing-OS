@@ -92,6 +92,24 @@ def test_html_renderer_uses_image_focus_position():
     assert "object-position:20.0% 80.0%" in html
 
 
+def test_best_image_selection_prefers_content_match_and_shape():
+    from app.designs.assets import choose_best_image
+
+    selected = choose_best_image([
+        {"id": "old", "kind": "image", "description": "شعار عام", "filename": "logo.png", "width": 900, "height": 200, "created_at": 2},
+        {"id": "match", "kind": "image", "description": "لقطة شاشة لوحة الحملات", "filename": "campaign.png", "width": 1200, "height": 700, "created_at": 1},
+    ], "تحليل أداء الحملات", "offer_square")
+    assert selected and selected["id"] == "match"
+
+
+def test_html_renderer_places_brand_logo(tmp_path):
+    logo = tmp_path / "logo.png"
+    from PIL import Image
+    Image.new("RGBA", (40, 20), (255, 255, 255, 255)).save(logo)
+    html = render_html(DesignRequest("offer_square", {"headline": "H", "cta": "C"}, logo=str(logo), logo_position="bottom_left"))
+    assert "bottom:28px;left:28px" in html and "data:image/png;base64" in html
+
+
 def test_service_happy_path_and_idempotency(client, session, item_id, storage):
     provider = StubProvider()
     svc = DesignService(session, provider, storage)
