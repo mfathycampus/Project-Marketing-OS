@@ -16,13 +16,16 @@ from app.api.studio_routes import router as studio_router
 from app.api.media_routes import router as media_router
 from app.api.insights_routes import router as insights_router
 from app.config import settings
+from app.auth import basic_auth_middleware
 from app.designs.worker import DesignWorker
 from app.publishing.worker import PublishingWorker
 from app.migrate import auto_migrate_if_sqlite
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(_: object):
+    if settings.public_base_url and not settings.app_password:
+        raise RuntimeError("APP_PASSWORD is required when PUBLIC_BASE_URL is configured")
     auto_migrate_if_sqlite()
     logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
     workers = [DesignWorker(), PublishingWorker()] if settings.worker_enabled else []
@@ -34,6 +37,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Project Marketing OS", lifespan=lifespan)
+app.middleware("http")(basic_auth_middleware)
 app.include_router(router, prefix="/api/v1")
 app.include_router(design_router, prefix="/api/v1")
 app.include_router(publishing_router, prefix="/api/v1")

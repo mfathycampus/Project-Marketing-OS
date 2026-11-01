@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     ai_provider: str = "anthropic"  # anthropic | fake
     ai_max_output_tokens: int = 16000  # includes thinking tokens
     ai_effort: str = "medium"  # low | medium | high | xhigh | max
+    app_user: str = "admin"
+    app_password: str = ""
 
 
     storage_dir: str = "./var/storage"
@@ -77,7 +79,7 @@ class Settings(BaseSettings):
                 return prefix + (_BACKEND / path).as_posix()
         return v
 
-    @field_validator("encryption_key", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", mode="before")
+    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", mode="before")
     @classmethod
     def _clean_secret(cls, v):
         """Tolerate quotes, stray whitespace and inline '# comments' pasted into .env."""

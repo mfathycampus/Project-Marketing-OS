@@ -14,6 +14,16 @@ from app.ai.provider import FakeProvider
 from app.api.routes import get_llm
 from app.db import Base, get_session
 from app.main import app
+from app.config import settings
+
+
+@pytest.fixture(autouse=True)
+def local_auth_defaults(monkeypatch):
+    """API tests run locally; auth-specific tests override these values explicitly."""
+    monkeypatch.setattr(settings, "app_password", "")
+    monkeypatch.setattr(settings, "public_base_url", "")
+    monkeypatch.setattr(settings, "meta_config_id", "")
+    monkeypatch.setattr(settings, "auto_schedule_on_approval", False)
 
 
 @pytest.fixture(autouse=True)
