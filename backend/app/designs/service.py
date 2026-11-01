@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.content.service import move
 from app.content.state_machine import ContentStatus as S
 from app.designs.provider import DesignProvider, DesignRequest
-from app.designs.assets import choose_best_image
+from app.designs.assets import choose_best_image, looks_like_logo
 from app.designs.registry import REGISTRY, DesignSpecError, build_values
 from app.models import ContentItem, DesignAsset, DesignJob, Project, VideoAsset
 from app.storage.local import LocalStorage
@@ -60,13 +60,23 @@ class DesignService:
             image_media_id = None
             item.design = {**item.design, "fields": fields}
         logo_media_id = getattr(brand, "logo_media_id", None) if brand else None
-        if image_media_id and image_media_id == logo_media_id:
-            fields.pop("image_media_id", None)
-            image_media_id = None
-            item.design = {**item.design, "fields": fields, "image_selection": "automatic_excluded_logo"}
+        logo_path = lib.resolve(logo_media_id) or "" if logo_media_id else ""
+
+        def usable(m: dict) -> bool:  # never the logo, a copy of it, or an icon as the post's picture
+            return m.get("id") != logo_media_id and not looks_like_logo(m, logo_path, lib.resolve(m.get("id")) or "")
+
+        if image_media_id:
+            try:
+                picked = lib.get(image_media_id)
+            except LookupError:
+                picked = None
+            if picked is None or not usable(picked):
+                fields.pop("image_media_id", None)
+                image_media_id = None
+                item.design = {**item.design, "fields": fields, "image_selection": "automatic_excluded_logo"}
         if not image_media_id:
             candidate = choose_best_image(
-                [m for m in lib.list(project_id=pid) if m.get("id") != logo_media_id],
+                [m for m in lib.list(project_id=pid) if usable(m)],
                 " ".join([item.headline, item.caption, str(fields.get("description", ""))]),
                 template_key,
             )

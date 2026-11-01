@@ -6,7 +6,7 @@ libraqm when Pillow has it, otherwise with arabic-reshaper + python-bidi.
 import io
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps, features
@@ -254,30 +254,10 @@ class PillowRenderer:
         white, ink, dark = (255, 255, 255), _rgb(INK, INK), _rgb(DARK, DARK)
         brand = "" if req.logo else (req.brand_name or "")
 
-        if req.template_key == "problem_solution_square":
-            img = Image.new("RGB", (w, h), (245, 247, 245))
-            _paste_media(img, req.image_path, (72, 70, 332, 250), 22)
-            c = _Canvas(img, req.rtl, 72, w - 72)
-            c.paint(Block(brand, 34, True, primary), 70, 1.0)
-            c.paint(Block(extra["eyebrow"], 24, False, _rgb("#62706C", "#62706C"), margin_top=10), 112, 1.0)
-            c.paint(Block(v["headline"], 78, True, ink, line_height=1.18, margin_top=70), 150, 1.0)
-            c.paint(Block(v["description"], 31, False, _rgb("#65726E", "#65726E"), line_height=1.45, margin_top=20), 440, 1.0)
-            c.paint(Block("قبل\n" + extra["before"], 29, True, _rgb("#4E5D58", "#4E5D58"), line_height=1.35, pill=_rgb("#E7EBE9", "#E7EBE9"), pad=(24, 22)), 590, .8)
-            c.paint(Block("بعد\n" + extra["after"], 29, True, white, line_height=1.35, pill=primary, pad=(24, 22)), 785, .8)
-            c.paint(Block(v["cta"], 31, True, ink, pill=secondary, pad=(18, 30), align="center"), 930, .9)
-            c.paint(Block(extra["footer"], 21, False, _rgb("#6A7772", "#6A7772")), 1000, 1.0)
-        elif req.template_key == "steps_square":
-            img = Image.new("RGB", (w, h), primary)
-            _paste_media(img, req.image_path, (72, 70, 312, 220), 20)
-            c = _Canvas(img, req.rtl, 72, w - 72)
-            c.paint(Block(brand, 34, True, white), 70, 1.0)
-            c.paint(Block(extra["eyebrow"], 24, False, (214, 231, 227), margin_top=10), 112, 1.0)
-            c.paint(Block(v["headline"], 76, True, white, line_height=1.18, margin_top=66), 150, 1.0)
-            for i, key in enumerate(("step_1", "step_2", "step_3")):
-                c.paint(Block(f"{i + 1}  {extra[key]}", 29, True, white, line_height=1.3, pill=(*secondary, 230), pad=(18, 24)), 430 + i * 145, .86)
-            c.paint(Block(v["cta"], 30, True, primary, pill=white, pad=(17, 30), align="center"), 900, .9)
-            c.paint(Block(extra["footer"], 21, False, (214, 231, 227)), 985, 1.0)
-        elif req.template_key == "quote_square":
+        if req.template_key in ("problem_solution_square", "steps_square"):
+            # same top-to-bottom flow as the platform variants, so text never runs into the picture
+            return self.render_platform(replace(req, output_size=(w, h), with_cta=True))
+        if req.template_key == "quote_square":
             img = Image.new("RGB", (w, h), _rgb(PAPER, PAPER))
             c = _Canvas(img, req.rtl, 100, w - 100)
             blocks = [
@@ -323,7 +303,11 @@ class PillowRenderer:
         return DesignResult(png=buf.getvalue(), width=w, height=h)
 
     def render_platform(self, req: DesignRequest) -> DesignResult:
-        """Responsive social composition: layout changes with the target canvas, not only crop."""
+        """Responsive social composition: layout changes with the target canvas, not only crop.
+
+        Laid out top to bottom so nothing overlaps: logo corner -> header (brand/eyebrow) -> image ->
+        content. Each block starts where the previous one really ends (a two-line headline pushes the
+        description down), and the content shrinks until it fits above the bottom margin."""
         w, h = req.output_size or (1080, 1080)
         v = {k: (req.values.get(k) or "").strip() for k in ("headline", "price", "description", "cta")}
         extra = {k: (req.values.get(k) or "").strip() for k in ("eyebrow", "before", "after", "step_1", "step_2", "step_3", "footer")}
@@ -334,60 +318,98 @@ class PillowRenderer:
         wide = w > h * 1.35
         margin = max(48, int(min(w, h) * (0.07 if not wide else 0.055)))
         scale = min(w, h) / 1080
-        img = _gradient(w, h, primary, dark, diagonal=not vertical)
-        c = _Canvas(img, req.rtl, margin, w - margin)
-        image_box = None
-        if req.image_path:
-            if vertical:
-                image_box = (margin, int(h * .08), w - margin, int(h * .34))
-            elif wide:
-                image_box = (margin, margin, int(w * .35), h - margin)
-            else:
-                image_box = (margin, margin, margin + int(min(w, h) * .28), margin + int(min(w, h) * .28))
-            _paste_media(img, req.image_path, image_box, max(18, int(24 * scale)), req.image_focus)
-
-        title_size = max(42, int((82 if vertical else 76 if wide else 92) * scale))
+        title_size = max(42, int((82 if vertical else 76 if wide else 88) * scale))
         body_size = max(24, int((34 if vertical else 30) * scale))
         small = max(18, int(24 * scale))
-        if req.template_key == "steps_square":
-            bg = Image.new("RGB", (w, h), primary)
-            img = bg
-            c = _Canvas(img, req.rtl, margin, w - margin)
-            if image_box:
-                _paste_media(img, req.image_path, image_box, max(18, int(20 * scale)), req.image_focus)
-            c.paint(Block(brand, small + 8, True, white), margin, 1.0)
-            c.paint(Block(extra["eyebrow"], small, False, (214, 231, 227), margin_top=8), margin + small + 12, 1.0)
-            top = int(h * (.22 if vertical else .20))
-            c.paint(Block(v["headline"], title_size, True, white, line_height=1.18), top, 1.0)
-            step_top = int(h * (.46 if vertical else .50))
-            gap = max(10, int(h * (.025 if vertical else .035)))
-            for i, key in enumerate(("step_1", "step_2", "step_3")):
-                c.paint(Block(f"{i + 1}  {extra[key]}", body_size, True, white, line_height=1.25,
-                              pill=(*secondary, 230), pad=(max(14, int(18 * scale)), max(18, int(24 * scale)))),
-                        step_top + i * (int(h * (.105 if vertical else .14)) + gap), .9)
-        elif req.template_key == "problem_solution_square":
+        gap = max(16, int(28 * scale))
+        key = req.template_key
+
+        if key == "steps_square":
+            img = Image.new("RGB", (w, h), primary)
+            text, muted = white, (214, 231, 227)
+        elif key == "problem_solution_square":
             img = Image.new("RGB", (w, h), (245, 247, 245))
-            c = _Canvas(img, req.rtl, margin, w - margin)
-            if image_box:
-                _paste_media(img, req.image_path, image_box, max(18, int(22 * scale)), req.image_focus)
-            c.paint(Block(brand, small + 6, True, primary), margin, 1.0)
-            c.paint(Block(extra["eyebrow"], small, False, _rgb("#62706C", "#62706C"), margin_top=8), margin + small + 12, 1.0)
-            top = int(h * (.22 if vertical else .24))
-            c.paint(Block(v["headline"], title_size, True, ink, line_height=1.18), top, 1.0)
-            c.paint(Block(v["description"], body_size, False, _rgb("#65726E", "#65726E"), line_height=1.4, margin_top=18), top + int(h * .16), 1.0)
-            box_y = int(h * (.55 if vertical else .58)); box_gap = max(12, int(w * .018))
-            c.paint(Block("قبل\n" + extra["before"], body_size, True, _rgb("#4E5D58", "#4E5D58"), line_height=1.3, pill=_rgb("#E7EBE9", "#E7EBE9"), pad=(18, 20)), box_y, .82)
-            c.paint(Block("بعد\n" + extra["after"], body_size, True, white, line_height=1.3, pill=primary, pad=(18, 20)), box_y + int(h * .15), .82)
+            text, muted = ink, _rgb("#62706C", "#62706C")
         else:
-            groups = [[Block(brand, max(26, int(40 * scale)), alpha=.85)],
-                      [Block(v["headline"], title_size, True, white, line_height=1.2),
+            img = _gradient(w, h, primary, dark, diagonal=not vertical)
+            text, muted = white, (226, 236, 233)
+
+        # space the logo occupies (same numbers as _paste_logo)
+        logo_on = bool(req.logo and Path(req.logo).is_file())
+        logo_pos = req.logo_position or "top_right"
+        logo_band = max(24, int(42 * scale)) + int(90 * scale) + int(14 * scale)
+        top = logo_band if logo_on and logo_pos.startswith("top") else margin
+        bottom = h - (logo_band if logo_on and logo_pos.startswith("bottom") else margin)
+
+        header = [Block(brand, small + 8, True, primary if key == "problem_solution_square" else text)]
+        if key in ("steps_square", "problem_solution_square"):
+            header.append(Block(extra["eyebrow"], small, False, muted, margin_top=6))
+
+        has_image = bool(req.image_path and Path(req.image_path).is_file())
+        left, right = margin, w - margin
+        hdr_left, hdr_right, hdr_top = left, right, top
+        image_box = None
+        if has_image:
+            radius = max(18, int(22 * scale))
+            if wide:  # image column on the side away from the text
+                image_box = (margin, margin, int(w * .35), h - margin)
+                left = hdr_left = image_box[2] + gap
+            elif vertical:  # full-width band under the header
+                hh = sum(_Canvas(img, req.rtl, left, right).height(b, 1.0) for b in header)
+                itop = top + (hh + gap if hh else 0)
+                image_box = (margin, itop, w - margin, itop + int(h * .24))
+            else:  # square-ish: a card in the top corner opposite the logo
+                side = int(min(w, h) * .26)
+                on_left = not logo_pos.endswith("left")
+                x0 = margin if on_left else w - margin - side
+                image_box = (x0, margin, x0 + side, margin + side)
+                if on_left:
+                    hdr_left = image_box[2] + gap
+                else:
+                    hdr_right = image_box[0] - gap
+                hdr_top = margin if not (logo_on and logo_pos.startswith("top")) else top
+            _paste_media(img, req.image_path, image_box, radius, req.image_focus)
+
+        hc = _Canvas(img, req.rtl, hdr_left, hdr_right)
+        y = hdr_top
+        for b in header:
+            hc.paint(b, int(y), 1.0)
+            y += hc.height(b, 1.0)
+        content_top = int(y) + (gap if y > hdr_top else 0)
+        if image_box and not wide:
+            content_top = max(content_top, image_box[3] + gap)
+        content_top = max(content_top, top)
+
+        c = _Canvas(img, req.rtl, left, right)
+        pill_size = max(20, int(body_size * .9))
+        pad = (max(14, int(18 * scale)), max(18, int(24 * scale)))
+        if key == "steps_square":
+            steps = [Block(f"{i + 1}  {extra[k]}", pill_size, True, white, line_height=1.25, pill=(*secondary, 230),
+                           pad=pad, margin_top=0 if i == 0 else int(16 * scale))
+                     for i, k in enumerate(("step_1", "step_2", "step_3"))]
+            groups = [[Block(v["headline"], title_size, True, white, line_height=1.18)], steps]
+            if req.with_cta and v["cta"]:
+                groups.append([Block(v["cta"], body_size + 2, True, primary, pill=white, pad=(16, 34))])
+        elif key == "problem_solution_square":
+            groups = [
+                [Block(v["headline"], title_size, True, ink, line_height=1.18),
+                 Block(v["description"], body_size, False, _rgb("#65726E", "#65726E"), line_height=1.4, margin_top=18)],
+                [Block("قبل\n" + extra["before"], pill_size, True, _rgb("#4E5D58", "#4E5D58"), line_height=1.3,
+                       pill=_rgb("#E7EBE9", "#E7EBE9"), pad=pad),
+                 Block("بعد\n" + extra["after"], pill_size, True, white, line_height=1.3, pill=primary, pad=pad,
+                       margin_top=int(16 * scale))],
+            ]
+            if req.with_cta and v["cta"]:
+                groups.append([Block(v["cta"], body_size + 2, True, ink, pill=secondary, pad=(16, 34))])
+        else:
+            groups = [[Block(v["headline"], title_size, True, white, line_height=1.2),
                        Block(v["description"], body_size, alpha=.9, line_height=1.4, margin_top=18)]]
             if v["price"]:
                 groups.append([Block(v["price"], max(42, int(76 * scale)), True, ink, pill=secondary, pad=(10, 34), radius=20)])
             groups.append([Block(v["cta"], body_size + 4, True, primary, pill=white, pad=(16, 34))])
-            _space_between(c, groups, int(h * (.42 if vertical else .16)), h - margin)
+        _space_between(c, groups, content_top, bottom)
 
-        _paste_logo(img, req.logo, req.logo_position, scale)
+        _paste_logo(img, req.logo, logo_pos, scale)
         buf = io.BytesIO(); img.save(buf, "PNG", optimize=True)
         return DesignResult(png=buf.getvalue(), width=w, height=h)
 
