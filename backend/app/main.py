@@ -1,13 +1,76 @@
+import logging
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.design_routes import router as design_router
+from app.api.linkedin_routes import router as linkedin_router
+from app.api.meta_routes import router as meta_router
+from app.api.publishing_routes import router as publishing_router
 from app.api.routes import router
+from app.api.studio_routes import router as studio_router
+from app.api.media_routes import router as media_router
+from app.api.insights_routes import router as insights_router
+from app import heartbeat
+from app.config import settings
+from app.auth import basic_auth_middleware
+from app.ai.worker import CampaignWorker
+from app.designs.worker import DesignWorker
+from app.publishing.worker import InsightsWorker, PublishingWorker
+from app.migrate import auto_migrate_if_sqlite
 
-app = FastAPI(title="Project Marketing OS")
+
+@asynccontextmanager
+async def lifespan(_: object):
+    if settings.public_base_url and not settings.app_password:
+        raise RuntimeError("APP_PASSWORD is required when PUBLIC_BASE_URL is configured")
+    auto_migrate_if_sqlite()
+    logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
+    workers = [DesignWorker(), PublishingWorker(), InsightsWorker(), CampaignWorker()] if settings.worker_enabled else []
+    for w in workers:
+        w.start()
+    yield
+    for w in workers:
+        w.stop()
+
+
+app = FastAPI(title="Project Marketing OS", lifespan=lifespan)
+app.middleware("http")(basic_auth_middleware)
 app.include_router(router, prefix="/api/v1")
 app.include_router(design_router, prefix="/api/v1")
+app.include_router(publishing_router, prefix="/api/v1")
+app.include_router(meta_router, prefix="/api/v1")
+app.include_router(linkedin_router, prefix="/api/v1")
+app.include_router(studio_router, prefix="/api/v1")
+app.include_router(media_router, prefix="/api/v1")
+app.include_router(insights_router, prefix="/api/v1")
 
 
 @app.get("/health")
 def health():
+    """Liveness only (used by the public-URL check). Worker state is in /health/ready."""
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def ready():
+    """503 when a background worker died or stopped beating, so a stalled scheduler is visible."""
+    workers = heartbeat.snapshot()
+    expected = settings.worker_enabled
+    ok = all(w["ok"] for w in workers.values()) and (bool(workers) or not expected)
+    body = {"status": "ok" if ok else "degraded", "workers": workers}
+    return body if ok else JSONResponse(status_code=503, content=body)
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/ui/")
+
+
+_WEB = Path(__file__).resolve().parents[2] / "frontend"
+if _WEB.exists():
+    app.mount("/ui", StaticFiles(directory=_WEB, html=True), name="ui")

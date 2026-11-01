@@ -11,6 +11,15 @@ class DesignRequest:
     brand_name: str = ""
     rtl: bool = True
     idempotency_key: str = ""
+    logo: str = ""  # path of the brand logo (used by videos)
+    logo_position: str = "top_right"  # top_left | top_right | bottom_left | bottom_right
+    video_style: str = "modern"  # brand's ready-made video look
+    website: str = ""  # brand link for the video end card
+    offer: str = ""
+    image_path: str = ""  # optional media-library image used by social templates
+    image_focus: tuple[float, float] | None = None  # normalized x/y focus for smart cropping
+    platform: str = ""  # target social platform for responsive layout
+    output_size: tuple[int, int] | None = None  # concrete platform canvas size
 
 
 @dataclass

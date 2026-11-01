@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04  # pinned: ubuntu-latest moves to a new image and drops packages without notice
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      AI_PROVIDER: fake
+      DATABASE_URL: sqlite:///./ci.db
+      WORKER_ENABLED: "false"
+      AUTO_SCHEDULE_ON_APPROVAL: "false"
+      APP_PASSWORD: ""
+      REQUIRE_CHROMIUM: "1"  # the real HTML renderer must be tested here, never skipped
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/requirements.lock
+      - name: Install Arabic-capable fonts (the Pillow renderer needs a real TrueType font)
+        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-dejavu-core fonts-noto-core
+      - name: Install backend (pinned versions)
+        run: |
+          python -m pip install -r requirements.lock
+          python -m pip install -e ".[dev]"
+      - name: Install Chromium for the HTML renderer
+        run: python -m playwright install --with-deps chromium
+      - name: Compile backend
+        run: python -m compileall -q app
+      - name: Run tests
+        run: timeout 900 python -m pytest tests -q -ra --tb=short
+      - name: Check frontend syntax
+        working-directory: .
+        run: node --check frontend/app.js

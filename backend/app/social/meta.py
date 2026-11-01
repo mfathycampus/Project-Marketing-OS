@@ -1,0 +1,395 @@
+"""Meta (Facebook Pages + Instagram) via the Graph API.
+
+Written for an app in *Development mode*: it works for Pages/accounts of people who hold a role in the app,
+without App Review. Endpoints follow Meta's Graph API docs from memory (developers.facebook.com was not reachable
+from the build sandbox), so verify against a real app: `GET /api/v1/meta/status`, then connect and publish one post.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import time
+import uuid
+from urllib.parse import urlencode
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.designs.canva.crypto import decrypt, derive_key, encrypt
+from app.models import SocialConnection
+from app.social.images import instagram_jpeg
+from app.social.provider import PermanentPublishError, PublishPayload, PublishResult
+
+SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts",
+          "instagram_basic", "instagram_content_publish"]
+STATE_TTL_S = 900
+
+
+class MetaError(RuntimeError):
+    def __init__(self, message: str, code: int | None = None):
+        super().__init__(message)
+        self.code = code
+
+
+def _graph(path: str = "") -> str:
+    return f"https://graph.facebook.com/{settings.meta_graph_version}{path}"
+
+
+# ---------- signed OAuth state (survives restarts, no server memory) ----------
+def _sig(data: str) -> str:
+    key = derive_key(settings.encryption_key)
+    return hmac.new(key, data.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def make_state(project_id: uuid.UUID) -> str:
+    body = f"{project_id}.{int(time.time())}"
+    return base64.urlsafe_b64encode(f"{body}.{_sig(body)}".encode()).decode()
+
+
+def read_state(state: str) -> uuid.UUID:
+    try:
+        raw = base64.urlsafe_b64decode(state.encode()).decode()
+        body, sig = raw.rsplit(".", 1)
+        pid, ts = body.split(".")
+        ok = hmac.compare_digest(sig, _sig(body)) and time.time() - int(ts) <= STATE_TTL_S
+        if ok:
+            return uuid.UUID(pid)
+    except Exception:  # noqa: BLE001
+        pass
+    raise MetaError("invalid or expired login state, start the connection again")
+
+
+def login_url(project_id: uuid.UUID) -> str:
+    q = {"client_id": settings.meta_app_id, "redirect_uri": settings.meta_redirect_uri,
+         "state": make_state(project_id), "response_type": "code"}
+    if settings.meta_config_id:
+        q["config_id"] = settings.meta_config_id
+    else:
+        q["scope"] = ",".join(x.strip() for x in settings.meta_scopes.split(",") if x.strip()) or ",".join(SCOPES)
+    return f"https://www.facebook.com/{settings.meta_graph_version}/dialog/oauth?{urlencode(q)}"
+
+
+# ---------- Graph client ----------
+class MetaClient:
+    def __init__(self, http: httpx.Client | None = None):
+        self.http = http or httpx.Client(timeout=60)
+
+    def _call(self, method: str, url: str, **kw) -> dict:
+        r = self.http.request(method, url, **kw)
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        if r.status_code >= 400 or "error" in data:
+            err = data.get("error") if isinstance(data.get("error"), dict) else {}
+            debug = data.get("debug_info") if isinstance(data.get("debug_info"), dict) else {}  # rupload errors
+            raise MetaError(err.get("message") or debug.get("message") or f"HTTP {r.status_code}", err.get("code"))
+        return data
+
+    def exchange_code(self, code: str) -> str:
+        d = self._call("GET", _graph("/oauth/access_token"), params={
+            "client_id": settings.meta_app_id, "client_secret": settings.meta_app_secret,
+            "redirect_uri": settings.meta_redirect_uri, "code": code})
+        d = self._call("GET", _graph("/oauth/access_token"), params={  # short-lived -> long-lived user token
+            "grant_type": "fb_exchange_token", "client_id": settings.meta_app_id,
+            "client_secret": settings.meta_app_secret, "fb_exchange_token": d["access_token"]})
+        return d["access_token"]
+
+    def pages(self, user_token: str) -> list[dict]:
+        """Pages the user manages; page tokens obtained from a long-lived user token do not expire."""
+        d = self._call("GET", _graph("/me/accounts"), params={
+            "fields": "id,name,access_token,instagram_business_account{id,username}", "access_token": user_token})
+        return d.get("data", [])
+
+    def granted_page_ids(self, user_token: str) -> list[str]:
+        """Pages the user selected for this app (granular scopes). Works when /me/accounts comes back empty."""
+        try:
+            d = self._call("GET", _graph("/debug_token"), params={
+                "input_token": user_token, "access_token": f"{settings.meta_app_id}|{settings.meta_app_secret}"})
+        except (MetaError, httpx.HTTPError):
+            return []
+        ids: list[str] = []
+        for g in d.get("data", {}).get("granular_scopes", []):
+            if g.get("scope") in ("pages_show_list", "pages_manage_posts", "pages_read_engagement"):
+                ids += [str(i) for i in g.get("target_ids", [])]
+        return list(dict.fromkeys(ids))
+
+    def page_by_id(self, page_id: str, user_token: str) -> dict | None:
+        try:
+            return self._call("GET", _graph(f"/{page_id}"), params={
+                "fields": "id,name,access_token,instagram_business_account{id,username}", "access_token": user_token})
+        except (MetaError, httpx.HTTPError):
+            return None
+
+    def whoami(self, user_token: str) -> dict:
+        """Account name + granted permissions: explains an empty page list. Never returns tokens."""
+        out = {"name": "", "granted": [], "declined": []}
+        try:
+            out["name"] = self._call("GET", _graph("/me"), params={"fields": "name", "access_token": user_token}).get("name", "")
+            perms = self._call("GET", _graph("/me/permissions"), params={"access_token": user_token}).get("data", [])
+            out["granted"] = [x["permission"] for x in perms if x.get("status") == "granted"]
+            out["declined"] = [x["permission"] for x in perms if x.get("status") != "granted"]
+        except (MetaError, httpx.HTTPError):
+            pass
+        return out
+
+    def post_photo(self, page_id: str, token: str, image: bytes, caption: str) -> dict:
+        return self._call("POST", _graph(f"/{page_id}/photos"), data={"caption": caption, "access_token": token},
+                          files={"source": ("post.png", image, "image/png")})
+
+    def host_image(self, page_id: str, token: str, jpeg: bytes) -> tuple[str, str]:
+        """Upload as an *unpublished* Page photo (not shown on the Page) and return (photo_id, public CDN URL).
+        Lets Instagram fetch the image without exposing this server to the internet."""
+        photo_id = self._call("POST", _graph(f"/{page_id}/photos"),
+                              data={"published": "false", "access_token": token},
+                              files={"source": ("post.jpg", jpeg, "image/jpeg")})["id"]
+        images = self._call("GET", _graph(f"/{photo_id}"),
+                            params={"fields": "images", "access_token": token}).get("images") or []
+        if not images:
+            raise MetaError("facebook did not return a URL for the uploaded image")
+        return photo_id, max(images, key=lambda i: i.get("width", 0))["source"]
+
+    def delete_object(self, object_id: str, token: str) -> None:
+        try:
+            self._call("DELETE", _graph(f"/{object_id}"), params={"access_token": token})
+        except (MetaError, httpx.HTTPError):
+            pass
+
+    def post_text(self, page_id: str, token: str, message: str) -> dict:
+        return self._call("POST", _graph(f"/{page_id}/feed"), data={"message": message, "access_token": token})
+
+    def ig_create(self, ig_id: str, token: str, image_url: str, caption: str) -> str:
+        return self._call("POST", _graph(f"/{ig_id}/media"),
+                          data={"image_url": image_url, "caption": caption, "access_token": token})["id"]
+
+    def post_video(self, page_id: str, token: str, video: bytes, description: str) -> dict:
+        url = f"https://graph-video.facebook.com/{settings.meta_graph_version}/{page_id}/videos"
+        return self._call("POST", url, data={"description": description, "access_token": token},
+                          files={"source": ("video.mp4", video, "video/mp4")}, timeout=600)
+
+    def ig_create_reel(self, ig_id: str, token: str, caption: str, video_url: str | None = None) -> dict:
+        """Reels container. Without video_url it is a resumable upload: send the bytes with ig_upload."""
+        data = {"media_type": "REELS", "caption": caption, "share_to_feed": "true", "access_token": token}
+        if video_url:
+            data["video_url"] = video_url
+        else:
+            data["upload_type"] = "resumable"
+        return self._call("POST", _graph(f"/{ig_id}/media"), data=data)
+
+    def ig_upload(self, container_id: str, token: str, video: bytes, uri: str | None = None) -> None:
+        url = uri or f"https://rupload.facebook.com/ig-api-upload/{settings.meta_graph_version}/{container_id}"
+        self._call("POST", url, content=video, timeout=600, headers={
+            "Authorization": f"OAuth {token}", "offset": "0", "file_size": str(len(video))})
+
+    def ig_status(self, container_id: str, token: str) -> str:
+        return self._call("GET", _graph(f"/{container_id}"),
+                          params={"fields": "status_code", "access_token": token}).get("status_code", "")
+
+    def ig_publish(self, ig_id: str, token: str, container_id: str) -> str:
+        return self._call("POST", _graph(f"/{ig_id}/media_publish"),
+                          data={"creation_id": container_id, "access_token": token})["id"]
+
+    def ig_permalink(self, media_id: str, token: str) -> str | None:
+        try:
+            return self._call("GET", _graph(f"/{media_id}"),
+                              params={"fields": "permalink", "access_token": token}).get("permalink")
+        except MetaError:
+            return None
+
+
+    # ---------- results (the learning loop) ----------
+    def _insights(self, path: str, token: str, mapping: dict[str, str], extra: dict | None = None) -> dict:
+        """{our_name: value} for the metrics Meta returns. Metric names change between API versions and media
+        types, and one unknown name fails the whole request: then each metric is asked for alone."""
+        def parse(data: dict) -> dict:
+            out = {}
+            for row in data.get("data", []):
+                name = row.get("name")
+                val = (row.get("values") or [{}])[0].get("value") if row.get("values") else (row.get("total_value") or {}).get("value")
+                if name in mapping and isinstance(val, (int, float)):
+                    out[mapping[name]] = val
+            return out
+
+        params = {"access_token": token, **(extra or {})}
+        try:
+            return parse(self._call("GET", _graph(path), params={**params, "metric": ",".join(mapping)}))
+        except MetaError as exc:
+            if exc.code in AUTH_CODES or len(mapping) == 1:
+                raise
+        out = {}
+        for name in mapping:
+            try:
+                out |= parse(self._call("GET", _graph(path), params={**params, "metric": name}))
+            except MetaError as exc:
+                if exc.code in AUTH_CODES:
+                    raise
+        return out
+
+    def ig_media_stats(self, media_id: str, token: str) -> dict:
+        d = self._call("GET", _graph(f"/{media_id}"), params={"fields": "like_count,comments_count,media_product_type",
+                                                              "access_token": token})
+        out = {"likes": d.get("like_count"), "comments": d.get("comments_count")}
+        mapping = {"reach": "reach", "saved": "saves", "shares": "shares", "views": "views"}
+        if d.get("media_product_type") == "REELS":
+            mapping["ig_reels_avg_watch_time"] = "avg_watch_ms"
+        return out | self._insights(f"/{media_id}/insights", token, mapping)
+
+    def fb_post_stats(self, post_id: str, token: str) -> dict:
+        d = self._call("GET", _graph(f"/{post_id}"), params={
+            "fields": "shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)", "access_token": token})
+        out = {"likes": ((d.get("reactions") or {}).get("summary") or {}).get("total_count"),
+               "comments": ((d.get("comments") or {}).get("summary") or {}).get("total_count"),
+               "shares": (d.get("shares") or {}).get("count", 0)}
+        try:
+            out |= self._insights(f"/{post_id}/insights", token,
+                                  {"post_impressions_unique": "reach", "post_clicks": "clicks"})
+        except MetaError:
+            pass  # needs read_insights; likes/comments/shares are still worth keeping
+        return out
+
+    def fb_video_stats(self, video_id: str, token: str) -> dict:
+        d = self._call("GET", _graph(f"/{video_id}"), params={
+            "fields": "likes.summary(true).limit(0),comments.summary(true).limit(0)", "access_token": token})
+        out = {"likes": ((d.get("likes") or {}).get("summary") or {}).get("total_count"),
+               "comments": ((d.get("comments") or {}).get("summary") or {}).get("total_count")}
+        try:
+            out |= self._insights(f"/{video_id}/video_insights", token, {
+                "total_video_views": "views", "total_video_impressions_unique": "reach",
+                "total_video_avg_time_watched": "avg_watch_ms", "total_video_complete_views": "complete_views"})
+        except MetaError:
+            pass
+        return out
+
+
+# ---------- provider ----------
+AUTH_CODES = {190, 102, 10, 200}  # expired/invalid token or missing permission
+
+
+class MetaProvider:
+    supports_video = True
+
+    def __init__(self, conn: SocialConnection, session: Session, client: MetaClient | None = None,
+                 ig_wait_s: float = 30.0, video_wait_s: float = 300.0):
+        self.conn, self.session, self.client = conn, session, client or MetaClient()
+        self.ig_wait_s, self.video_wait_s = ig_wait_s, video_wait_s
+        self.name = conn.platform
+
+    def publish(self, payload: PublishPayload) -> PublishResult:
+        token = decrypt(self.conn.token_enc)
+        try:
+            if self.conn.platform == "facebook":
+                return self._facebook(token, payload)
+            return self._instagram(token, payload)
+        except MetaError as exc:
+            if exc.code in AUTH_CODES:
+                self.conn.status = "expired"
+                self.conn.last_error = f"({exc.code}) {exc}"[:500]
+                raise PermanentPublishError(f"يحتاج ربط {self.conn.platform} إلى إعادة ({exc.code}): {exc}") from exc
+            raise
+
+    def _facebook(self, token: str, p: PublishPayload) -> PublishResult:
+        if p.video:
+            vid = self.client.post_video(self.conn.account_id, token, p.video, p.caption).get("id")
+            return PublishResult("published", vid,
+                                 f"https://www.facebook.com/{self.conn.account_id}/videos/{vid}" if vid else None)
+        res = (self.client.post_photo(self.conn.account_id, token, p.image, p.caption) if p.image
+               else self.client.post_text(self.conn.account_id, token, p.caption))
+        post_id = res.get("post_id") or res.get("id")
+        return PublishResult("published", post_id, f"https://www.facebook.com/{post_id}" if post_id else None)
+
+    def _instagram(self, token: str, p: PublishPayload) -> PublishResult:
+        if p.video:
+            return self._instagram_reel(token, p)
+        if not p.image or p.item_id is None:
+            raise PermanentPublishError("إنستغرام يحتاج صورة؛ ولّد التصميم أولًا")
+        hosted = None
+        if settings.public_base_url:
+            url = f"{settings.public_base_url.rstrip('/')}/api/v1/content-items/{p.item_id}/design/image?format=jpeg"
+        else:
+            page_id = self._linked_page_id()
+            if not page_id:
+                raise PermanentPublishError("إنستغرام يحتاج رابطًا عامًا للصورة: اربط صفحة فيسبوك (أعد الربط بحساب Meta) أو اضبط PUBLIC_BASE_URL")
+            hosted, url = self.client.host_image(page_id, token, instagram_jpeg(p.image))
+        try:
+            return self._ig_publish(token, url, p.caption)
+        finally:
+            if hosted:
+                self.client.delete_object(hosted, token)
+
+    def _instagram_reel(self, token: str, p: PublishPayload) -> PublishResult:
+        if settings.public_base_url and p.item_id:
+            url = f"{settings.public_base_url.rstrip('/')}/api/v1/content-items/{p.item_id}/video"
+            container = self.client.ig_create_reel(self.conn.account_id, token, p.caption, url)["id"]
+        else:
+            created = self.client.ig_create_reel(self.conn.account_id, token, p.caption)
+            container = created["id"]
+            try:
+                self.client.ig_upload(container, token, p.video, created.get("uri"))
+            except MetaError as exc:
+                if exc.code in AUTH_CODES:
+                    raise
+                raise PermanentPublishError(
+                    f"رفض إنستغرام رفع الفيديو مباشرة ({exc}). الحل: اضبط PUBLIC_BASE_URL (رابط عام للخادم) ثم أعد المحاولة") from exc
+        return self._finish(token, container, self.video_wait_s, 3.0, "الفيديو")
+
+    def _linked_page_id(self) -> str | None:
+        fb = self.session.scalar(select(SocialConnection).where(
+            SocialConnection.project_id == self.conn.project_id, SocialConnection.platform == "facebook"))
+        return fb.account_id if fb else None
+
+    def _ig_publish(self, token: str, url: str, caption: str) -> PublishResult:
+        container = self.client.ig_create(self.conn.account_id, token, url, caption)
+        return self._finish(token, container, self.ig_wait_s, 1.5, "الصورة")
+
+    def _finish(self, token: str, container: str, wait_s: float, every_s: float, what: str) -> PublishResult:
+        """Wait until Instagram has processed the container, then publish it."""
+        deadline = time.monotonic() + wait_s
+        while True:
+            status = self.client.ig_status(container, token)
+            if status == "FINISHED":
+                break
+            if status in ("ERROR", "EXPIRED"):
+                raise PermanentPublishError(f"إنستغرام رفض {what} ({status})")
+            if time.monotonic() > deadline:
+                raise MetaError("instagram media processing timed out")
+            time.sleep(every_s)
+        media_id = self.client.ig_publish(self.conn.account_id, token, container)
+        return PublishResult("published", media_id, self.client.ig_permalink(media_id, token))
+
+
+def provider_for(session: Session, project_id: uuid.UUID, platform: str) -> MetaProvider | None:
+    conn = session.scalar(select(SocialConnection).where(
+        SocialConnection.project_id == project_id, SocialConnection.platform == platform,
+        SocialConnection.status == "active"))
+    return MetaProvider(conn, session) if conn else None
+
+
+# ---------- connect flow helpers ----------
+def pending_payload(pages: list[dict]) -> str:
+    """Encrypt page tokens for temporary storage until the user chooses a page."""
+    return encrypt(json.dumps(pages, ensure_ascii=False))
+
+
+def save_selection(session: Session, project_id: uuid.UUID, page: dict) -> list[SocialConnection]:
+    """Create/replace the project's Facebook connection (and Instagram if the page has one linked)."""
+    out = []
+    targets = [("facebook", page["id"], page.get("name", ""), page["access_token"])]
+    ig = page.get("instagram_business_account")
+    if ig:
+        targets.append(("instagram", ig["id"], ig.get("username", ""), page["access_token"]))  # IG uses the page token
+    for platform, account_id, name, token in targets:
+        conn = session.scalar(select(SocialConnection).where(
+            SocialConnection.project_id == project_id, SocialConnection.platform == platform))
+        if conn is None:
+            conn = SocialConnection(project_id=project_id, platform=platform, account_id=account_id,
+                                    account_name=name, token_enc=encrypt(token))
+            session.add(conn)
+        else:
+            conn.account_id, conn.account_name, conn.token_enc, conn.status = account_id, name, encrypt(token), "active"
+            conn.last_error = None
+        out.append(conn)
+    return out

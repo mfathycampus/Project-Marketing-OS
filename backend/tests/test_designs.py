@@ -1,3 +1,4 @@
+import io
 import json
 import uuid
 
@@ -8,7 +9,9 @@ from app.config import settings
 from app.designs.canva import oauth
 from app.designs.canva.client import CanvaClient, CanvaError
 from app.designs.canva.provider import CanvaProvider
-from app.designs.html_renderer import HtmlRenderer, render_html
+import os
+
+from app.designs.html_renderer import HtmlRenderer, RendererUnavailable, render_html
 from app.designs.provider import DesignRequest, DesignResult
 from app.designs.registry import DesignSpecError, build_values
 from app.designs.service import DesignService
@@ -58,9 +61,62 @@ def test_html_is_escaped_and_rtl():
     assert "<script>x</script>" not in html and "&lt;script&gt;" in html and 'dir="rtl"' in html
 
 
+@pytest.mark.chromium
 def test_html_renderer_makes_real_png():
-    r = HtmlRenderer().render(DesignRequest("offer_square", {"headline": "عرض نهاية الأسبوع", "cta": "اطلب الآن", "price": "49 ريال"}))
+    """Needs Playwright's Chromium. Skipped on machines without it, except where REQUIRE_CHROMIUM=1 (CI)."""
+    try:
+        r = HtmlRenderer().render(DesignRequest("offer_square", {"headline": "عرض نهاية الأسبوع", "cta": "اطلب الآن", "price": "49 ريال"}))
+    except RendererUnavailable as exc:
+        if os.environ.get("REQUIRE_CHROMIUM") == "1":
+            raise
+        pytest.skip(f"Chromium not installed: {exc}")
     assert r.png.startswith(PNG) and (r.width, r.height) == (1080, 1080)
+
+
+def test_responsive_platform_renderer_uses_target_layout():
+    from PIL import Image
+    from app.designs.pillow_renderer import PillowRenderer
+    from app.designs.service import PLATFORM_SIZES
+
+    values = {"headline": "عنوان واضح", "description": "وصف مختصر", "cta": "ابدأ الآن",
+              "step_1": "الأولى", "step_2": "الثانية", "step_3": "الثالثة"}
+    for platform, size in PLATFORM_SIZES.items():
+        result = PillowRenderer().render(DesignRequest("steps_square", values, platform=platform, output_size=size))
+        with Image.open(io.BytesIO(result.png)) as image:
+            assert image.size == size
+
+
+def test_pillow_renderer_accepts_image_focus_for_smart_crop(tmp_path):
+    from PIL import Image
+    from app.designs.pillow_renderer import PillowRenderer
+
+    source = tmp_path / "wide.png"
+    Image.new("RGB", (1200, 400), (40, 120, 80)).save(source)
+    result = PillowRenderer().render(DesignRequest("offer_square", {"headline": "H", "cta": "C"}, image_path=str(source), image_focus=(0.9, 0.5)))
+    assert result.png.startswith(PNG) and _png_size(result.png) == (1080, 1080)
+
+
+def test_html_renderer_uses_image_focus_position():
+    html = render_html(DesignRequest("offer_square", {"headline": "H", "cta": "C"}, image_path="x.png", image_focus=(0.2, 0.8)))
+    assert "object-position:20.0% 80.0%" in html
+
+
+def test_best_image_selection_prefers_content_match_and_shape():
+    from app.designs.assets import choose_best_image
+
+    selected = choose_best_image([
+        {"id": "old", "kind": "image", "description": "شعار عام", "filename": "logo.png", "width": 900, "height": 200, "created_at": 2},
+        {"id": "match", "kind": "image", "description": "لقطة شاشة لوحة الحملات", "filename": "campaign.png", "width": 1200, "height": 700, "created_at": 1},
+    ], "تحليل أداء الحملات", "offer_square")
+    assert selected and selected["id"] == "match"
+
+
+def test_html_renderer_places_brand_logo(tmp_path):
+    logo = tmp_path / "logo.png"
+    from PIL import Image
+    Image.new("RGBA", (40, 20), (255, 255, 255, 255)).save(logo)
+    html = render_html(DesignRequest("offer_square", {"headline": "H", "cta": "C"}, logo=str(logo), logo_position="bottom_left"))
+    assert "bottom:28px;left:28px" in html and "data:image/png;base64" in html
 
 
 def test_service_happy_path_and_idempotency(client, session, item_id, storage):
@@ -204,3 +260,109 @@ def test_canva_template_discovery_endpoints(client, monkeypatch):
     assert client.get("/api/v1/canva/brand-templates").json() == [{"id": "BT1", "title": "Offer"}]
     r = client.get("/api/v1/canva/brand-templates/BT1/dataset", params={"template_key": "offer_square"}).json()
     assert r["template_map_entry"] == {"offer_square": {"brand_template_id": "BT1", "fields": {"headline": "HEADLINE", "cta": "CTA"}}}
+
+
+def test_relative_sqlite_path_is_anchored_to_backend_dir():
+    from app.config import _BACKEND, Settings
+
+    s = Settings(database_url="sqlite:///./marketing.db", _env_file=None)
+    assert s.database_url == "sqlite:///" + (_BACKEND / "marketing.db").as_posix()
+    assert Settings(database_url="sqlite://", _env_file=None).database_url == "sqlite://"
+    assert Settings(database_url="postgresql+psycopg://u:p@h/db", _env_file=None).database_url.startswith("postgresql")
+
+
+def test_auto_migrate_creates_tables_on_fresh_sqlite(tmp_path, monkeypatch):
+    import sqlite3
+
+    from app import migrate
+
+    db = tmp_path / "fresh.db"
+    monkeypatch.setattr(settings, "database_url", f"sqlite:///{db.as_posix()}")
+    assert migrate.auto_migrate_if_sqlite() is True
+    tables = {r[0] for r in sqlite3.connect(db).execute("select name from sqlite_master where type='table'")}
+    assert {"design_jobs", "projects", "content_status_history"} <= tables
+
+
+def test_renderer_explains_missing_playwright(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)  # makes `from playwright.sync_api import ...` fail
+    with pytest.raises(RuntimeError, match="playwright install chromium"):
+        HtmlRenderer().render(DesignRequest("offer_square", {"headline": "h", "cta": "c"}))
+
+
+def test_renderer_explains_missing_chromium(monkeypatch):
+    from app.designs import html_renderer
+
+    class Chromium:
+        def launch(self, **kw):
+            raise Exception("Executable doesn't exist at C:\\\\x")
+
+    monkeypatch.setattr(html_renderer.glob, "glob", lambda *a, **k: [])
+    with pytest.raises(RuntimeError, match="Chromium"):
+        html_renderer._launch(type("P", (), {"chromium": Chromium()})())
+
+
+def _png_size(data):
+    from PIL import Image
+    import io
+
+    return Image.open(io.BytesIO(data)).size
+
+
+@pytest.mark.parametrize("key,size", [("offer_square", (1080, 1080)), ("quote_square", (1080, 1080)),
+                                      ("announcement_story", (1080, 1920)), ("problem_solution_square", (1080, 1080)),
+                                      ("steps_square", (1080, 1080))])
+def test_pillow_renderer_needs_no_browser(monkeypatch, key, size):
+    import sys
+
+    from app.designs.pillow_renderer import PillowRenderer
+
+    monkeypatch.setitem(sys.modules, "playwright", None)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    vals = {"headline": "خصم 30% على جميع الوجبات هذا الأسبوع فقط " * 2, "price": "49 ريال",
+            "description": "اطلب الآن عبر Maeen App " * 5, "cta": "اطلب الآن"}
+    res = PillowRenderer().render(DesignRequest(key, vals, brand_name="مطاعم المذاق", primary_color="not-a-color"))
+    assert res.png.startswith(b"\x89PNG") and _png_size(res.png) == size == (res.width, res.height)
+
+
+def test_pillow_renderer_without_raqm_uses_reshaper(monkeypatch):
+    from app.designs import pillow_renderer
+
+    monkeypatch.setattr(pillow_renderer, "HAS_RAQM", False)
+    text, kw = pillow_renderer._shape("مرحبا", rtl=True)
+    assert kw == {} and text != "مرحبا"  # reshaped into presentation forms + visual order
+    res = pillow_renderer.PillowRenderer().render(DesignRequest("offer_square", {"headline": "مرحبا", "cta": "اطلب"}))
+    assert res.png.startswith(b"\x89PNG")
+
+
+def test_auto_renderer_falls_back_to_pillow_when_playwright_missing(monkeypatch):
+    import sys
+
+    from app.designs import factory
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    monkeypatch.setattr(factory.AutoRenderer, "chromium_ok", None)
+    monkeypatch.setattr(factory.settings, "design_provider", "html")  # old .env value still gets the fallback
+    provider = factory.get_design_provider()
+    res = provider.render(DesignRequest("offer_square", {"headline": "h", "cta": "c"}))
+    assert res.png.startswith(b"\x89PNG")
+    assert factory.AutoRenderer.chromium_ok is False and "playwright" in factory.AutoRenderer.last_error
+
+
+def test_auto_renderer_survives_one_off_chromium_crash(monkeypatch):
+    from app.designs import factory
+
+    def boom(self, req):
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    monkeypatch.setattr(factory.HtmlRenderer, "render", boom)
+    monkeypatch.setattr(factory.AutoRenderer, "chromium_ok", None)
+    res = factory.AutoRenderer().render(DesignRequest("quote_square", {"headline": "h"}))
+    assert res.png.startswith(b"\x89PNG") and factory.AutoRenderer.chromium_ok is None
+
+
+def test_designs_health_endpoint(client):
+    body = client.get("/api/v1/designs/health").json()
+    assert body["pillow_ready"] is True and body["python"]
+    assert body["arabic_shaping"] in ("raqm", "arabic-reshaper")

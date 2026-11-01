@@ -1,6 +1,8 @@
 import uuid
+from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -8,9 +10,13 @@ from app.ai.orchestrator import AIGenerationError, AIOrchestrator
 from app.ai.provider import LLMProvider, get_provider
 from app.ai.schemas import CampaignRequest
 from app.api import schemas as s
-from app.content.state_machine import ContentStatus, InvalidTransition, transition
+from app.content import service as content_service
+from app.content.state_machine import ContentStatus, InvalidTransition
 from app.db import get_session
-from app.models import AudienceProfile, BrandProfile, BrandRule, Campaign, ContentItem, Product, Project
+from app.models import (AudienceProfile, BrandProfile, BrandRule, Campaign, ContentItem, ContentVariant,
+                        CampaignJob, Product, Project, Publication)
+from app.config import settings
+from app.publishing.service import schedule_item
 
 router = APIRouter()
 
@@ -107,6 +113,37 @@ def list_products(project_id: uuid.UUID, session: Session = Depends(get_session)
     return _project(session, project_id).products
 
 
+@router.get("/projects/{project_id}/brand-brain")
+def brand_brain(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    p = _project(session, project_id)
+    return {
+        "brand": s.BrandProfileIn.model_validate(p.brand_profile, from_attributes=True) if p.brand_profile else None,
+        "audience": s.AudienceIn.model_validate(p.audience_profile, from_attributes=True) if p.audience_profile else None,
+        "products": [s.ProductOut.model_validate(x, from_attributes=True) for x in p.products],
+        "rules": [s.RuleOut.model_validate(x, from_attributes=True) for x in p.rules],
+    }
+
+
+@router.delete("/projects/{project_id}/products/{product_id}", status_code=204)
+def delete_product(project_id: uuid.UUID, product_id: uuid.UUID, session: Session = Depends(get_session)):
+    prod = session.get(Product, product_id)
+    if prod is None or prod.project_id != project_id:
+        raise HTTPException(404, "product not found")
+    session.delete(prod)
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/projects/{project_id}/rules/{rule_id}", status_code=204)
+def delete_rule(project_id: uuid.UUID, rule_id: uuid.UUID, session: Session = Depends(get_session)):
+    rule = session.get(BrandRule, rule_id)
+    if rule is None or rule.project_id != project_id:
+        raise HTTPException(404, "rule not found")
+    session.delete(rule)
+    session.commit()
+    return Response(status_code=204)
+
+
 @router.post("/projects/{project_id}/rules", response_model=s.RuleOut, status_code=201)
 def add_rule(project_id: uuid.UUID, body: s.RuleIn, session: Session = Depends(get_session)):
     p = _project(session, project_id)
@@ -121,18 +158,64 @@ def get_llm() -> LLMProvider:
     return get_provider()
 
 
-@router.post("/projects/{project_id}/campaigns", response_model=s.CampaignApi, status_code=201)
+@router.get("/projects/{project_id}/campaign-suggestion")
+def campaign_suggestion(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    """Return a deterministic, unused campaign angle so the form never repeats old briefs."""
+    _project(session, project_id)
+    previous = list(session.scalars(select(Campaign).where(Campaign.project_id == project_id).order_by(Campaign.created_at)))
+    used = " ".join(f"{c.name} {c.brief} {c.strategy}" for c in previous).casefold()
+    options = [
+        ("مشكلة وحل", "عملية ومباشرة", "أنشئ حملة توضّح مشكلة متكررة لدى الجمهور ثم تشرح الحل العملي الذي تقدمه العلامة، مع مثال واضح ونداء لاتخاذ إجراء."),
+        ("معرفة عملية", "تعليمية وموثوقة", "أنشئ حملة تعليمية تقدم نصائح قصيرة قابلة للتطبيق حول المجال، وتربط كل نصيحة بفائدة ملموسة للجمهور."),
+        ("دليل اجتماعي", "إنسانية وواثقة", "أنشئ حملة مبنية على تجربة عميل أو نتيجة حقيقية، تبرز التحول قبل وبعد دون مبالغة أو وعود غير مثبتة."),
+        ("عرض محدود", "حماسية وواضحة", "أنشئ حملة لعرض محدود المدة تشرح القيمة والسعر أو الميزة بوضوح، وتستخدم إحساسًا بالوقت دون ضغط مبالغ فيه."),
+        ("خطوات", "مبسطة ومحفزة", "أنشئ حملة تشرح طريقة الوصول إلى النتيجة في ثلاث خطوات قصيرة، مع إزالة التعقيد وتوجيه الجمهور إلى أول خطوة الآن."),
+        ("قصة العلامة", "دافئة وأصيلة", "أنشئ حملة تحكي سبب بناء المنتج أو الخدمة، وتربط قصة العلامة بمشكلة حقيقية يعيشها الجمهور اليوم."),
+    ]
+    for angle, tone, brief in options:
+        if angle.casefold() not in used:
+            return {"angle": angle, "tone": tone, "brief": brief, "used_campaigns": len(previous)}
+    angle, tone, brief = options[len(previous) % len(options)]
+    return {"angle": angle, "tone": tone, "brief": brief + " غيّر الأمثلة والافتتاحية عن الحملات السابقة.", "used_campaigns": len(previous)}
+
+
+@router.post("/projects/{project_id}/campaigns", response_model=None, status_code=201)
 def create_campaign(
     project_id: uuid.UUID,
     body: CampaignRequest,
+    request: Request,
     session: Session = Depends(get_session),
     llm: LLMProvider = Depends(get_llm),
 ):
     _project(session, project_id)
+    if request.headers.get("x-async", "").lower() == "true":
+        key = request.headers.get("idempotency-key") or str(uuid.uuid4())
+        job = session.scalar(select(CampaignJob).where(CampaignJob.idempotency_key == key))
+        if job is None:
+            job = CampaignJob(project_id=project_id, idempotency_key=key, request=body.model_dump(mode="json"))
+            session.add(job)
+            session.commit()
+        return JSONResponse(status_code=202, content={"job_id": str(job.id), "status": job.status, "idempotency_key": job.idempotency_key})
     try:
-        return AIOrchestrator(session, llm).generate_campaign(project_id, body)
+        campaign = AIOrchestrator(session, llm).generate_campaign(project_id, body)
+        return s.CampaignApi.model_validate(campaign, from_attributes=True)
     except AIGenerationError as exc:
         raise HTTPException(502, f"AI generation failed: {exc}")
+
+
+@router.get("/projects/{project_id}/campaign-jobs/{job_id}")
+def campaign_job_status(project_id: uuid.UUID, job_id: uuid.UUID, session: Session = Depends(get_session)):
+    _project(session, project_id)
+    job = session.get(CampaignJob, job_id)
+    if job is None or job.project_id != project_id:
+        raise HTTPException(404, "campaign job not found")
+    out = {"job_id": str(job.id), "status": job.status, "error": job.error}
+    if job.campaign_id:
+        campaign = session.get(Campaign, job.campaign_id)
+        out["campaign_id"] = str(job.campaign_id)
+        if campaign:
+            out["campaign"] = s.CampaignApi.model_validate(campaign, from_attributes=True).model_dump(mode="json")
+    return out
 
 
 @router.get("/projects/{project_id}/campaigns/{campaign_id}", response_model=s.CampaignApi)
@@ -143,14 +226,170 @@ def get_campaign(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session
     return c
 
 
-@router.post("/content-items/{item_id}/transition", response_model=s.ContentItemApi)
-def transition_item(item_id: uuid.UUID, to: ContentStatus, session: Session = Depends(get_session)):
+def _item(session: Session, item_id: uuid.UUID) -> ContentItem:
     item = session.get(ContentItem, item_id)
     if item is None:
         raise HTTPException(404, "content item not found")
+    return item
+
+
+def _apply(session: Session, fn, item: ContentItem, *args):
     try:
-        item.status = transition(item.status, to).value
+        fn(session, item, *args)
     except InvalidTransition as exc:
         raise HTTPException(409, str(exc))
     session.commit()
     return item
+
+
+@router.post("/content-items/{item_id}/transition", response_model=s.ContentItemApi)
+def transition_item(item_id: uuid.UUID, to: ContentStatus, session: Session = Depends(get_session)):
+    return _apply(session, lambda ss, it: content_service.move(ss, it, to), _item(session, item_id))
+
+
+@router.post("/content-items/{item_id}/submit", response_model=s.ContentItemApi)
+def submit_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
+    return _apply(session, content_service.submit_for_approval, _item(session, item_id))
+
+
+@router.post("/content-items/{item_id}/approve", response_model=s.ContentItemApi)
+def approve_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
+    item = _apply(session, content_service.approve, _item(session, item_id))
+    if settings.auto_schedule_on_approval:
+        schedule_item(session, item)
+        session.commit()
+    return item
+
+
+@router.post("/content-items/{item_id}/reject", response_model=s.ContentItemApi)
+def reject_item(item_id: uuid.UUID, body: s.RejectIn, session: Session = Depends(get_session)):
+    return _apply(session, content_service.reject, _item(session, item_id), body.reason)
+
+
+@router.patch("/content-items/{item_id}", response_model=s.ContentItemApi)
+def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depends(get_session)):
+    item = _item(session, item_id)
+    if item.status in (ContentStatus.APPROVED.value, ContentStatus.ARCHIVED.value):
+        raise HTTPException(409, "approved or archived content cannot be edited")
+    changes = body.model_dump(exclude_unset=True)
+    design_keys = {k: changes.pop(k) for k in ("image_media_id", "video_scenes", "video_broll", "video_media", "video_stats", "video_compare") if k in changes}
+    for k, v in changes.items():
+        if v is not None:
+            setattr(item, k, v)
+    if design_keys:  # reassign: JSON columns only persist a new dict
+        fields = {**(item.design or {}).get("fields", {})}
+        if "image_media_id" in design_keys:
+            fields["image_media_id"] = (design_keys.pop("image_media_id") or "").strip()[:40]
+        item.design = {**item.design, "fields": fields, **{
+            k: ([x.strip()[:160] for x in (v or [])] if k in ("video_media", "video_stats", "video_compare")  # positional: keep empty slots
+                else [x.strip()[:90] for x in (v or []) if x.strip()])
+            for k, v in design_keys.items()}}
+    session.commit()
+    return item
+
+
+@router.get("/content-items/{item_id}/history")
+def item_history(item_id: uuid.UUID, session: Session = Depends(get_session)):
+    _item(session, item_id)
+    return [{"from": h.from_status, "to": h.to_status, "note": h.note, "at": h.at}
+            for h in content_service.history(session, item_id)]
+
+
+@router.get("/projects/{project_id}/campaigns", response_model=list[s.CampaignSummary])
+def list_campaigns(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    _project(session, project_id)
+    return session.scalars(
+        select(Campaign).where(Campaign.project_id == project_id).order_by(Campaign.created_at.desc())
+    ).all()
+
+
+@router.post("/projects/{project_id}/campaigns/{campaign_id}/approve-all")
+def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session)):
+    c = session.get(Campaign, campaign_id)
+    if c is None or c.project_id != project_id:
+        raise HTTPException(404, "campaign not found")
+    result = content_service.approve_all(session, c.items)
+    if settings.auto_schedule_on_approval:
+        result["auto_scheduled"], result["schedule_skipped"] = 0, []
+        for item_id in result["approved"]:
+            item_result = schedule_item(session, session.get(ContentItem, item_id))
+            result["auto_scheduled"] += len(item_result["created"])
+            result["schedule_skipped"].extend(item_result["skipped"])
+    session.commit()
+    return {"approved": len(result["approved"]), "skipped": result["skipped"],
+            "auto_scheduled": result.get("auto_scheduled", 0),
+            "schedule_skipped": result.get("schedule_skipped", [])}
+
+
+@router.get("/projects/{project_id}/calendar", response_model=list[s.CalendarItem])
+def calendar(project_id: uuid.UUID, start: date, end: date, session: Session = Depends(get_session)):
+    _project(session, project_id)
+    rows = session.execute(
+        select(ContentItem, Campaign.name).join(Campaign, Campaign.id == ContentItem.campaign_id)
+        .where(ContentItem.project_id == project_id, ContentItem.planned_date >= start,
+               ContentItem.planned_date <= end, ContentItem.status != ContentStatus.ARCHIVED.value)
+        .order_by(ContentItem.planned_date)
+    ).all()
+    out = []
+    for item, cname in rows:
+        d = s.CalendarItem.model_validate(item)
+        d.campaign_name = cname
+        out.append(d)
+    return out
+
+
+# ---- Platform variants ----
+PLATFORM_KEYS = ("instagram", "facebook", "tiktok", "linkedin", "x")
+
+
+def _variant(session: Session, variant_id: uuid.UUID) -> ContentVariant:
+    v = session.get(ContentVariant, variant_id)
+    if v is None:
+        raise HTTPException(404, "variant not found")
+    return v
+
+
+def _has_live_publication(session: Session, item_id: uuid.UUID, platform: str) -> bool:
+    return session.scalar(select(Publication.id).where(
+        Publication.content_item_id == item_id, Publication.platform == platform,
+        Publication.status.in_(("scheduled", "publishing", "awaiting_manual", "published")))) is not None
+
+
+@router.post("/content-items/{item_id}/variants", response_model=list[s.VariantApi], status_code=201)
+def add_variants(item_id: uuid.UUID, body: s.VariantsIn, session: Session = Depends(get_session),
+                 llm: LLMProvider = Depends(get_llm)):
+    item = _item(session, item_id)
+    bad = [p for p in body.platforms if p not in PLATFORM_KEYS]
+    if bad:
+        raise HTTPException(422, f"unknown platforms: {bad}")
+    if body.use_ai:
+        try:
+            return AIOrchestrator(session, llm).adapt_content(item_id, body.platforms)
+        except AIGenerationError as exc:
+            raise HTTPException(502, f"AI generation failed: {exc}")
+    existing = {v.platform for v in item.variants} | {item.platform}
+    created = [ContentVariant(content_item_id=item.id, platform=p, caption=item.caption)
+               for p in dict.fromkeys(body.platforms) if p not in existing]
+    session.add_all(created)
+    session.commit()
+    return created
+
+
+@router.patch("/variants/{variant_id}", response_model=s.VariantApi)
+def patch_variant(variant_id: uuid.UUID, body: s.VariantPatch, session: Session = Depends(get_session)):
+    v = _variant(session, variant_id)
+    if _has_live_publication(session, v.content_item_id, v.platform):
+        raise HTTPException(409, "this version is already scheduled or published; cancel its publication first")
+    v.caption = body.caption
+    session.commit()
+    return v
+
+
+@router.delete("/variants/{variant_id}", status_code=204)
+def delete_variant(variant_id: uuid.UUID, session: Session = Depends(get_session)):
+    v = _variant(session, variant_id)
+    if _has_live_publication(session, v.content_item_id, v.platform):
+        raise HTTPException(409, "this version is already scheduled or published; cancel its publication first")
+    session.delete(v)
+    session.commit()
+    return Response(status_code=204)

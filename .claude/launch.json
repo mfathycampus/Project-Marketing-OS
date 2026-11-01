@@ -1,0 +1,13 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "studio-test",
+      "runtimeExecutable": "C:\\Users\\IBM\\projects\\project-marketing-os\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--app-dir", "C:\\Users\\IBM\\projects\\project-marketing-os\\backend", "--host", "127.0.0.1", "--port", "8010"],
+      "cwd": "C:\\Users\\IBM\\projects\\project-marketing-os\\backend",
+      "env": { "WORKER_ENABLED": "false" },
+      "port": 8010
+    }
+  ]
+}

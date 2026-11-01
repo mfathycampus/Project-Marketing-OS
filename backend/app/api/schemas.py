@@ -1,5 +1,6 @@
+from typing import Literal
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,6 +18,11 @@ class BrandProfileIn(BaseModel):
     dialect: str = ""
     primary_color: str = Field(default="#0F766E", pattern="^#[0-9A-Fa-f]{6}$")
     secondary_color: str = Field(default="#F59E0B", pattern="^#[0-9A-Fa-f]{6}$")
+    logo_media_id: str | None = Field(default=None, max_length=40)  # image from the media library
+    logo_position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
+    video_style: Literal["modern", "calm", "energetic", "corporate"] = "modern"
+    website: str = Field(default="", max_length=120)
+    offer: str = Field(default="", max_length=120)
 
 
 class AudienceIn(BaseModel):
@@ -64,15 +70,35 @@ class ProjectOut(ORM):
     created_at: datetime
 
 
-class ContentItemApi(ORM):
+class VariantApi(ORM):
     id: uuid.UUID
     platform: str
+    caption: str
+
+
+class VariantsIn(BaseModel):
+    platforms: list[str] = Field(min_length=1)
+    use_ai: bool = True  # False: copy the original caption unchanged
+
+
+class VariantPatch(BaseModel):
+    caption: str
+
+
+class ContentItemApi(ORM):
+    id: uuid.UUID
+    campaign_id: uuid.UUID
+    platform: str
     day_offset: int
+    planned_date: date | None = None
     headline: str
     caption: str
     cta: str
     design: dict
+    media_type: str = "image"
+    has_video: bool = False
     status: str
+    variants: list[VariantApi] = []
 
 
 class CampaignApi(ORM):
@@ -81,4 +107,35 @@ class CampaignApi(ORM):
     objective: str
     strategy: str
     duration_days: int
+    start_date: date | None = None
     items: list[ContentItemApi]
+
+
+class CampaignSummary(ORM):
+    id: uuid.UUID
+    name: str
+    objective: str
+    start_date: date | None = None
+    created_at: datetime
+
+
+class ContentPatch(BaseModel):
+    headline: str | None = Field(default=None, max_length=60)
+    caption: str | None = None
+    cta: str | None = Field(default=None, max_length=100)
+    planned_date: date | None = None
+    media_type: Literal["image", "video"] | None = None
+    image_media_id: str | None = Field(default=None, max_length=40)
+    video_scenes: list[str] | None = Field(default=None, max_length=6)  # on-screen lines (stored in design)
+    video_broll: list[str] | None = Field(default=None, max_length=6)  # English Pexels search terms per scene
+    video_media: list[str] | None = Field(default=None, max_length=6)  # media-library id per scene ('' = none)
+    video_stats: list[str] | None = Field(default=None, max_length=6)  # "value|label" per scene ('' = none)
+    video_compare: list[str] | None = Field(default=None, max_length=6)  # "before|after" per scene ('' = none)
+
+
+class RejectIn(BaseModel):
+    reason: str = ""
+
+
+class CalendarItem(ContentItemApi):
+    campaign_name: str = ""

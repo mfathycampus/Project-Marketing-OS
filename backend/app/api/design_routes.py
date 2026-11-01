@@ -43,14 +43,56 @@ def generate_design(item_id: uuid.UUID, session: Session = Depends(get_session),
             "image_url": f"/api/v1/content-items/{item_id}/design/image", "external_url": asset.external_url}
 
 
-@router.get("/content-items/{item_id}/design/image")
-def design_image(item_id: uuid.UUID, session: Session = Depends(get_session)):
+@router.post("/content-items/{item_id}/video")
+def render_video(item_id: uuid.UUID, session: Session = Depends(get_session)):
+    try:
+        v = DesignService(session, None).render_video(item_id)  # type: ignore[arg-type]
+    except LookupError:
+        raise HTTPException(404, "content item not found")
+    except (ValueError, DesignSpecError) as exc:
+        raise HTTPException(409, str(exc))
+    except Exception as exc:  # noqa: BLE001 - shown to the user
+        raise HTTPException(500, str(exc))
+    return {"video_url": f"/api/v1/content-items/{item_id}/video", "duration_ms": v.duration_ms}
+
+
+@router.get("/content-items/{item_id}/video")
+def design_video(item_id: uuid.UUID, session: Session = Depends(get_session)):
     if session.get(ContentItem, item_id) is None:
         raise HTTPException(404, "content item not found")
+    video = DesignService(session, None).latest_video(item_id)  # type: ignore[arg-type]
+    if video is None:
+        raise HTTPException(404, "no video yet")
+    return Response(LocalStorage().get(video.storage_key), media_type=video.mime_type)
+
+
+@router.get("/designs/health")
+def designs_health():
+    return factory.health()
+
+
+@router.get("/content-items/{item_id}/design/image")
+def design_image(item_id: uuid.UUID, format: str | None = None, platform: str | None = None,
+                 session: Session = Depends(get_session)):
+    item = session.get(ContentItem, item_id)
+    if item is None:
+        raise HTTPException(404, "content item not found")
+    selected = (item.design or {}).get("platform_assets", {}).get(platform or "")
+    if selected and LocalStorage()._path(selected["storage_key"]).is_file():
+        data = LocalStorage().get(selected["storage_key"])
+        if format == "jpeg":
+            from app.social.images import instagram_jpeg
+            return Response(instagram_jpeg(data), media_type="image/jpeg")
+        return Response(data, media_type="image/png")
     asset = DesignService(session, None).latest_asset(item_id)  # type: ignore[arg-type]
     if asset is None:
         raise HTTPException(404, "no design yet")
-    return Response(LocalStorage().get(asset.storage_key), media_type=asset.mime_type)
+    data = LocalStorage().get(asset.storage_key)
+    if format == "jpeg":  # Instagram: JPEG in an accepted shape
+        from app.social.images import instagram_jpeg
+
+        return Response(instagram_jpeg(data), media_type="image/jpeg")
+    return Response(data, media_type=asset.mime_type)
 
 
 @router.get("/canva/connect")
@@ -107,3 +149,51 @@ def canva_template_dataset(template_id: str, template_key: str | None = None,
     fields = {f.name: names[f.name] for f in spec.fields if f.name in names} if spec else {}
     entry = {template_key: {"brand_template_id": template_id, "fields": fields}} if spec else None
     return {"fields": {k: v.get("type") for k, v in dataset.items()}, "template_map_entry": entry}
+
+
+@router.post("/projects/{project_id}/campaigns/{campaign_id}/designs", status_code=202)
+def queue_campaign_designs(project_id: uuid.UUID, campaign_id: uuid.UUID,
+                           session: Session = Depends(get_session),
+                           provider: DesignProvider = Depends(get_designer)):
+    """Queue design jobs for every item that has no design yet. The worker renders them."""
+    from app.models import Campaign
+
+    c = session.get(Campaign, campaign_id)
+    if c is None or c.project_id != project_id:
+        raise HTTPException(404, "campaign not found")
+    svc = DesignService(session, provider)
+    queued, errors = 0, []
+    for item in c.items:
+        if item.status not in ("ai_generated", "draft"):
+            continue
+        try:
+            svc.enqueue(item.id)
+            queued += 1
+        except DesignSpecError as exc:
+            errors.append({"id": str(item.id), "error": str(exc)})
+    return {"queued": queued, "errors": errors}
+
+
+@router.post("/projects/{project_id}/campaigns/{campaign_id}/redesigns", status_code=202)
+def queue_campaign_redesigns(project_id: uuid.UUID, campaign_id: uuid.UUID,
+                             session: Session = Depends(get_session),
+                             provider: DesignProvider = Depends(get_designer)):
+    """Force a fresh responsive render for every safe-to-edit item in the campaign."""
+    from app.models import Campaign
+
+    c = session.get(Campaign, campaign_id)
+    if c is None or c.project_id != project_id:
+        raise HTTPException(404, "campaign not found")
+    svc = DesignService(session, provider)
+    queued, skipped, errors = 0, [], []
+    safe = {"ai_generated", "draft", "design_ready"}
+    for item in c.items:
+        if item.status not in safe:
+            skipped.append({"id": str(item.id), "status": item.status})
+            continue
+        try:
+            svc.enqueue(item.id, force=True)
+            queued += 1
+        except Exception as exc:
+            errors.append({"id": str(item.id), "error": str(exc)})
+    return {"queued": queued, "skipped": skipped, "errors": errors}

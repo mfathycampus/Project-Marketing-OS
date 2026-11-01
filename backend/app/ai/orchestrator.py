@@ -1,5 +1,8 @@
 """AIOrchestrator: the single entry point for all LLM-powered operations."""
+import json
+import re
 import uuid
+from datetime import date, timedelta
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -7,12 +10,41 @@ from sqlalchemy.orm import Session
 
 from app.ai.context import build_campaign_context
 from app.ai.provider import LLMProvider, LLMRequest, LLMResult
-from app.ai.schemas import CampaignOut, CampaignRequest
-from app.models import AIRun, Campaign, ContentItem, Project
+from app.ai.schemas import (CAPTION_LIMITS, VIDEO_SCENE_MAX, VIDEO_SCENES_MAX, AdaptOut, CampaignOut,
+                            CampaignRequest)
+from app.media.library import describe_for_ai, get_library
+from app.models import AIRun, Campaign, ContentItem, ContentVariant, Project
 
 PROMPTS = Path(__file__).parent / "prompts"
-ALLOWED_TEMPLATES = ("offer_square", "quote_square", "announcement_story")
+ALLOWED_TEMPLATES = ("offer_square", "quote_square", "announcement_story", "problem_solution_square", "steps_square")
 MAX_ATTEMPTS = 2  # one repair retry
+
+
+def _fit_copy(text: str, limit: int) -> str:
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    clipped = text[: limit + 1].rsplit(" ", 1)[0].rstrip("،,:؛.!؟")
+    return (clipped or text[:limit]).rstrip() + "…"
+
+
+_TASHKEEL = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")  # diacritics + tatweel
+_LETTERS = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي"})
+
+
+def normalize_ar(text: str) -> str:
+    """Fold the spellings of one Arabic word together (diacritics, tatweel, alef/ya/ta-marbuta forms, case)."""
+    return " ".join(_TASHKEEL.sub("", text or "").translate(_LETTERS).lower().split())
+
+
+def find_forbidden(text: str, forbidden: list[str]) -> str | None:
+    """The first forbidden word found in `text`, matched on normalized Arabic (so مجّاناً catches مجانا)."""
+    norm = normalize_ar(text)
+    return next((w for w in forbidden if (n := normalize_ar(w)) and n in norm), None)
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip(" ،,:؛") for x in re.split(r"[.!؟!\n]+", text or "") if x.strip()]
 
 
 class AIGenerationError(RuntimeError):
@@ -28,21 +60,29 @@ class AIOrchestrator:
         self.session = session
         self.provider = provider
 
-    def generate_campaign(self, project_id: uuid.UUID, req: CampaignRequest) -> Campaign:
+    def generate_campaign(self, project_id: uuid.UUID, req: CampaignRequest, before_commit=None) -> Campaign:
+        """`before_commit(campaign)` runs inside the same transaction that saves the campaign, so a caller
+        (the campaign worker) can record the result atomically: a crash can never leave a saved campaign
+        whose job still looks unfinished and gets generated again."""
         project = self.session.get(Project, project_id)
         if project is None:
             raise LookupError("project not found")
 
-        instructions, prompt_version = _load_prompt("campaign.v1")
+        instructions, prompt_version = _load_prompt("campaign.v7")
         ctx = build_campaign_context(self.session, project, req.brief)
         forbidden = [r.text.lower() for r in project.rules if r.kind == "forbidden_word"]
         user_message = (
             f"{ctx.volatile}\n\n<request>\n"
             f"objective: {req.objective}\nduration_days: {req.duration_days}\n"
-            f"post_count: {req.post_count}\nplatforms: {', '.join(req.platforms)}\n"
+            f"post_count: {req.post_count}\nvideo_count: {min(req.video_count, req.post_count)}\n"
+            f"platforms: {', '.join(req.platforms)}\n"
             f"tone: {req.tone or 'per brand'}\nbrief: {req.brief}\n"
             f"allowed_template_keys: {', '.join(ALLOWED_TEMPLATES)}\n</request>"
         )
+        library = get_library().list()
+        if library:
+            user_message += f"\n\n<media_library>\n{describe_for_ai(library)}\n</media_library>"
+        known_media = {m["id"] for m in library}
         llm_req = LLMRequest(
             instructions=instructions,
             stable_context=ctx.stable,
@@ -50,52 +90,10 @@ class AIOrchestrator:
             output_model=CampaignOut,
         )
 
-        run = AIRun(
-            project_id=project_id,
-            operation="generate_campaign",
-            prompt_version=prompt_version,
-            model=getattr(self.provider, "model", "unknown"),
-            status="error",
-            attempts=1,
-            input_tokens=0,
-            output_tokens=0,
-            cache_read_tokens=0,
-            cache_write_tokens=0,
-            latency_ms=0,
-            request=req.model_dump(),
-        )
-        self.session.add(run)
-
-        result: LLMResult | None = None
-        parsed: CampaignOut | None = None
-        error: str | None = None
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            run.attempts = attempt
-            try:
-                result = self.provider.generate_structured(llm_req)
-                run.raw_output = result.data
-                self._add_usage(run, result)
-                parsed = self._validate(result.data, req, forbidden)
-                break
-            except (ValidationError, ValueError) as exc:
-                error = str(exc)
-                if result is not None:  # ask the model to repair its own output
-                    llm_req.history = [
-                        {"role": "assistant", "content": str(result.data)},
-                        {"role": "user", "content": f"The output was invalid: {error}\nFix it."},
-                    ]
-            except Exception as exc:  # provider/network failure
-                error = str(exc)
-                break
-
-        if parsed is None:
-            run.status = "invalid_output" if result is not None else "error"
-            run.error = error
-            self.session.commit()
-            raise AIGenerationError(error or "generation failed")
-
-        run.status = "ok"
-        run.model = result.model if result else run.model
+        parsed, run = self._run(project_id, "generate_campaign", prompt_version, llm_req,
+                                req.model_dump(mode="json"), lambda data: self._validate(data, req, forbidden))
+        run_ok = run
+        start = req.start_date or date.today()
         campaign = Campaign(
             project_id=project_id,
             name=parsed.name,
@@ -103,9 +101,10 @@ class AIOrchestrator:
             brief=req.brief,
             strategy=parsed.strategy,
             duration_days=req.duration_days,
+            start_date=start,
         )
         self.session.flush()
-        campaign.ai_run_id = run.id
+        campaign.ai_run_id = run_ok.id
         for item in parsed.content_items:
             campaign.items.append(
                 ContentItem(
@@ -113,15 +112,106 @@ class AIOrchestrator:
                     type=item.type,
                     platform=item.platform,
                     day_offset=item.day_offset,
+                    planned_date=start + timedelta(days=item.day_offset),
                     headline=item.headline,
                     caption=item.caption,
                     cta=item.cta,
-                    design=item.design.model_dump(),
+                    design={**item.design.model_dump(),
+                            "video_media": [m if m in known_media else "" for m in item.design.video_media]},
+                    media_type=item.media_type,
                 )
             )
         self.session.add(campaign)
+        if before_commit is not None:
+            self.session.flush()
+            before_commit(campaign)
         self.session.commit()
         return campaign
+
+    def _run(self, project_id: uuid.UUID, operation: str, prompt_version: str, llm_req: LLMRequest,
+             request_dump: dict, validate):
+        """Call the model with one repair retry, validate, and audit the run in `ai_runs`."""
+        run = AIRun(
+            project_id=project_id, operation=operation, prompt_version=prompt_version,
+            model=getattr(self.provider, "model", "unknown"), status="error", attempts=1,
+            input_tokens=0, output_tokens=0, cache_read_tokens=0, cache_write_tokens=0, latency_ms=0,
+            request=request_dump,
+        )
+        self.session.add(run)
+        result: LLMResult | None = None
+        parsed = None
+        error: str | None = None
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            run.attempts = attempt
+            try:
+                result = self.provider.generate_structured(llm_req)
+                run.raw_output = result.data
+                self._add_usage(run, result)
+                parsed = validate(result.data)
+                break
+            except (ValidationError, ValueError) as exc:
+                error = str(exc)
+                if result is not None:  # ask the model to repair its own output
+                    llm_req.history = [
+                        {"role": "assistant", "content": json.dumps(result.data, ensure_ascii=False)},
+                        {"role": "user", "content": f"The output was invalid: {error}\nFix it."},
+                    ]
+            except Exception as exc:  # provider/network failure
+                error = str(exc)
+                break
+        if parsed is None:
+            run.status = "invalid_output" if result is not None else "error"
+            run.error = error
+            self.session.commit()
+            raise AIGenerationError(error or "generation failed")
+        run.status = "ok"
+        run.model = result.model if result else run.model
+        self.session.flush()
+        return parsed, run
+
+    def adapt_content(self, item_id: uuid.UUID, platforms: list[str]) -> list[ContentVariant]:
+        """Rewrite an item's caption for other platforms (same message, platform-appropriate form)."""
+        item = self.session.get(ContentItem, item_id)
+        if item is None:
+            raise LookupError("content item not found")
+        project = self.session.get(Project, item.project_id)
+        existing = {v.platform for v in item.variants} | {item.platform}
+        targets = [p for p in dict.fromkeys(platforms) if p not in existing]
+        if not targets:
+            return []
+        instructions, prompt_version = _load_prompt("adapt.v1")
+        ctx = build_campaign_context(self.session, project, item.caption)
+        forbidden = [r.text.lower() for r in project.rules if r.kind == "forbidden_word"]
+        limits = ", ".join(f"{p}: max {CAPTION_LIMITS[p]} chars" for p in targets)
+        user_message = (
+            f"{ctx.volatile}\n\n<source_post>\nplatform: {item.platform}\nheadline: {item.headline}\n"
+            f"caption: {item.caption}\ncta: {item.cta}\n</source_post>\n\n"
+            f"<request>\ntarget_platforms: {', '.join(targets)}\nlimits: {limits}\n</request>"
+        )
+        llm_req = LLMRequest(instructions=instructions, stable_context=ctx.stable, user_message=user_message,
+                             output_model=AdaptOut)
+
+        def validate(data: dict) -> AdaptOut:
+            out = AdaptOut.model_validate(data)
+            got = [v.platform for v in out.variants]
+            if sorted(got) != sorted(targets):
+                raise ValueError(f"expected exactly one caption per platform {targets}, got {got}")
+            for v in out.variants:
+                if not v.caption.strip():
+                    raise ValueError(f"empty caption for {v.platform}")
+                if word := find_forbidden(v.caption, forbidden):
+                    raise ValueError(f"forbidden word used: {word}")
+            return out
+
+        parsed, run = self._run(item.project_id, "adapt_content", prompt_version, llm_req,
+                                {"item_id": str(item_id), "platforms": targets}, validate)
+        created = []
+        for v in parsed.variants:
+            variant = ContentVariant(content_item_id=item.id, platform=v.platform, caption=v.caption, ai_run_id=run.id)
+            self.session.add(variant)
+            created.append(variant)
+        self.session.commit()
+        return created
 
     @staticmethod
     def _add_usage(run: AIRun, r: LLMResult) -> None:
@@ -136,15 +226,49 @@ class AIOrchestrator:
         out = CampaignOut.model_validate(data)
         if len(out.content_items) != req.post_count:
             raise ValueError(f"expected {req.post_count} items, got {len(out.content_items)}")
+        videos = sum(it.media_type == "video" for it in out.content_items)
+        if videos != min(req.video_count, req.post_count):
+            raise ValueError(f"expected {min(req.video_count, req.post_count)} video items, got {videos}")
         for it in out.content_items:
+            headline_limit = 42 if it.platform == "x" else (52 if it.platform == "linkedin" else 60)
+            it.headline = _fit_copy(it.headline, headline_limit)
             if it.platform not in req.platforms:
                 raise ValueError(f"platform {it.platform} was not requested")
             if it.day_offset >= req.duration_days:
                 raise ValueError(f"day_offset {it.day_offset} outside campaign duration")
             if it.design.template_key not in ALLOWED_TEMPLATES:
                 raise ValueError(f"unknown template_key {it.design.template_key}")
-            text = f"{it.headline} {it.caption} {it.cta}".lower()
-            for word in forbidden:
-                if word in text:
-                    raise ValueError(f"forbidden word used: {word}")
+            fields = it.design.fields
+            sentences = _sentences(it.caption)
+            if not fields.description:
+                fields.description = _fit_copy(sentences[0] if sentences else it.headline, 140)
+            # Missing design fields are taken from the post's own sentences, never from canned copy that
+            # belongs to another brand; when the post cannot supply them, the model is asked to repair.
+            if it.design.template_key == "problem_solution_square":
+                before = fields.before or (sentences[0] if sentences else "")
+                after = fields.after or (sentences[1] if len(sentences) > 1 else "")
+                if not before or not after:
+                    raise ValueError("problem_solution_square needs design.fields.before and design.fields.after")
+                fields.before, fields.after = _fit_copy(before, 70), _fit_copy(after, 70)
+            if it.design.template_key == "steps_square":
+                parts = sentences[:3]
+                steps = [fields.step_1 or (parts[0] if parts else ""),
+                         fields.step_2 or (parts[1] if len(parts) > 1 else ""),
+                         fields.step_3 or (parts[2] if len(parts) > 2 else "")]
+                if not all(steps):
+                    raise ValueError("steps_square needs design.fields.step_1, step_2 and step_3")
+                fields.step_1, fields.step_2, fields.step_3 = (_fit_copy(x, 50) for x in steps)
+            image_id = getattr(it.design.fields, "image_media_id", "")
+            if image_id and image_id not in {m["id"] for m in get_library().list() if m["kind"] == "image"}:
+                raise ValueError(f"unknown image_media_id {image_id}")
+            if it.media_type == "video":
+                if not 1 <= len(it.design.video_scenes) <= VIDEO_SCENES_MAX:
+                    raise ValueError(f"video item needs 1-{VIDEO_SCENES_MAX} video_scenes")
+                if any(len(x.replace("*", "")) > VIDEO_SCENE_MAX for x in it.design.video_scenes):
+                    raise ValueError(f"each video scene must be at most {VIDEO_SCENE_MAX} characters")
+            on_image = " ".join(str(getattr(fields, k, "") or "") for k in
+                                ("description", "eyebrow", "label", "footer", "before", "after", "step_1", "step_2", "step_3", "price"))
+            text = f"{it.headline} {it.caption} {it.cta} {on_image} {' '.join(it.design.video_scenes)}"
+            if word := find_forbidden(text, forbidden):
+                raise ValueError(f"forbidden word used: {word}")
         return out

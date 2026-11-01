@@ -4,3 +4,10 @@ __pycache__/
 .venv/
 .pytest_cache/
 node_modules/
+
+backend/var/
+.work/
+outputs/
+*.db
+*.db-wal
+*.db-shm
