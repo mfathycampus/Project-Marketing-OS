@@ -187,7 +187,7 @@ def test_pillow_renderer_works_without_any_truetype_font(monkeypatch):
     from app.designs.provider import DesignRequest
 
     monkeypatch.setattr(pr, "_font_path", lambda bold: None)
-    monkeypatch.setattr(pr, "_RAQM_USABLE", None)
+    monkeypatch.setattr(pr, "_FONTS_FOUND", None)
     monkeypatch.setattr(pr, "_cache", {})
     req = DesignRequest(template_key="offer_square", values={"headline": "عرض نهاية الأسبوع", "description": "وجبة عائلية",
                                                               "price": "49 ريال", "cta": "اطلب الآن"},
