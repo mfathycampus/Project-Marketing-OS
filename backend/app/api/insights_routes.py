@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.ai.provider import LLMProvider
 from app.api.routes import get_llm
 from app.db import get_session
-from app.insights import lessons, metrics
+from app.insights import alerts, lessons, metrics
 from app.models import Project, Publication
 
 router = APIRouter()
@@ -41,10 +41,27 @@ def results(project_id: uuid.UUID, campaign_id: uuid.UUID | None = None,
             session: Session = Depends(get_session)):
     _project(session, project_id)
     filters = {"campaign_id": campaign_id, "platform": platform, "start": start, "end": end}
+    alerts.sync_project(session, project_id)
     return {"results": metrics.project_results(session, project_id, **filters),
             "summary": metrics.project_summary(session, project_id, **filters),
-            "alerts": metrics.performance_alerts(session, project_id),
+            "alerts": alerts.list_alerts(session, project_id),
             "lessons": lessons.out(lessons.latest(session, project_id))}
+
+
+@router.get("/projects/{project_id}/alerts")
+def list_project_alerts(project_id: uuid.UUID, unread_only: bool = False, session: Session = Depends(get_session)):
+    _project(session, project_id)
+    alerts.sync_project(session, project_id)
+    return alerts.list_alerts(session, project_id, unread_only)
+
+
+@router.post("/projects/{project_id}/alerts/{alert_id}/read")
+def read_project_alert(project_id: uuid.UUID, alert_id: uuid.UUID, session: Session = Depends(get_session)):
+    _project(session, project_id)
+    try:
+        return alerts.mark_read(session, project_id, alert_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.post("/projects/{project_id}/results/refresh")

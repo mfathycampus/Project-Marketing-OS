@@ -84,9 +84,13 @@ function Project({ id, tab: rawTab }) {
   const [tab, qs] = (rawTab || "").split("?");
   const query = Object.fromEntries(new URLSearchParams(qs || ""));
   const [project] = useFetch(`/projects/${id}`);
+  const [alerts, reloadAlerts] = useFetch(`/projects/${id}/alerts?unread_only=true`);
+  useEffect(() => { const t = setInterval(reloadAlerts, 30000); return () => clearInterval(t); }, [reloadAlerts]);
   const tabs = [["campaigns", "الحملات"], ["calendar", "التقويم"], ["publish", "النشر"], ["results", "النتائج"], ["brand", "هوية العلامة"]];
   const cur = tab || "campaigns";
+  const readAlert = async (alert) => { await api(`/projects/${id}/alerts/${alert.id}/read`, { method: "POST" }); reloadAlerts(); };
   return html`<h1>${project ? project.name : "..."}</h1>
+    ${alerts?.length ? html`<div class="global-alert-strip">${alerts.slice(0, 3).map((a) => html`<div><strong>${a.title}</strong><span>${a.reason}</span><button onClick=${() => readAlert(a)}>تمت القراءة</button></div>`)}</div>` : null}
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${cur === k ? "on" : ""} onClick=${() => (location.hash = `#/p/${id}/${k}`)}>${l}</button>`)}</div>
     ${cur === "campaigns" && html`<${Campaigns} pid=${id} />`}
     ${cur === "calendar" && html`<${Calendar} pid=${id} />`}

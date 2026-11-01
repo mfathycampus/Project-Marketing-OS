@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IdMixin, TimestampMixin, utcnow
@@ -38,3 +38,23 @@ class Lesson(Base, IdMixin, TimestampMixin):
     data: Mapped[dict] = mapped_column(JSON, default=dict)  # {summary, do, avoid, winning_hooks}
     based_on: Mapped[int] = mapped_column(Integer, default=0)  # how many posts / videos it was drawn from
     ai_note: Mapped[str] = mapped_column(Text, default="")
+
+
+class PerformanceAlert(Base, IdMixin, TimestampMixin):
+    """Persisted alert emitted by the background performance monitor."""
+
+    __tablename__ = "performance_alerts"
+    __table_args__ = (UniqueConstraint("project_id", "fingerprint", name="uq_performance_alert_project_fingerprint"),)
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(160))
+    severity: Mapped[str] = mapped_column(String(20), default="medium")
+    type: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(200))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    action: Mapped[str] = mapped_column(Text, default="")
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rescheduled_count: Mapped[int] = mapped_column(Integer, default=0)

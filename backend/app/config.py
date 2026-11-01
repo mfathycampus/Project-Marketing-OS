@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     metrics_refresh_hours: float = 6.0  # how often results of published Meta posts are fetched (0 = never)
     publish_default_time: str = "19:00"  # local project time
     auto_schedule_on_approval: bool = True  # create platform publications after approval
+    alert_poll_interval_s: float = 300.0
+    alert_webhook_url: str = ""  # optional Slack/Teams-compatible JSON webhook
+    auto_reschedule_on_alert: bool = False  # opt-in: move future posts after a confirmed drop
     publish_max_attempts: int = 3
     auto_migrate: bool = True  # sqlite only: create/upgrade tables on startup
     worker_poll_interval_s: float = 1.0

@@ -1,6 +1,6 @@
 """The learning loop: results of published posts -> lessons -> fed into the next campaign / video."""
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -8,7 +8,7 @@ import pytest
 from app.ai.context import build_campaign_context
 from app.config import settings
 from app.designs.canva.crypto import encrypt
-from app.insights import lessons, metrics
+from app.insights import alerts, lessons, metrics
 from app.models import PostMetric, Project, Publication, SocialConnection
 from app.social import meta
 from app.storage.local import LocalStorage
@@ -117,6 +117,25 @@ def test_manual_metrics_need_a_published_post(client, approved, session):  # noq
     pub.status = "scheduled"
     session.commit()
     assert client.put(f"/api/v1/publications/{pub.id}/metrics", json={"likes": 1}).status_code == 409
+
+
+def test_smart_alert_reschedules_future_posts_once(client, approved, session, monkeypatch):  # noqa: F811
+    pid, body = approved
+    now = datetime.now(timezone.utc)
+    previous = _published(session, pid, body["items"][0]["id"], "linkedin", "OLD")
+    previous.published_at = now - timedelta(days=8)
+    recent = _published(session, pid, body["items"][0]["id"], "instagram", "NEW")
+    recent.published_at = now - timedelta(days=1)
+    future = Publication(content_item_id=uuid.UUID(body["items"][1]["id"]), project_id=uuid.UUID(pid), platform="facebook",
+                         provider="manual", status="scheduled", scheduled_at=now + timedelta(days=2))
+    session.add_all([future, PostMetric(publication_id=previous.id, project_id=uuid.UUID(pid), reach=1000, likes=100),
+                     PostMetric(publication_id=recent.id, project_id=uuid.UUID(pid), reach=1000, likes=1)])
+    session.commit()
+    monkeypatch.setattr(settings, "auto_reschedule_on_alert", True)
+    created = alerts.sync_project(session, uuid.UUID(pid))
+    assert len(created) == 1 and created[0].type == "engagement_drop" and created[0].rescheduled_count == 1
+    session.refresh(future)
+    assert future.scheduled_at.date() == (now + timedelta(days=3)).date()
 
 
 def test_studio_results_and_lessons_feed_the_next_script(client, fake_llm, tmp_path, monkeypatch):

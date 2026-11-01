@@ -27,6 +27,13 @@ def refresh_metrics() -> dict:
         return refresh(s)
 
 
+def monitor_alerts() -> int:
+    from app.insights.alerts import monitor_all
+
+    with SessionLocal() as s:
+        return monitor_all(s)
+
+
 class PublishingWorker:
     def __init__(self):
         self._stop = threading.Event()
@@ -45,6 +52,7 @@ class PublishingWorker:
 
     def _loop(self) -> None:
         next_metrics = time.monotonic() + 120  # first results fetch shortly after start-up
+        next_alerts = time.monotonic() + min(settings.alert_poll_interval_s, 10)
         while not self._stop.is_set():
             try:
                 process_due()
@@ -56,4 +64,12 @@ class PublishingWorker:
                     log.info("metrics refreshed: %s", refresh_metrics())
                 except Exception:  # noqa: BLE001
                     log.exception("metrics refresh error")
+            if settings.alert_poll_interval_s > 0 and time.monotonic() >= next_alerts:
+                next_alerts = time.monotonic() + settings.alert_poll_interval_s
+                try:
+                    created = monitor_alerts()
+                    if created:
+                        log.info("smart alerts created: %s", created)
+                except Exception:  # noqa: BLE001
+                    log.exception("smart alert monitor error")
             self._stop.wait(settings.publish_poll_interval_s)
