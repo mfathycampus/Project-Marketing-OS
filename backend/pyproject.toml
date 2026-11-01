@@ -32,5 +32,8 @@ ugc = ["faster-whisper>=1.0"]  # speech-to-text for "your face" videos (installe
 include = ["app*"]
 
 [tool.pytest.ini_options]
-markers = ["real_music: use the real music generator (slow)"]
+markers = [
+  "real_music: use the real music generator (slow)",
+  "chromium: needs Playwright Chromium (skipped when missing unless REQUIRE_CHROMIUM=1)",
+]
 testpaths = ["tests"]

@@ -9,7 +9,9 @@ from app.config import settings
 from app.designs.canva import oauth
 from app.designs.canva.client import CanvaClient, CanvaError
 from app.designs.canva.provider import CanvaProvider
-from app.designs.html_renderer import HtmlRenderer, render_html
+import os
+
+from app.designs.html_renderer import HtmlRenderer, RendererUnavailable, render_html
 from app.designs.provider import DesignRequest, DesignResult
 from app.designs.registry import DesignSpecError, build_values
 from app.designs.service import DesignService
@@ -59,8 +61,15 @@ def test_html_is_escaped_and_rtl():
     assert "<script>x</script>" not in html and "&lt;script&gt;" in html and 'dir="rtl"' in html
 
 
+@pytest.mark.chromium
 def test_html_renderer_makes_real_png():
-    r = HtmlRenderer().render(DesignRequest("offer_square", {"headline": "عرض نهاية الأسبوع", "cta": "اطلب الآن", "price": "49 ريال"}))
+    """Needs Playwright's Chromium. Skipped on machines without it, except where REQUIRE_CHROMIUM=1 (CI)."""
+    try:
+        r = HtmlRenderer().render(DesignRequest("offer_square", {"headline": "عرض نهاية الأسبوع", "cta": "اطلب الآن", "price": "49 ريال"}))
+    except RendererUnavailable as exc:
+        if os.environ.get("REQUIRE_CHROMIUM") == "1":
+            raise
+        pytest.skip(f"Chromium not installed: {exc}")
     assert r.png.startswith(PNG) and (r.width, r.height) == (1080, 1080)
 
 

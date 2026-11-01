@@ -16,6 +16,7 @@ jobs:
       WORKER_ENABLED: "false"
       AUTO_SCHEDULE_ON_APPROVAL: "false"
       APP_PASSWORD: ""
+      REQUIRE_CHROMIUM: "1"  # the real HTML renderer must be tested here, never skipped
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,10 +32,12 @@ jobs:
         run: |
           python -m pip install -r requirements.lock
           python -m pip install -e ".[dev]"
+      - name: Install Chromium for the HTML renderer
+        run: python -m playwright install --with-deps chromium
       - name: Compile backend
         run: python -m compileall -q app
       - name: Run tests
-        run: python -m pytest tests -q -ra --tb=short
+        run: timeout 900 python -m pytest tests -q -ra --tb=short
       - name: Check frontend syntax
         working-directory: .
         run: node --check frontend/app.js
