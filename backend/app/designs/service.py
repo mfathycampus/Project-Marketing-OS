@@ -54,9 +54,14 @@ class DesignService:
         template_key = item.design.get("template_key", "")
         fields = {**(item.design.get("fields", {}) or {})}
         image_media_id = fields.get("image_media_id")
+        logo_media_id = getattr(brand, "logo_media_id", None) if brand else None
+        if image_media_id and image_media_id == logo_media_id:
+            fields.pop("image_media_id", None)
+            image_media_id = None
+            item.design = {**item.design, "fields": fields, "image_selection": "automatic_excluded_logo"}
         if not image_media_id:
             candidate = choose_best_image(
-                get_library().list(),
+                [m for m in get_library().list() if m.get("id") != logo_media_id],
                 " ".join([item.headline, item.caption, str(fields.get("description", ""))]),
                 template_key,
             )
@@ -72,7 +77,7 @@ class DesignService:
             primary_color=brand.primary_color if brand else "#0F766E",
             secondary_color=brand.secondary_color if brand else "#F59E0B",
             brand_name=brand.name if brand else project.name,
-            logo=get_library().resolve(getattr(brand, "logo_media_id", None)) or "",
+            logo=get_library().resolve(logo_media_id) or "",
             logo_position=getattr(brand, "logo_position", "top_right") or "top_right",
             video_style=getattr(brand, "video_style", None) or "modern",
             website=getattr(brand, "website", "") or "",

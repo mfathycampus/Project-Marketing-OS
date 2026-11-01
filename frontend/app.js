@@ -563,6 +563,7 @@ function MediaLibraryPage() {
   const [items, reload] = useFetch("/media");
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
+  const [focusSaving, setFocusSaving] = useState("");
   const upload = async (e) => {
     e.preventDefault();
     const files = [...e.target.files.files];
@@ -582,7 +583,8 @@ function MediaLibraryPage() {
   const setFocus = async (m, e) => {
     const r = e.currentTarget.getBoundingClientRect();
     const focus = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
-    await api(`/media/${m.id}`, { method: "PATCH", body: { focus } }); reload();
+    setFocusSaving(m.id);
+    try { await api(`/media/${m.id}`, { method: "PATCH", body: { focus } }); reload(); } finally { setFocusSaving(""); }
   };
   const clearFocus = async (m) => { await api(`/media/${m.id}`, { method: "PATCH", body: { clear_focus: true } }); reload(); };
   const save = async (m, description) => { if (description !== m.description) { await api(`/media/${m.id}`, { method: "PATCH", body: { description } }); reload(); } };
@@ -600,6 +602,7 @@ function MediaLibraryPage() {
         <button class="primary" disabled=${busy}>${busy ? html`<${Busy} text="جارٍ الرفع..." />` : "رفع"}</button>
       </div>
     </form>
+    <p class="muted">لتثبيت نقطة التركيز: اضغط مباشرة على وجه الشخص أو المنتج أو الجزء الذي يجب الحفاظ عليه عند القص. تظهر العلامة البرتقالية بعد الحفظ، وتُستخدم تلقائيًا في كل المنصات.</p>
     ${items === null ? html`<${Busy} text="تحميل..." />` : items.length === 0 ? html`<p class="muted">المكتبة فارغة.</p>` : html`
       <div class="grid">${items.map((m) => html`<div class="card item" key=${m.id}>
         ${m.kind === "audio" ? html`<div class="ph" style="aspect-ratio:auto;padding:22px 8px;flex-direction:column;gap:10px">🎵<audio controls preload="none" src=${`${API}/media/${m.id}/file`} style="width:100%"></audio></div>`
@@ -610,7 +613,7 @@ function MediaLibraryPage() {
         <p class="muted" style="max-height:none">${m.kind === "audio" ? `🎵 موسيقى · ${((m.duration_ms || 0) / 1000).toFixed(0)} ث · تُستخدم خلفية للفيديوهات`
           : html`${m.kind === "video" ? "🎬 تسجيل" : "🖼️ صورة"} · ${m.width}×${m.height}${m.duration_ms ? ` · ${(m.duration_ms / 1000).toFixed(0)} ث` : ""}
           · ${m.width >= m.height * 1.05 ? "🖥️ تظهر في نافذة متصفح" : "📱 تظهر في هاتف"}`}</p>
-        ${m.kind === "image" && html`<p class="muted" style="max-height:none;font-size:13px">${m.focus
+        ${m.kind === "image" && html`<p class="muted" style="max-height:none;font-size:13px">${focusSaving === m.id ? "جارٍ حفظ نقطة التركيز..." : m.focus
           ? html`🎯 نقطة التركيز محددة: يتحرك المؤشر إليها وينقر ثم يقرّب. <a href="#" onClick=${(e) => { e.preventDefault(); clearFocus(m); }}>إزالة</a>`
           : "🎯 اضغط على الصورة على الزر أو الجزء المهم ليشير إليه الفيديو ويقرّب عليه"}</p>`}
         <textarea rows="2" maxlength="300" placeholder="اكتب ما يظهر في الشاشة" value=${m.description} onBlur=${(e) => save(m, e.target.value)}></textarea>

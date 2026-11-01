@@ -35,7 +35,7 @@ def render_html(req: DesignRequest) -> str:
         image_style = "block"
     ctx.update(
         WIDTH=spec.width, HEIGHT=spec.height, PRIMARY=escape(req.primary_color),
-        SECONDARY=escape(req.secondary_color), BRAND=escape(req.brand_name),
+        SECONDARY=escape(req.secondary_color), BRAND=escape("" if req.logo else req.brand_name),
         DIR="rtl" if req.rtl else "ltr",
         EYEBROW=escape(req.values.get("eyebrow", "")), LABEL=escape(req.values.get("label", "")),
         FOOTER=escape(req.values.get("footer", "")), BEFORE=escape(req.values.get("before", "")),

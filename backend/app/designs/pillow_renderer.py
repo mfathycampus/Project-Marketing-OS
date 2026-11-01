@@ -238,7 +238,7 @@ class PillowRenderer:
         extra = {k: (req.values.get(k) or "").strip() for k in ("eyebrow", "before", "after", "step_1", "step_2", "step_3", "footer")}
         primary, secondary = _rgb(req.primary_color, "#0F766E"), _rgb(req.secondary_color, "#F59E0B")
         white, ink, dark = (255, 255, 255), _rgb(INK, INK), _rgb(DARK, DARK)
-        brand = req.brand_name or ""
+        brand = "" if req.logo else (req.brand_name or "")
 
         if req.template_key == "problem_solution_square":
             img = Image.new("RGB", (w, h), (245, 247, 245))
@@ -315,6 +315,7 @@ class PillowRenderer:
         extra = {k: (req.values.get(k) or "").strip() for k in ("eyebrow", "before", "after", "step_1", "step_2", "step_3", "footer")}
         primary, secondary = _rgb(req.primary_color, "#0F766E"), _rgb(req.secondary_color, "#F59E0B")
         white, ink, dark = (255, 255, 255), _rgb(INK, INK), _rgb(DARK, DARK)
+        brand = "" if req.logo else (req.brand_name or "")
         vertical = h > w * 1.15
         wide = w > h * 1.35
         margin = max(48, int(min(w, h) * (0.07 if not wide else 0.055)))
@@ -340,7 +341,7 @@ class PillowRenderer:
             c = _Canvas(img, req.rtl, margin, w - margin)
             if image_box:
                 _paste_media(img, req.image_path, image_box, max(18, int(20 * scale)), req.image_focus)
-            c.paint(Block(req.brand_name, small + 8, True, white), margin, 1.0)
+            c.paint(Block(brand, small + 8, True, white), margin, 1.0)
             c.paint(Block(extra["eyebrow"], small, False, (214, 231, 227), margin_top=8), margin + small + 12, 1.0)
             top = int(h * (.22 if vertical else .20))
             c.paint(Block(v["headline"], title_size, True, white, line_height=1.18), top, 1.0)
@@ -355,7 +356,7 @@ class PillowRenderer:
             c = _Canvas(img, req.rtl, margin, w - margin)
             if image_box:
                 _paste_media(img, req.image_path, image_box, max(18, int(22 * scale)), req.image_focus)
-            c.paint(Block(req.brand_name, small + 6, True, primary), margin, 1.0)
+            c.paint(Block(brand, small + 6, True, primary), margin, 1.0)
             c.paint(Block(extra["eyebrow"], small, False, _rgb("#62706C", "#62706C"), margin_top=8), margin + small + 12, 1.0)
             top = int(h * (.22 if vertical else .24))
             c.paint(Block(v["headline"], title_size, True, ink, line_height=1.18), top, 1.0)
@@ -364,7 +365,7 @@ class PillowRenderer:
             c.paint(Block("قبل\n" + extra["before"], body_size, True, _rgb("#4E5D58", "#4E5D58"), line_height=1.3, pill=_rgb("#E7EBE9", "#E7EBE9"), pad=(18, 20)), box_y, .82)
             c.paint(Block("بعد\n" + extra["after"], body_size, True, white, line_height=1.3, pill=primary, pad=(18, 20)), box_y + int(h * .15), .82)
         else:
-            groups = [[Block(req.brand_name, max(26, int(40 * scale)), alpha=.85)],
+            groups = [[Block(brand, max(26, int(40 * scale)), alpha=.85)],
                       [Block(v["headline"], title_size, True, white, line_height=1.2),
                        Block(v["description"], body_size, alpha=.9, line_height=1.4, margin_top=18)]]
             if v["price"]:
