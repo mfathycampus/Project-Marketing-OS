@@ -1,7 +1,8 @@
 """Results of published content + the lessons Claude draws from them (the learning loop)."""
 import uuid
+from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -34,9 +35,14 @@ def _project(session: Session, pid: uuid.UUID) -> Project:
 
 
 @router.get("/projects/{project_id}/results")
-def results(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def results(project_id: uuid.UUID, campaign_id: uuid.UUID | None = None,
+            platform: str | None = Query(default=None, max_length=20),
+            start: date | None = None, end: date | None = None,
+            session: Session = Depends(get_session)):
     _project(session, project_id)
-    return {"results": metrics.project_results(session, project_id),
+    filters = {"campaign_id": campaign_id, "platform": platform, "start": start, "end": end}
+    return {"results": metrics.project_results(session, project_id, **filters),
+            "summary": metrics.project_summary(session, project_id, **filters),
             "lessons": lessons.out(lessons.latest(session, project_id))}
 
 

@@ -1,7 +1,7 @@
 """Results of published posts: fetched from Meta (Facebook / Instagram) or typed in by hand."""
 import logging
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 
 import httpx
 from sqlalchemy import select
@@ -116,7 +116,8 @@ def refresh(session: Session, project_id: uuid.UUID | None = None, client=None) 
     return {"updated": done, "failed": failed}
 
 
-def project_results(session: Session, project_id: uuid.UUID) -> list[dict]:
+def project_results(session: Session, project_id: uuid.UUID, campaign_id: uuid.UUID | None = None,
+                    platform: str | None = None, start: date | None = None, end: date | None = None) -> list[dict]:
     pubs = session.scalars(select(Publication).where(Publication.project_id == project_id,
                                                      Publication.status == "published")
                            .order_by(Publication.published_at.desc())).all()
@@ -125,11 +126,70 @@ def project_results(session: Session, project_id: uuid.UUID) -> list[dict]:
     out = []
     for p in pubs:
         item = session.get(ContentItem, p.content_item_id)
+        if platform and p.platform != platform:
+            continue
+        if campaign_id and (item is None or item.campaign_id != campaign_id):
+            continue
+        published_day = p.published_at.date() if p.published_at else None
+        if start and (published_day is None or published_day < start):
+            continue
+        if end and (published_day is None or published_day > end):
+            continue
         out.append({"publication_id": str(p.id), "platform": p.platform, "url": p.external_url,
                     "published_at": p.published_at.isoformat() if p.published_at else None,
                     "headline": item.headline if item else "", "media_type": item.media_type if item else "image",
                     "campaign_id": str(item.campaign_id) if item else None, "metrics": as_dict(metrics.get(p.id))})
     return out
+
+
+def project_summary(session: Session, project_id: uuid.UUID, campaign_id: uuid.UUID | None = None,
+                    platform: str | None = None, start: date | None = None, end: date | None = None) -> dict:
+    """Aggregate comparable KPIs without treating missing metrics as zero performance."""
+    rows = project_results(session, project_id, campaign_id, platform, start, end)
+    measured = [r for r in rows if r["metrics"] and any(r["metrics"].get(k) is not None for k in FIELDS)]
+    totals = {k: sum((r["metrics"].get(k) or 0) for r in measured) for k in
+              ("views", "reach", "likes", "comments", "shares", "saves", "clicks")}
+    engagement = totals["likes"] + totals["comments"] + totals["shares"] + totals["saves"]
+    denominator = totals["reach"] or totals["views"]
+
+    def group(key: str) -> list[dict]:
+        out = []
+        for value in sorted({r[key] for r in rows}):
+            subset = [r for r in measured if r[key] == value]
+            m = {k: sum((r["metrics"].get(k) or 0) for r in subset) for k in ("views", "reach", "likes", "comments", "shares", "saves", "clicks")}
+            e = m["likes"] + m["comments"] + m["shares"] + m["saves"]
+            d = m["reach"] or m["views"]
+            out.append({"key": value, "posts": len([r for r in rows if r[key] == value]),
+                        "measured": len(subset), **m, "engagement_rate": round(e / d, 4) if d else None})
+        return out
+
+    top = sorted(measured, key=lambda r: (r["metrics"].get("score") or 0), reverse=True)[:5]
+    recommendations = []
+    if rows and not measured:
+        recommendations.append({"priority": "high", "type": "measurement", "title": "فعّل قياس النتائج",
+                                "reason": "لا توجد أرقام أداء قابلة للمقارنة ضمن الفلتر الحالي.",
+                                "action": "اربط صلاحيات Insights أو سجّل نتائج المنشورات يدويًا بعد النشر."})
+    elif rows and len(measured) / len(rows) < 0.5:
+        recommendations.append({"priority": "medium", "type": "measurement", "title": "ارفع تغطية القياس",
+                                "reason": f"تم قياس {len(measured)} من أصل {len(rows)} منشورًا فقط.",
+                                "action": "أكمل بيانات الوصول والتفاعل قبل مقارنة الحملات."})
+    if measured and denominator and engagement / denominator < 0.02:
+        recommendations.append({"priority": "high", "type": "content", "title": "اختبر افتتاحية وCTA أقوى",
+                                "reason": f"معدل التفاعل الحالي {engagement / denominator:.1%}.",
+                                "action": "أعد إنتاج أفضل فكرة بعنوان أقصر، سؤال مباشر، ودعوة واضحة للفعل."})
+    for platform_row in sorted([x for x in group("platform") if x["engagement_rate"] is not None],
+                               key=lambda x: x["engagement_rate"], reverse=True):
+        if len(group("platform")) > 1:
+            recommendations.append({"priority": "medium", "type": "platform", "title": f"ضاعف الاختبار على {platform_row['key']}",
+                                    "reason": f"حققت أعلى معدل تفاعل قابل للقياس: {platform_row['engagement_rate']:.1%}.",
+                                    "action": "انقل أفضل قالب ورسالة إلى نسختين إضافيتين على هذه المنصة."})
+            break
+    return {"published": len(rows), "measured": len(measured), "coverage": round(len(measured) / len(rows), 4) if rows else 0,
+            **totals, "engagement": engagement, "engagement_rate": round(engagement / denominator, 4) if denominator else None,
+            "by_platform": group("platform"), "by_campaign": group("campaign_id"),
+            "top_posts": [{"publication_id": r["publication_id"], "headline": r["headline"], "platform": r["platform"],
+                           "score": r["metrics"].get("score"), "engagement_rate": round(((r["metrics"].get("likes") or 0) + (r["metrics"].get("comments") or 0) + (r["metrics"].get("shares") or 0) + (r["metrics"].get("saves") or 0)) / ((r["metrics"].get("reach") or r["metrics"].get("views") or 0)), 4) if (r["metrics"].get("reach") or r["metrics"].get("views")) else None} for r in top],
+            "recommendations": recommendations}
 
 
 def project_lessons(session: Session, llm, project_id: uuid.UUID) -> dict:

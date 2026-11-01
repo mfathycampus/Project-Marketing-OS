@@ -93,6 +93,12 @@ def test_results_manual_entry_lessons_and_campaign_context(client, approved, ses
     client.put(f"/api/v1/publications/{pubs[1].id}/metrics", json={"reach": 1000, "likes": 10})
     res = client.get(f"/api/v1/projects/{pid}/results").json()
     assert len(res["results"]) == 2 and res["lessons"] is None
+    assert res["summary"]["published"] == 2 and res["summary"]["measured"] == 2
+    assert res["summary"]["engagement"] == 112 and res["summary"]["engagement_rate"] == pytest.approx(0.0448)
+    assert res["summary"]["by_platform"][0]["key"] == "linkedin" and len(res["summary"]["top_posts"]) == 2
+    filtered = client.get(f"/api/v1/projects/{pid}/results?platform=linkedin&start=2026-01-01&end=2099-12-31").json()
+    assert len(filtered["results"]) == 2 and filtered["summary"]["published"] == 2
+    assert client.get(f"/api/v1/projects/{pid}/results?platform=instagram").json()["summary"]["published"] == 0
 
     fake_llm.responses.append(LESSON)
     out = client.post(f"/api/v1/projects/{pid}/lessons").json()
