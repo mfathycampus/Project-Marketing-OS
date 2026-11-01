@@ -111,7 +111,10 @@ mkdir -p "$APP_DIR/backend/var/storage"
 chown -R "$APP_USER:$APP_USER" "$APP_DIR"
 
 say "5/9 Python 3.11 environment and pinned packages"
-as_app() { sudo -u "$APP_USER" -H env UV_PYTHON_INSTALL_DIR=/home/$APP_USER/.local/share/uv/python "$@"; }
+# Run as the app user from a folder it can read: sudo keeps the caller's working directory (e.g. /home/ubuntu,
+# mode 750), and uv looks for uv.toml / .python-version there ("Permission denied").
+cd "$APP_DIR"
+as_app() { sudo -u "$APP_USER" -H env UV_NO_CONFIG=1 UV_PYTHON_INSTALL_DIR=/home/$APP_USER/.local/share/uv/python "$@"; }
 as_app uv python install 3.11 >/dev/null
 [[ -x "$APP_DIR/backend/.venv/bin/python" ]] || as_app uv venv -q -p 3.11 "$APP_DIR/backend/.venv"
 ( cd "$APP_DIR/backend" && as_app uv pip install -q -p .venv/bin/python -r requirements.lock && as_app uv pip install -q -p .venv/bin/python -e . )
