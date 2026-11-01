@@ -73,3 +73,13 @@ Content status ends at APPROVED; scheduled/published/failed belong to per-platfo
 - Unverified against live LinkedIn (docs unreachable from the sandbox). Organization posting needs LinkedIn's approval of the
   Community Management API product; until then LinkedIn stays on the manual provider.
 - Tokens last ~60 days; the UI shows the expiry and the provider fails permanently (no retries) once it passes or on 401/403.
+
+## Free LLM providers (failover router)
+`AI_PROVIDER=free|hybrid` routes generation through `app/ai/free_providers.py`: OpenAI-compatible
+free tiers (catalogue from mnfst/awesome-free-llm-apis) tried in order, with a 60s cooldown for a
+provider after 429/5xx/auth errors. `hybrid` appends Anthropic as the final fallback. Free tiers may
+log or train on prompts: don't send customer personal data. Output quality varies by model; the
+orchestrator's validation + one repair retry still applies. Model names/limits drift: override via env.
+Keys: `python -m app.ai.key_check [--setup]` verifies keys (GET /models, no quota used) and saves valid
+ones to the gitignored repo-root `.env` (hidden prompt, never echoed). Keys are created manually by the
+operator on each provider's site; account/key creation is deliberately not automated (provider ToS).
