@@ -18,6 +18,9 @@ def render_html(req: DesignRequest) -> str:
     raw = (TEMPLATES / f"{req.template_key}.html").read_text(encoding="utf-8")
     ctx = {f.name.upper(): escape(req.values.get(f.name, "")) for f in spec.fields}
     image_src, image_style = "", "none"
+    image_position = "50% 50%"
+    if req.image_focus:
+        image_position = f"{req.image_focus[0] * 100:.1f}% {req.image_focus[1] * 100:.1f}%"
     if req.image_path and os.path.isfile(req.image_path):
         raw_image = Path(req.image_path).read_bytes()
         mime = mimetypes.guess_type(req.image_path)[0] or "image/png"
@@ -31,7 +34,7 @@ def render_html(req: DesignRequest) -> str:
         FOOTER=escape(req.values.get("footer", "")), BEFORE=escape(req.values.get("before", "")),
         AFTER=escape(req.values.get("after", "")), STEP_1=escape(req.values.get("step_1", "")),
         STEP_2=escape(req.values.get("step_2", "")), STEP_3=escape(req.values.get("step_3", "")),
-        IMAGE_SRC=image_src, IMAGE_STYLE=image_style,
+        IMAGE_SRC=image_src, IMAGE_STYLE=image_style, IMAGE_POSITION=image_position,
     )
     return Template(raw).safe_substitute(ctx)
 

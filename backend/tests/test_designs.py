@@ -77,6 +77,21 @@ def test_responsive_platform_renderer_uses_target_layout():
             assert image.size == size
 
 
+def test_pillow_renderer_accepts_image_focus_for_smart_crop(tmp_path):
+    from PIL import Image
+    from app.designs.pillow_renderer import PillowRenderer
+
+    source = tmp_path / "wide.png"
+    Image.new("RGB", (1200, 400), (40, 120, 80)).save(source)
+    result = PillowRenderer().render(DesignRequest("offer_square", {"headline": "H", "cta": "C"}, image_path=str(source), image_focus=(0.9, 0.5)))
+    assert result.png.startswith(PNG) and _png_size(result.png) == (1080, 1080)
+
+
+def test_html_renderer_uses_image_focus_position():
+    html = render_html(DesignRequest("offer_square", {"headline": "H", "cta": "C"}, image_path="x.png", image_focus=(0.2, 0.8)))
+    assert "object-position:20.0% 80.0%" in html
+
+
 def test_service_happy_path_and_idempotency(client, session, item_id, storage):
     provider = StubProvider()
     svc = DesignService(session, provider, storage)

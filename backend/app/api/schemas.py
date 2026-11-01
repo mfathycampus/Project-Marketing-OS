@@ -124,6 +124,7 @@ class ContentPatch(BaseModel):
     cta: str | None = Field(default=None, max_length=100)
     planned_date: date | None = None
     media_type: Literal["image", "video"] | None = None
+    image_media_id: str | None = Field(default=None, max_length=40)
     video_scenes: list[str] | None = Field(default=None, max_length=6)  # on-screen lines (stored in design)
     video_broll: list[str] | None = Field(default=None, max_length=6)  # English Pexels search terms per scene
     video_media: list[str] | None = Field(default=None, max_length=6)  # media-library id per scene ('' = none)

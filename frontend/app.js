@@ -273,14 +273,14 @@ function VariantRow({ v, locked, onSave, onDelete }) {
 function EditModal({ it, onClose, onSaved }) {
   const isVideo = it.media_type === "video";
   const lines = (k) => ((it.design || {})[k] || []).join("\n");
-  const [f, setF] = useState({ headline: it.headline, caption: it.caption, cta: it.cta, planned_date: it.planned_date || "",
+  const [f, setF] = useState({ headline: it.headline, caption: it.caption, cta: it.cta, planned_date: it.planned_date || "", image_media_id: it.design?.fields?.image_media_id || "",
     video_scenes: lines("video_scenes"), video_broll: lines("video_broll"), video_media: [...((it.design || {}).video_media || [])],
     video_stats: [...((it.design || {}).video_stats || [])], video_compare: [...((it.design || {}).video_compare || [])] });
   const [media] = useFetch("/media");
   const save = async (e) => {
     e.preventDefault();
     const split = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 6);
-    const body = { ...f, planned_date: f.planned_date || null, video_scenes: split(f.video_scenes), video_broll: split(f.video_broll) };
+    const body = { ...f, planned_date: f.planned_date || null, image_media_id: f.image_media_id || null, video_scenes: split(f.video_scenes), video_broll: split(f.video_broll) };
     body.video_media = body.video_scenes.map((_, i) => f.video_media[i] || "");
     body.video_stats = body.video_scenes.map((_, i) => f.video_stats[i] || "");
     body.video_compare = body.video_scenes.map((_, i) => f.video_compare[i] || "");
@@ -294,6 +294,7 @@ function EditModal({ it, onClose, onSaved }) {
     <p><label>النص</label><textarea value=${f.caption} onInput=${(e) => setF({ ...f, caption: e.target.value })}></textarea></p>
     <p><label>زر الدعوة</label><input maxlength="100" value=${f.cta} onInput=${(e) => setF({ ...f, cta: e.target.value })} /></p>
     <p><label>تاريخ النشر</label><input type="date" value=${f.planned_date} onInput=${(e) => setF({ ...f, planned_date: e.target.value })} /></p>
+    ${!isVideo && html`<p><label>الصورة داخل القالب</label><select value=${f.image_media_id} onChange=${(e) => setF({ ...f, image_media_id: e.target.value })}><option value="">بدون صورة</option>${(media || []).filter((m) => m.kind === "image").map((m) => html`<option value=${m.id}>${(m.description || m.filename).slice(0, 60)} · ${m.width}×${m.height}</option>`)}</select><span class="muted">تُستخدم نقطة التركيز المسجلة للصورة عند القص. بعد الحفظ أعد توليد التصميم.</span></p>`}
     ${isVideo && html`<p><label>مشاهد الفيديو (سطر لكل مشهد، حتى 6). ضع *نجمتين* حول الكلمة المهمة</label><textarea rows="4" value=${f.video_scenes} onInput=${(e) => setF({ ...f, video_scenes: e.target.value })}></textarea></p>
       <p><label>لكل مشهد (اختياري): رقم متحرك مثل 5|ساعات توفرها، ومقارنة مثل يدوي|تلقائي${media && media.length ? " ولقطة تطبيق داخل هاتف" : ""}</label>
         ${f.video_scenes.split("\n").filter((x) => x.trim()).slice(0, 6).map((sc, i) => html`<div class="row" style="align-items:center;margin-bottom:6px">

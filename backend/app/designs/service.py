@@ -52,6 +52,7 @@ class DesignService:
         brand = project.brand_profile
         template_key = item.design.get("template_key", "")
         values = build_values(template_key, item.headline, item.cta, item.design.get("fields", {}))
+        image_media_id = item.design.get("fields", {}).get("image_media_id")
         req = DesignRequest(
             template_key=template_key,
             values=values,
@@ -62,11 +63,13 @@ class DesignService:
             video_style=getattr(brand, "video_style", None) or "modern",
             website=getattr(brand, "website", "") or "",
             offer=getattr(brand, "offer", "") or "",
-            image_path=get_library().resolve(item.design.get("fields", {}).get("image_media_id")) or "",
+            image_path=get_library().resolve(image_media_id) or "",
+            image_focus=get_library().focus_of(image_media_id),
         )
         video = self._video_request(item, values, req) if item.media_type == "video" else None
         digest = hashlib.sha256(
             json.dumps([getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color,
+                        req.image_path, req.image_focus,
                         video.__dict__ if video else None], sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()[:24]
         req.idempotency_key = f"{item.id}:{digest}"

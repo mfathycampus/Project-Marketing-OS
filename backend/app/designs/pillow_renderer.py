@@ -83,13 +83,15 @@ def _rgb(color: str, fallback: str) -> tuple[int, int, int]:
         return Image.new("RGB", (1, 1), fallback).getpixel((0, 0))
 
 
-def _paste_media(canvas: Image.Image, path: str, box: tuple[int, int, int, int], radius: int = 24) -> None:
+def _paste_media(canvas: Image.Image, path: str, box: tuple[int, int, int, int], radius: int = 24,
+                 focus: tuple[float, float] | None = None) -> None:
     """Crop a library image to a stable card without failing the design if it is unavailable."""
     if not path or not Path(path).is_file():
         return
     try:
         with Image.open(path) as source:
-            image = ImageOps.fit(source.convert("RGB"), (box[2] - box[0], box[3] - box[1]), method=Image.Resampling.LANCZOS)
+            image = ImageOps.fit(source.convert("RGB"), (box[2] - box[0], box[3] - box[1]),
+                                 method=Image.Resampling.LANCZOS, centering=focus or (0.5, 0.5))
         mask = Image.new("L", image.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, image.width, image.height), radius=radius, fill=255)
         canvas.paste(image, (box[0], box[1]), mask)
@@ -304,7 +306,7 @@ class PillowRenderer:
                 image_box = (margin, margin, int(w * .35), h - margin)
             else:
                 image_box = (margin, margin, margin + int(min(w, h) * .28), margin + int(min(w, h) * .28))
-            _paste_media(img, req.image_path, image_box, max(18, int(24 * scale)))
+            _paste_media(img, req.image_path, image_box, max(18, int(24 * scale)), req.image_focus)
 
         title_size = max(42, int((82 if vertical else 76 if wide else 92) * scale))
         body_size = max(24, int((34 if vertical else 30) * scale))
@@ -314,7 +316,7 @@ class PillowRenderer:
             img = bg
             c = _Canvas(img, req.rtl, margin, w - margin)
             if image_box:
-                _paste_media(img, req.image_path, image_box, max(18, int(20 * scale)))
+                _paste_media(img, req.image_path, image_box, max(18, int(20 * scale)), req.image_focus)
             c.paint(Block(req.brand_name, small + 8, True, white), margin, 1.0)
             c.paint(Block(extra["eyebrow"], small, False, (214, 231, 227), margin_top=8), margin + small + 12, 1.0)
             top = int(h * (.22 if vertical else .20))
@@ -329,7 +331,7 @@ class PillowRenderer:
             img = Image.new("RGB", (w, h), (245, 247, 245))
             c = _Canvas(img, req.rtl, margin, w - margin)
             if image_box:
-                _paste_media(img, req.image_path, image_box, max(18, int(22 * scale)))
+                _paste_media(img, req.image_path, image_box, max(18, int(22 * scale)), req.image_focus)
             c.paint(Block(req.brand_name, small + 6, True, primary), margin, 1.0)
             c.paint(Block(extra["eyebrow"], small, False, _rgb("#62706C", "#62706C"), margin_top=8), margin + small + 12, 1.0)
             top = int(h * (.22 if vertical else .24))
