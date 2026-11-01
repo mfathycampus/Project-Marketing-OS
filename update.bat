@@ -19,6 +19,15 @@ if errorlevel 1 (
   echo Resolve the branch divergence manually, then run this script again.
   goto :end
 )
+if exist "backend\.venv\Scripts\python.exe" (
+  echo Installing pinned dependencies...
+  "backend\.venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r backend\requirements.lock
+  "backend\.venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -e "backend[dev]"
+  if errorlevel 1 (
+    echo ERROR: dependency installation failed after update.
+    goto :end
+  )
+)
 for /f "delims=" %%c in ('git log -1 --format^="%%h %%s"') do echo Now at: %%c
 echo Update complete.
 

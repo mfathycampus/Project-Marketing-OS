@@ -19,13 +19,16 @@ if not exist "%PY%" (
 echo     Python: %PY%
 
 if "%NEW_VENV%"=="1" (
-  echo [2/4] Installing project dependencies from the local lock configuration...
+  echo [2/4] Installing pinned project dependencies...
+  "%PY%" -m pip install --disable-pip-version-check -q -r requirements.lock
   "%PY%" -m pip install --disable-pip-version-check -q -e ".[dev]"
   if errorlevel 1 (
     echo ERROR: package install failed.
     pause
     exit /b 1
   )
+  "%PY%" -m playwright install chromium
+  "%PY%" -m pip install --disable-pip-version-check -q -e ".[ugc]" 2>nul
 )
 
 echo [3/4] Stopping any old server on port 8000...

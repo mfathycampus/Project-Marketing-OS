@@ -88,7 +88,7 @@ def reschedule(pub: Publication, when: datetime) -> Publication:
 
 
 def cancel(pub: Publication) -> Publication:
-    if pub.status not in ("scheduled", "awaiting_manual", "failed"):
+    if pub.status not in ("scheduled", "awaiting_manual", "failed", "needs_check"):
         raise PublishingError(f"cannot cancel a {pub.status} publication")
     pub.status = "cancelled"
     return pub
@@ -110,7 +110,7 @@ def confirm_retry(pub: Publication) -> Publication:
 
 
 def mark_published(pub: Publication, url: str | None = None) -> Publication:
-    if pub.status not in ("awaiting_manual", "scheduled", "failed"):
+    if pub.status not in ("awaiting_manual", "scheduled", "failed", "needs_check"):
         raise PublishingError(f"cannot mark a {pub.status} publication as published")
     pub.status, pub.published_at, pub.external_url = "published", utcnow(), url or pub.external_url
     return pub

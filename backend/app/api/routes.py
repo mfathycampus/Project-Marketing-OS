@@ -158,6 +158,27 @@ def get_llm() -> LLMProvider:
     return get_provider()
 
 
+@router.get("/projects/{project_id}/campaign-suggestion")
+def campaign_suggestion(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    """Return a deterministic, unused campaign angle so the form never repeats old briefs."""
+    _project(session, project_id)
+    previous = list(session.scalars(select(Campaign).where(Campaign.project_id == project_id).order_by(Campaign.created_at)))
+    used = " ".join(f"{c.name} {c.brief} {c.strategy}" for c in previous).casefold()
+    options = [
+        ("مشكلة وحل", "عملية ومباشرة", "أنشئ حملة توضّح مشكلة متكررة لدى الجمهور ثم تشرح الحل العملي الذي تقدمه العلامة، مع مثال واضح ونداء لاتخاذ إجراء."),
+        ("معرفة عملية", "تعليمية وموثوقة", "أنشئ حملة تعليمية تقدم نصائح قصيرة قابلة للتطبيق حول المجال، وتربط كل نصيحة بفائدة ملموسة للجمهور."),
+        ("دليل اجتماعي", "إنسانية وواثقة", "أنشئ حملة مبنية على تجربة عميل أو نتيجة حقيقية، تبرز التحول قبل وبعد دون مبالغة أو وعود غير مثبتة."),
+        ("عرض محدود", "حماسية وواضحة", "أنشئ حملة لعرض محدود المدة تشرح القيمة والسعر أو الميزة بوضوح، وتستخدم إحساسًا بالوقت دون ضغط مبالغ فيه."),
+        ("خطوات", "مبسطة ومحفزة", "أنشئ حملة تشرح طريقة الوصول إلى النتيجة في ثلاث خطوات قصيرة، مع إزالة التعقيد وتوجيه الجمهور إلى أول خطوة الآن."),
+        ("قصة العلامة", "دافئة وأصيلة", "أنشئ حملة تحكي سبب بناء المنتج أو الخدمة، وتربط قصة العلامة بمشكلة حقيقية يعيشها الجمهور اليوم."),
+    ]
+    for angle, tone, brief in options:
+        if angle.casefold() not in used:
+            return {"angle": angle, "tone": tone, "brief": brief, "used_campaigns": len(previous)}
+    angle, tone, brief = options[len(previous) % len(options)]
+    return {"angle": angle, "tone": tone, "brief": brief + " غيّر الأمثلة والافتتاحية عن الحملات السابقة.", "used_campaigns": len(previous)}
+
+
 @router.post("/projects/{project_id}/campaigns", response_model=None, status_code=201)
 def create_campaign(
     project_id: uuid.UUID,

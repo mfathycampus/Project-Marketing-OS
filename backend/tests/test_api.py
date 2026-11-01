@@ -3,7 +3,7 @@ import uuid
 
 from sqlalchemy.orm import sessionmaker
 
-from app.models import CampaignJob
+from app.models import Campaign, CampaignJob
 
 GOOD_ITEM = {
     "type": "social_post", "platform": "instagram", "day_offset": 0,
@@ -72,6 +72,17 @@ def test_async_campaign_is_idempotent_and_pollable(client, fake_llm, engine, mon
     assert campaign_worker.process_one() is True
     state = client.get(f"/api/v1/projects/{pid}/campaign-jobs/{first.json()['job_id']}").json()
     assert state["status"] == "completed" and state["campaign_id"]
+
+
+def test_campaign_suggestion_avoids_previous_angle(client, session):
+    pid = make_project(client)
+    session.add(Campaign(project_id=uuid.UUID(pid), name="حملة قديمة", objective="increase_orders", brief="أنشئ حملة مشكلة وحل للعملاء", strategy="مشكلة وحل"))
+    session.commit()
+    response = client.get(f"/api/v1/projects/{pid}/campaign-suggestion")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["angle"] != "مشكلة وحل"
+    assert data["tone"] and data["brief"] and data["used_campaigns"] == 1
 
 
 def test_long_headline_is_compacted_for_platform(client, fake_llm):

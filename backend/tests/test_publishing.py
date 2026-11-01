@@ -120,6 +120,24 @@ def test_claim_is_exclusive_and_crash_recovery(client, approved, engine, monkeyp
         assert service.claim_due(s2) == first
 
 
+def test_needs_check_requires_explicit_action(client, approved, engine):
+    pid, body = approved
+    pub = client.post(f"/api/v1/content-items/{body['items'][0]['id']}/schedule", json={"scheduled_at": "2030-01-01T10:00:00+00:00"}).json()
+    maker = sessionmaker(engine, expire_on_commit=False)
+    with maker() as session:
+        current = session.get(Publication, uuid.UUID(pub["id"]))
+        current.status = "needs_check"
+        session.commit()
+    assert client.post(f"/api/v1/publications/{pub['id']}/mark-published", json={"url": "https://example.test/already"}).json()["status"] == "published"
+
+    pub2 = client.post(f"/api/v1/content-items/{body['items'][1]['id']}/schedule", json={"scheduled_at": "2030-01-01T10:00:00+00:00"}).json()
+    with maker() as session:
+        current = session.get(Publication, uuid.UUID(pub2["id"]))
+        current.status = "needs_check"
+        session.commit()
+    assert client.post(f"/api/v1/publications/{pub2['id']}/confirm-retry").json()["status"] == "scheduled"
+
+
 def test_cancel_and_reschedule(client, approved):
     pid, body = approved
     iid = body["items"][0]["id"]

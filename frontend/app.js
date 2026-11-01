@@ -9,7 +9,7 @@ const STATUS = {
   draft: "مسودة", ai_generated: "بدون تصميم", design_pending: "جارٍ التصميم", design_ready: "التصميم جاهز",
   pending_approval: "بانتظار الموافقة", approved: "معتمد", rejected: "مرفوض", archived: "مؤرشف",
 };
-const PSTATUS = { scheduled: "مجدول", publishing: "جارٍ النشر", awaiting_manual: "بانتظار النشر اليدوي", published: "تم النشر", failed: "فشل", cancelled: "ملغى" };
+const PSTATUS = { scheduled: "مجدول", publishing: "جارٍ النشر", needs_check: "يحتاج تحققًا قبل الإعادة", awaiting_manual: "بانتظار النشر اليدوي", published: "تم النشر", failed: "فشل", cancelled: "ملغى" };
 const PLATFORMS = { instagram: "إنستغرام", facebook: "فيسبوك", tiktok: "تيك توك", linkedin: "لينكدإن", x: "إكس" };
 const OBJECTIVES = { increase_orders: "زيادة الطلبات", brand_awareness: "الوعي بالعلامة", new_product: "إطلاق منتج جديد", engagement: "رفع التفاعل" };
 const TEMPLATE_LABELS = { offer_square: "عرض", quote_square: "معرفة", announcement_story: "ستوري", problem_solution_square: "مشكلة وحل", steps_square: "خطوات" };
@@ -17,8 +17,8 @@ const TEMPLATE_LABELS = { offer_square: "عرض", quote_square: "معرفة", an
 let toastSetter = () => {};
 async function api(path, opts = {}) {
   const res = await fetch(API + path, {
-    headers: opts.body ? { "Content-Type": "application/json" } : {},
     ...opts,
+    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (!res.ok) {
@@ -103,9 +103,11 @@ function Project({ id, tab: rawTab }) {
 function Campaigns({ pid }) {
   const [list, reload] = useFetch(`/projects/${pid}/campaigns`);
   const [busy, setBusy] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
   const [f, setF] = useState({ objective: "increase_orders", duration_days: 7, post_count: 5, video_count: 0, platforms: ["instagram"], tone: "", brief: "", start_date: iso(new Date()) });
   const set = (k, v) => setF((o) => ({ ...o, [k]: v }));
   const togglePlat = (p) => set("platforms", f.platforms.includes(p) ? f.platforms.filter((x) => x !== p) : [...f.platforms, p]);
+  const suggest = async () => { setSuggesting(true); try { const s = await api(`/projects/${pid}/campaign-suggestion`); setF((old) => ({ ...old, tone: s.tone, brief: s.brief })); toastSetter(`تم اقتراح زاوية جديدة: ${s.angle}`, true); } catch {} finally { setSuggesting(false); } };
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -136,6 +138,8 @@ function Campaigns({ pid }) {
         <div class="field"><label>النبرة (اختياري)</label><input value=${f.tone} onInput=${(e) => set("tone", e.target.value)} placeholder="ودية" /></div>
       </div>
       <p><label>وصف الحملة</label><textarea value=${f.brief} onInput=${(e) => set("brief", e.target.value)} placeholder="أريد حملة بمناسبة نهاية الأسبوع تستهدف العائلات في الرياض"></textarea></p>
+      <p class="muted" style="max-height:none">يقرأ الاقتراح الحملات السابقة لهذا المشروع ويختار زاوية ونبرة لم تُستخدم سابقًا قدر الإمكان.</p>
+      <button type="button" disabled=${busy || suggesting} onClick=${suggest}>${suggesting ? "جارٍ البحث عن زاوية غير مكررة..." : "✨ املأ الوصف والنبرة باقتراح جديد"}</button>
       <button class="primary" disabled=${busy || !f.platforms.length}>${busy ? "جارٍ إنشاء الحملة (قد تستغرق دقيقة)..." : "إنشاء الحملة"}</button>
     </form>
     <h2>الحملات السابقة</h2>
@@ -439,17 +443,20 @@ function PubCard({ p, reload }) {
     <p class="muted" style="max-height:none">${fmtTime(p.scheduled_at)} · ${p.campaign_name}</p>
     ${p.media_type === "video" && !p.has_video && p.status !== "published" && html`<p class="error" style="max-height:none">⚠️ الفيديو لم يُولَّد بعد.
       <button disabled=${busy} onClick=${() => act(`/content-items/${p.content_item_id}/video`)}>🎬 توليد الفيديو</button> ثم «إعادة المحاولة».</p>`}
-    ${["awaiting_manual", "scheduled", "published", "failed"].includes(p.status) && (p.media_type === "video" && p.has_video
+    ${["awaiting_manual", "scheduled", "needs_check", "published", "failed"].includes(p.status) && (p.media_type === "video" && p.has_video
       ? html`<video src=${`${API}/content-items/${p.content_item_id}/video`} poster=${`${API}/content-items/${p.content_item_id}/design/image?platform=${p.platform}`} controls playsinline preload="none"></video>`
       : html`<img src=${`${API}/content-items/${p.content_item_id}/design/image?platform=${p.platform}`} alt="" loading="lazy" onError=${(e) => (e.target.style.display = "none")} />`)}
     <h3>${p.headline}</h3><p style="max-height:none;color:var(--ink)">${p.caption}</p>
     ${p.last_error && html`<p style="color:var(--bad);max-height:none">${p.last_error}</p>`}
     <div class="actions">
+      ${p.status === "needs_check" && html`<button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/confirm-retry`)}>تحققت: أعد النشر</button>
+        <button class="danger" disabled=${busy} onClick=${() => act(`/publications/${p.id}/cancel`)}>إلغاء آمن</button>`}
       ${p.status === "awaiting_manual" && html`<button onClick=${copy}>نسخ النص</button>
         ${p.media_type === "video" ? html`<a href=${`${API}/content-items/${p.content_item_id}/video`} download=${`reel-${p.id.slice(0, 8)}.mp4`}><button type="button">تنزيل الفيديو</button></a>`
           : html`<a href=${`${API}/content-items/${p.content_item_id}/design/image`} download=${`post-${p.id.slice(0, 8)}.png`}><button type="button">تنزيل الصورة</button></a>`}
         <input style="flex:1;min-width:140px" placeholder="رابط المنشور (اختياري)" value=${url} onInput=${(e) => setUrl(e.target.value)} />
         <button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/mark-published`, { url: url || null })}>تم النشر</button>`}
+      ${p.status === "needs_check" && html`<button onClick=${copy}>نسخ النص</button>`}
       ${p.status === "published" && p.external_url && html`<a href=${p.external_url} target="_blank" rel="noopener">فتح المنشور</a>`}
       ${["scheduled", "failed"].includes(p.status) && html`<${ScheduleEditor} pub=${p} onDone=${reload} />`}
       ${p.status === "failed" && html`<button disabled=${busy} onClick=${() => act(`/publications/${p.id}/retry`)}>إعادة المحاولة</button>`}
@@ -461,7 +468,7 @@ function Publishing({ pid, query }) {
   const [list, reload] = useFetch(`/projects/${pid}/publications`);
   useEffect(() => { const t = setInterval(reload, 10000); return () => clearInterval(t); }, []);
   if (!list) return html`<${Busy} text="تحميل..." />`;
-  const groups = [["awaiting_manual", "بانتظار النشر اليدوي"], ["failed", "فشل"], ["scheduled", "مجدول"], ["published", "تم النشر"]];
+  const groups = [["needs_check", "يحتاج تحققًا قبل الإعادة"], ["awaiting_manual", "بانتظار النشر اليدوي"], ["failed", "فشل"], ["scheduled", "مجدول"], ["published", "تم النشر"]];
   return html`<${Connections} pid=${pid} query=${query || {}} />
     <p class="muted">المنصات المتصلة تُنشر تلقائيًا في الموعد. غيرها يُجهَّز لتنشره يدويًا بنسخ النص وتنزيل الصورة.</p>
     ${list.filter((p) => p.status !== "cancelled").length === 0 && html`<p class="muted">لا توجد منشورات مجدولة. اعتمد المنشورات في صفحة الحملة ثم اضغط "جدولة المعتمد".</p>`}
