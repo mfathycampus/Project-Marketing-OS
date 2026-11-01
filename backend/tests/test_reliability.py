@@ -179,3 +179,19 @@ def test_steps_template_never_gets_canned_copy(client, fake_llm):
     fields = r.json()["items"][0]["design"]["fields"]
     assert [fields["step_1"], fields["step_2"], fields["step_3"]] == ["اختر الوجبة", "أضف العنوان", "ادفع واستلم"]
     assert "steps_square needs" in fake_llm.calls[1].history[-1]["content"]  # the model was asked to repair
+
+
+# ---------- renderer on a machine without an Arabic font ----------
+def test_pillow_renderer_works_without_any_truetype_font(monkeypatch):
+    from app.designs import pillow_renderer as pr
+    from app.designs.provider import DesignRequest
+
+    monkeypatch.setattr(pr, "_font_path", lambda bold: None)
+    monkeypatch.setattr(pr, "_RAQM_USABLE", None)
+    monkeypatch.setattr(pr, "_cache", {})
+    req = DesignRequest(template_key="offer_square", values={"headline": "عرض نهاية الأسبوع", "description": "وجبة عائلية",
+                                                              "price": "49 ريال", "cta": "اطلب الآن"},
+                        primary_color="#0F766E", secondary_color="#F59E0B", brand_name="المذاق", rtl=True)
+    out = pr.PillowRenderer().render(req)
+    assert out.png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert pr._use_raqm() is False  # falls back to pre-shaped text instead of crashing

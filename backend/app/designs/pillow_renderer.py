@@ -50,23 +50,35 @@ def _font_path(bold: bool) -> str | None:
 
 
 HAS_RAQM = features.check("raqm")
+_RAQM_USABLE: bool | None = None
+
+
+def _use_raqm() -> bool:
+    """raqm shapes Arabic only with a real TrueType font. Without one (a bare server or CI image with no
+    Arabic font) Pillow's built-in font uses the basic layout, so text must be pre-shaped instead,
+    otherwise drawing raises "setting text direction ... is not supported without libraqm"."""
+    global _RAQM_USABLE
+    if _RAQM_USABLE is None:
+        _RAQM_USABLE = HAS_RAQM and _font_path(False) is not None and _font_path(True) is not None
+    return _RAQM_USABLE
 
 _cache: dict[tuple[bool, int, bool], ImageFont.FreeTypeFont] = {}
 
 
 def _font(size: int, bold: bool):
-    key = (bold, size, HAS_RAQM)
+    raqm = _use_raqm()
+    key = (bold, size, raqm)
     if key not in _cache:
         path = _font_path(bold)
         # Without raqm the text is pre-shaped by arabic-reshaper/bidi, so the font must not reorder it again.
-        engine = ImageFont.Layout.RAQM if HAS_RAQM else ImageFont.Layout.BASIC
+        engine = ImageFont.Layout.RAQM if raqm else ImageFont.Layout.BASIC
         _cache[key] = ImageFont.truetype(path, size, layout_engine=engine) if path else ImageFont.load_default(size)
     return _cache[key]
 
 
 def _shape(text: str, rtl: bool) -> tuple[str, dict]:
     """Return text ready to draw + extra draw kwargs."""
-    if HAS_RAQM:
+    if _use_raqm():
         return text, ({"direction": "rtl", "language": "ar"} if rtl else {})
     try:
         import arabic_reshaper
