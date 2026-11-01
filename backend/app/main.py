@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.design_routes import router as design_router
@@ -15,11 +15,12 @@ from app.api.routes import router
 from app.api.studio_routes import router as studio_router
 from app.api.media_routes import router as media_router
 from app.api.insights_routes import router as insights_router
+from app import heartbeat
 from app.config import settings
 from app.auth import basic_auth_middleware
 from app.ai.worker import CampaignWorker
 from app.designs.worker import DesignWorker
-from app.publishing.worker import PublishingWorker
+from app.publishing.worker import InsightsWorker, PublishingWorker
 from app.migrate import auto_migrate_if_sqlite
 
 
@@ -29,7 +30,7 @@ async def lifespan(_: object):
         raise RuntimeError("APP_PASSWORD is required when PUBLIC_BASE_URL is configured")
     auto_migrate_if_sqlite()
     logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
-    workers = [DesignWorker(), PublishingWorker(), CampaignWorker()] if settings.worker_enabled else []
+    workers = [DesignWorker(), PublishingWorker(), InsightsWorker(), CampaignWorker()] if settings.worker_enabled else []
     for w in workers:
         w.start()
     yield
@@ -51,7 +52,18 @@ app.include_router(insights_router, prefix="/api/v1")
 
 @app.get("/health")
 def health():
+    """Liveness only (used by the public-URL check). Worker state is in /health/ready."""
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+def ready():
+    """503 when a background worker died or stopped beating, so a stalled scheduler is visible."""
+    workers = heartbeat.snapshot()
+    expected = settings.worker_enabled
+    ok = all(w["ok"] for w in workers.values()) and (bool(workers) or not expected)
+    body = {"status": "ok" if ok else "degraded", "workers": workers}
+    return body if ok else JSONResponse(status_code=503, content=body)
 
 
 @app.get("/", include_in_schema=False)

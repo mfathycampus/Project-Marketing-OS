@@ -28,6 +28,21 @@ def _fit_copy(text: str, limit: int) -> str:
     return (clipped or text[:limit]).rstrip() + "…"
 
 
+_TASHKEEL = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")  # diacritics + tatweel
+_LETTERS = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي"})
+
+
+def normalize_ar(text: str) -> str:
+    """Fold the spellings of one Arabic word together (diacritics, tatweel, alef/ya/ta-marbuta forms, case)."""
+    return " ".join(_TASHKEEL.sub("", text or "").translate(_LETTERS).lower().split())
+
+
+def find_forbidden(text: str, forbidden: list[str]) -> str | None:
+    """The first forbidden word found in `text`, matched on normalized Arabic (so مجّاناً catches مجانا)."""
+    norm = normalize_ar(text)
+    return next((w for w in forbidden if (n := normalize_ar(w)) and n in norm), None)
+
+
 def _sentences(text: str) -> list[str]:
     return [x.strip(" ،,:؛") for x in re.split(r"[.!؟!\n]+", text or "") if x.strip()]
 
@@ -45,7 +60,10 @@ class AIOrchestrator:
         self.session = session
         self.provider = provider
 
-    def generate_campaign(self, project_id: uuid.UUID, req: CampaignRequest) -> Campaign:
+    def generate_campaign(self, project_id: uuid.UUID, req: CampaignRequest, before_commit=None) -> Campaign:
+        """`before_commit(campaign)` runs inside the same transaction that saves the campaign, so a caller
+        (the campaign worker) can record the result atomically: a crash can never leave a saved campaign
+        whose job still looks unfinished and gets generated again."""
         project = self.session.get(Project, project_id)
         if project is None:
             raise LookupError("project not found")
@@ -104,6 +122,9 @@ class AIOrchestrator:
                 )
             )
         self.session.add(campaign)
+        if before_commit is not None:
+            self.session.flush()
+            before_commit(campaign)
         self.session.commit()
         return campaign
 
@@ -178,9 +199,8 @@ class AIOrchestrator:
             for v in out.variants:
                 if not v.caption.strip():
                     raise ValueError(f"empty caption for {v.platform}")
-                for word in forbidden:
-                    if word in v.caption.lower():
-                        raise ValueError(f"forbidden word used: {word}")
+                if word := find_forbidden(v.caption, forbidden):
+                    raise ValueError(f"forbidden word used: {word}")
             return out
 
         parsed, run = self._run(item.project_id, "adapt_content", prompt_version, llm_req,
@@ -222,15 +242,22 @@ class AIOrchestrator:
             sentences = _sentences(it.caption)
             if not fields.description:
                 fields.description = _fit_copy(sentences[0] if sentences else it.headline, 140)
+            # Missing design fields are taken from the post's own sentences, never from canned copy that
+            # belongs to another brand; when the post cannot supply them, the model is asked to repair.
             if it.design.template_key == "problem_solution_square":
-                fields.before = _fit_copy(fields.before or (sentences[0] if sentences else "تكرار المهام يستهلك وقت الفريق"), 70)
-                fields.after = _fit_copy(fields.after or (sentences[1] if len(sentences) > 1 else it.headline), 70)
+                before = fields.before or (sentences[0] if sentences else "")
+                after = fields.after or (sentences[1] if len(sentences) > 1 else "")
+                if not before or not after:
+                    raise ValueError("problem_solution_square needs design.fields.before and design.fields.after")
+                fields.before, fields.after = _fit_copy(before, 70), _fit_copy(after, 70)
             if it.design.template_key == "steps_square":
                 parts = sentences[:3]
-                fallbacks = ["حدّد المهمة", "حوّلها إلى خطوة واضحة", "شاركها مع الفريق"]
-                fields.step_1 = _fit_copy(fields.step_1 or (parts[0] if parts else fallbacks[0]), 50)
-                fields.step_2 = _fit_copy(fields.step_2 or (parts[1] if len(parts) > 1 else fallbacks[1]), 50)
-                fields.step_3 = _fit_copy(fields.step_3 or (parts[2] if len(parts) > 2 else fallbacks[2]), 50)
+                steps = [fields.step_1 or (parts[0] if parts else ""),
+                         fields.step_2 or (parts[1] if len(parts) > 1 else ""),
+                         fields.step_3 or (parts[2] if len(parts) > 2 else "")]
+                if not all(steps):
+                    raise ValueError("steps_square needs design.fields.step_1, step_2 and step_3")
+                fields.step_1, fields.step_2, fields.step_3 = (_fit_copy(x, 50) for x in steps)
             image_id = getattr(it.design.fields, "image_media_id", "")
             if image_id and image_id not in {m["id"] for m in get_library().list() if m["kind"] == "image"}:
                 raise ValueError(f"unknown image_media_id {image_id}")
@@ -239,8 +266,9 @@ class AIOrchestrator:
                     raise ValueError(f"video item needs 1-{VIDEO_SCENES_MAX} video_scenes")
                 if any(len(x.replace("*", "")) > VIDEO_SCENE_MAX for x in it.design.video_scenes):
                     raise ValueError(f"each video scene must be at most {VIDEO_SCENE_MAX} characters")
-            text = f"{it.headline} {it.caption} {it.cta}".lower()
-            for word in forbidden:
-                if word in text:
-                    raise ValueError(f"forbidden word used: {word}")
+            on_image = " ".join(str(getattr(fields, k, "") or "") for k in
+                                ("description", "eyebrow", "label", "footer", "before", "after", "step_1", "step_2", "step_3", "price"))
+            text = f"{it.headline} {it.caption} {it.cta} {on_image} {' '.join(it.design.video_scenes)}"
+            if word := find_forbidden(text, forbidden):
+                raise ValueError(f"forbidden word used: {word}")
         return out
