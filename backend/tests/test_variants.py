@@ -93,7 +93,9 @@ def test_schedule_all_covers_every_platform_and_uses_variant_caption(client, app
     pid, body = approved
     iid = body["items"][0]["id"]
     client.post(f"/api/v1/content-items/{iid}/variants", json={"platforms": ["facebook"], "use_ai": False})
-    client.patch(f"/api/v1/variants/{client.get(f'/api/v1/projects/{pid}/campaigns/{body['id']}').json()['items'][0]['variants'][0]['id']}", json={"caption": "نص فيسبوك فقط"})
+    campaign = client.get(f"/api/v1/projects/{pid}/campaigns/{body['id']}").json()
+    variant_id = campaign["items"][0]["variants"][0]["id"]
+    client.patch(f"/api/v1/variants/{variant_id}", json={"caption": "نص فيسبوك فقط"})
     r = client.post(f"/api/v1/projects/{pid}/campaigns/{body['id']}/schedule-all", json={}).json()
     assert r["scheduled"] == 3  # item 1: instagram + facebook, item 2: instagram
     pubs = client.get(f"/api/v1/projects/{pid}/publications").json()

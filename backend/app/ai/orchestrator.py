@@ -1,5 +1,6 @@
 """AIOrchestrator: the single entry point for all LLM-powered operations."""
 import json
+import re
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,8 +16,20 @@ from app.media.library import describe_for_ai, get_library
 from app.models import AIRun, Campaign, ContentItem, ContentVariant, Project
 
 PROMPTS = Path(__file__).parent / "prompts"
-ALLOWED_TEMPLATES = ("offer_square", "quote_square", "announcement_story")
+ALLOWED_TEMPLATES = ("offer_square", "quote_square", "announcement_story", "problem_solution_square", "steps_square")
 MAX_ATTEMPTS = 2  # one repair retry
+
+
+def _fit_copy(text: str, limit: int) -> str:
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    clipped = text[: limit + 1].rsplit(" ", 1)[0].rstrip("،,:؛.!؟")
+    return (clipped or text[:limit]).rstrip() + "…"
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip(" ،,:؛") for x in re.split(r"[.!؟!\n]+", text or "") if x.strip()]
 
 
 class AIGenerationError(RuntimeError):
@@ -48,7 +61,7 @@ class AIOrchestrator:
             f"tone: {req.tone or 'per brand'}\nbrief: {req.brief}\n"
             f"allowed_template_keys: {', '.join(ALLOWED_TEMPLATES)}\n</request>"
         )
-        library = get_library().list() if req.video_count else []
+        library = get_library().list()
         if library:
             user_message += f"\n\n<media_library>\n{describe_for_ai(library)}\n</media_library>"
         known_media = {m["id"] for m in library}
@@ -197,12 +210,30 @@ class AIOrchestrator:
         if videos != min(req.video_count, req.post_count):
             raise ValueError(f"expected {min(req.video_count, req.post_count)} video items, got {videos}")
         for it in out.content_items:
+            headline_limit = 42 if it.platform == "x" else (52 if it.platform == "linkedin" else 60)
+            it.headline = _fit_copy(it.headline, headline_limit)
             if it.platform not in req.platforms:
                 raise ValueError(f"platform {it.platform} was not requested")
             if it.day_offset >= req.duration_days:
                 raise ValueError(f"day_offset {it.day_offset} outside campaign duration")
             if it.design.template_key not in ALLOWED_TEMPLATES:
                 raise ValueError(f"unknown template_key {it.design.template_key}")
+            fields = it.design.fields
+            sentences = _sentences(it.caption)
+            if not fields.description:
+                fields.description = _fit_copy(sentences[0] if sentences else it.headline, 140)
+            if it.design.template_key == "problem_solution_square":
+                fields.before = _fit_copy(fields.before or (sentences[0] if sentences else "تكرار المهام يستهلك وقت الفريق"), 70)
+                fields.after = _fit_copy(fields.after or (sentences[1] if len(sentences) > 1 else it.headline), 70)
+            if it.design.template_key == "steps_square":
+                parts = sentences[:3]
+                fallbacks = ["حدّد المهمة", "حوّلها إلى خطوة واضحة", "شاركها مع الفريق"]
+                fields.step_1 = _fit_copy(fields.step_1 or (parts[0] if parts else fallbacks[0]), 50)
+                fields.step_2 = _fit_copy(fields.step_2 or (parts[1] if len(parts) > 1 else fallbacks[1]), 50)
+                fields.step_3 = _fit_copy(fields.step_3 or (parts[2] if len(parts) > 2 else fallbacks[2]), 50)
+            image_id = getattr(it.design.fields, "image_media_id", "")
+            if image_id and image_id not in {m["id"] for m in get_library().list() if m["kind"] == "image"}:
+                raise ValueError(f"unknown image_media_id {image_id}")
             if it.media_type == "video":
                 if not 1 <= len(it.design.video_scenes) <= VIDEO_SCENES_MAX:
                     raise ValueError(f"video item needs 1-{VIDEO_SCENES_MAX} video_scenes")

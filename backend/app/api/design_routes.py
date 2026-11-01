@@ -72,9 +72,18 @@ def designs_health():
 
 
 @router.get("/content-items/{item_id}/design/image")
-def design_image(item_id: uuid.UUID, format: str | None = None, session: Session = Depends(get_session)):
-    if session.get(ContentItem, item_id) is None:
+def design_image(item_id: uuid.UUID, format: str | None = None, platform: str | None = None,
+                 session: Session = Depends(get_session)):
+    item = session.get(ContentItem, item_id)
+    if item is None:
         raise HTTPException(404, "content item not found")
+    selected = (item.design or {}).get("platform_assets", {}).get(platform or "")
+    if selected and LocalStorage()._path(selected["storage_key"]).is_file():
+        data = LocalStorage().get(selected["storage_key"])
+        if format == "jpeg":
+            from app.social.images import instagram_jpeg
+            return Response(instagram_jpeg(data), media_type="image/jpeg")
+        return Response(data, media_type="image/png")
     asset = DesignService(session, None).latest_asset(item_id)  # type: ignore[arg-type]
     if asset is None:
         raise HTTPException(404, "no design yet")
@@ -163,3 +172,28 @@ def queue_campaign_designs(project_id: uuid.UUID, campaign_id: uuid.UUID,
         except DesignSpecError as exc:
             errors.append({"id": str(item.id), "error": str(exc)})
     return {"queued": queued, "errors": errors}
+
+
+@router.post("/projects/{project_id}/campaigns/{campaign_id}/redesigns", status_code=202)
+def queue_campaign_redesigns(project_id: uuid.UUID, campaign_id: uuid.UUID,
+                             session: Session = Depends(get_session),
+                             provider: DesignProvider = Depends(get_designer)):
+    """Force a fresh responsive render for every safe-to-edit item in the campaign."""
+    from app.models import Campaign
+
+    c = session.get(Campaign, campaign_id)
+    if c is None or c.project_id != project_id:
+        raise HTTPException(404, "campaign not found")
+    svc = DesignService(session, provider)
+    queued, skipped, errors = 0, [], []
+    safe = {"ai_generated", "draft", "design_ready"}
+    for item in c.items:
+        if item.status not in safe:
+            skipped.append({"id": str(item.id), "status": item.status})
+            continue
+        try:
+            svc.enqueue(item.id, force=True)
+            queued += 1
+        except Exception as exc:
+            errors.append({"id": str(item.id), "error": str(exc)})
+    return {"queued": queued, "skipped": skipped, "errors": errors}

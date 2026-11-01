@@ -17,7 +17,8 @@ UTC = timezone.utc
 
 
 @pytest.fixture
-def approved(client, fake_llm, session, tmp_path):
+def approved(client, fake_llm, session, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "auto_schedule_on_approval", False)
     pid = make_project(client)
     fake_llm.responses.append(campaign_payload(n=2))
     body = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 2, "start_date": "2026-11-02"}).json()

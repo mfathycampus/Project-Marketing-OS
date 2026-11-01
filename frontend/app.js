@@ -12,6 +12,7 @@ const STATUS = {
 const PSTATUS = { scheduled: "مجدول", publishing: "جارٍ النشر", awaiting_manual: "بانتظار النشر اليدوي", published: "تم النشر", failed: "فشل", cancelled: "ملغى" };
 const PLATFORMS = { instagram: "إنستغرام", facebook: "فيسبوك", tiktok: "تيك توك", linkedin: "لينكدإن", x: "إكس" };
 const OBJECTIVES = { increase_orders: "زيادة الطلبات", brand_awareness: "الوعي بالعلامة", new_product: "إطلاق منتج جديد", engagement: "رفع التفاعل" };
+const TEMPLATE_LABELS = { offer_square: "عرض", quote_square: "معرفة", announcement_story: "ستوري", problem_solution_square: "مشكلة وحل", steps_square: "خطوات" };
 
 let toastSetter = () => {};
 async function api(path, opts = {}) {
@@ -144,24 +145,58 @@ function ScheduleEditor({ pub, onDone }) {
     <button class="primary" disabled=${busy} onClick=${() => save(new Date().toISOString())}>انشر الآن</button></div>`;
 }
 
+const PREVIEW_MODES = [
+  { key: "instagram_feed", platform: "instagram_feed", label: "Instagram Feed", ratio: 4 / 5, source: "1080×1350" },
+  { key: "instagram_story", platform: "instagram_story", label: "Instagram Story", ratio: 9 / 16, source: "1080×1920" },
+  { key: "facebook", platform: "facebook", label: "Facebook", ratio: 1, source: "1200×1200" },
+  { key: "tiktok", platform: "tiktok", label: "TikTok", ratio: 9 / 16, source: "1080×1920" },
+  { key: "linkedin", platform: "linkedin", label: "LinkedIn", ratio: 1, source: "1200×1200" },
+  { key: "x", platform: "x", label: "X", ratio: 16 / 9, source: "1600×900" },
+];
+
+function MultiPlatformPreview({ it, onClose }) {
+  const [mode, setMode] = useState("square");
+  const current = PREVIEW_MODES.find((x) => x.key === mode) || PREVIEW_MODES[0];
+  const sourceRatio = it.design?.template_key === "announcement_story" ? 9 / 16 : 1;
+  const cropSeverity = Math.abs(Math.log(current.ratio / sourceRatio));
+  const cropWarning = cropSeverity > 0.16;
+  const headlineWarning = it.headline.length > (mode === "x" ? 36 : mode.includes("story") || mode === "tiktok" ? 48 : 56);
+  const captionLimit = mode === "x" ? 3000 : 2200;
+  const captionWarning = it.caption.length > captionLimit;
+  const warnings = [
+    cropWarning && `سيُعاد قص التصميم من ${sourceRatio === 1 ? "مربع" : "رأسي"} إلى ${current.source}`,
+    headlineWarning && "العنوان طويل وقد يقترب من منطقة القص أو يصبح صغيرًا",
+    captionWarning && `النص يتجاوز الحد المقترح لهذه المعاينة (${captionLimit} حرف)`,
+  ].filter(Boolean);
+  const image = `${API}/content-items/${it.id}/design/image?platform=${current.platform}&s=${it.status}`;
+  return html`<div class="modal" onClick=${(e) => e.target === e.currentTarget && onClose()}><div class="box preview-modal">
+    <div class="preview-head"><div><h2>معاينة قبل النشر</h2><p class="muted">تبديل النسبة يكشف القص المتوقع قبل الاعتماد أو الجدولة.</p></div><button onClick=${onClose}>إغلاق</button></div>
+    <div class="preview-tabs">${PREVIEW_MODES.map((m) => html`<button class=${m.key === mode ? "primary" : ""} onClick=${() => setMode(m.key)}>${m.label}</button>`)}</div>
+    <div class="preview-stage"><div class="preview-frame" style=${{ aspectRatio: String(current.ratio) }}><img src=${image} alt="" /><span class="safe-zone"></span><span class="preview-ratio">${current.source}</span></div></div>
+    ${warnings.length ? html`<div class="preview-warnings"><strong>تنبيهات هذه النسبة</strong><ul>${warnings.map((w) => html`<li>${w}</li>`)}</ul></div>` : html`<p class="preview-ok">لا توجد تحذيرات لهذه النسبة.</p>`}
+    <div class="preview-meta"><span>القالب: ${TEMPLATE_LABELS[it.design?.template_key] || it.design?.template_key || "افتراضي"}</span><span>العنوان: ${it.headline.length} حرف</span><span>النص: ${it.caption.length} حرف</span></div>
+  </div></div>`;
+}
+
 /* ---------- Campaign review ---------- */
 function ItemCard({ it, pubs, reload, onEdit }) {
   const [busy, setBusy] = useState(false);
   const [platOpen, setPlatOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const act = async (path, opts = { method: "POST" }) => { setBusy(true); try { await api(path, opts); reload(); } catch {} finally { setBusy(false); } };
   const hasImg = ["design_ready", "pending_approval", "approved", "rejected"].includes(it.status);
   const platforms = [it.platform, ...(it.variants || []).map((v) => v.platform)];
   const unscheduled = platforms.filter((pl) => !pubs.some((p) => p.platform === pl));
   const scheduleAllPlatforms = async () => { setBusy(true); try { for (const platform of unscheduled) await api(`/content-items/${it.id}/schedule`, { method: "POST", body: { platform } }); reload(); } catch {} finally { setBusy(false); } };
   return html`<div class="card item">
-    ${hasImg && it.media_type === "video" && it.has_video ? html`<video src=${`${API}/content-items/${it.id}/video?s=${it.status}`} poster=${`${API}/content-items/${it.id}/design/image?s=${it.status}`} controls playsinline preload="none"></video>`
-      : hasImg ? html`<img src=${`${API}/content-items/${it.id}/design/image?s=${it.status}`} alt="" loading="lazy" />`
+    ${hasImg && it.media_type === "video" && it.has_video ? html`<video src=${`${API}/content-items/${it.id}/video?s=${it.status}`} poster=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}`} controls playsinline preload="none"></video>`
+      : hasImg ? html`<img src=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}`} alt="" loading="lazy" />`
       : html`<div class="ph">${it.status === "design_pending" ? html`<${Busy} text="جارٍ التصميم..." />` : "لا يوجد تصميم بعد"}</div>`}
     ${hasImg && it.media_type === "video" && !it.has_video && html`<p class="error" style="max-height:none">⚠️ هذا المنشور فيديو والفيديو لم يُولَّد بعد.
       <button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/video`)}>🎬 توليد الفيديو</button></p>`}
     <h3>${it.headline}</h3>
     <p>${it.caption}</p>
-    <p class="muted" style="max-height:none">${it.planned_date ? arDate(it.planned_date) : ""}</p>
+    <p class="muted" style="max-height:none">${it.planned_date ? arDate(it.planned_date) : ""} · قالب: ${TEMPLATE_LABELS[it.design?.template_key] || it.design?.template_key || "افتراضي"}</p>
     <div class="actions" style="margin-bottom:8px">
       ${platforms.map((pl, i) => html`<span class="badge">${PLATFORMS[pl] || pl}${i === 0 ? " ●" : ""}</span>`)}
       ${!["archived"].includes(it.status) && html`<button disabled=${busy} onClick=${() => setPlatOpen(true)}>المنصات</button>`}
@@ -170,6 +205,7 @@ function ItemCard({ it, pubs, reload, onEdit }) {
     </div>
     <div class="actions">
       <${Badge} status=${it.status} />
+      ${hasImg && html`<button onClick=${() => setPreviewOpen(true)}>معاينة المنصات</button>`}
       ${["ai_generated", "draft"].includes(it.status) && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>توليد التصميم</button>`}
       ${it.status === "design_ready" && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/submit`)}>إرسال للموافقة</button>
         <button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>إعادة التصميم</button>`}
@@ -182,6 +218,7 @@ function ItemCard({ it, pubs, reload, onEdit }) {
     ${pubs.map((pub) => html`<div style="margin-top:8px"><span class=${"badge p-" + pub.status}>${PLATFORMS[pub.platform]}: ${PSTATUS[pub.status]} · ${fmtTime(pub.scheduled_at)}</span>
       ${["scheduled", "failed"].includes(pub.status) && html`<${ScheduleEditor} pub=${pub} onDone=${reload} />`}</div>`)}
     ${platOpen && html`<${PlatformsModal} it=${it} locked=${pubs} onClose=${() => setPlatOpen(false)} onChanged=${reload} />`}
+    ${previewOpen && html`<${MultiPlatformPreview} it=${it} onClose=${() => setPreviewOpen(false)} />`}
   </div>`;
 }
 
@@ -267,10 +304,13 @@ function CampaignPage({ pid, cid }) {
   if (!c) return html`<${Busy} text="تحميل..." />`;
   const counts = c.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
   const run = async (path) => { setBusy(true); try { await api(path, { method: "POST" }); reload(); } catch {} finally { setBusy(false); } };
+  const approveAll = async () => { setBusy(true); try { const r = await api(`/projects/${pid}/campaigns/${cid}/approve-all`, { method: "POST" }); toastSetter(`تم اعتماد ${r.approved} وجدولة ${r.auto_scheduled || 0} منشور تلقائيًا`, true); reload(); } catch {} finally { setBusy(false); } };
   const needDesign = c.items.filter((i) => ["ai_generated", "draft"].includes(i.status)).length;
+  const redesignable = c.items.filter((i) => ["ai_generated", "draft", "design_ready"].includes(i.status)).length;
   const pubsOf = (id) => (pubs || []).filter((p) => p.content_item_id === id && p.status !== "cancelled");
   const toSchedule = c.items.filter((i) => i.status === "approved" && [i.platform, ...(i.variants || []).map((v) => v.platform)].some((pl) => !pubsOf(i.id).some((p) => p.platform === pl))).length;
   const scheduleAll = async () => { setBusy(true); try { const r = await api(`/projects/${pid}/campaigns/${cid}/schedule-all`, { method: "POST", body: { time } }); if (r.skipped.length) toastSetter(`تعذّرت جدولة ${r.skipped.length} منشور`); reload(); } catch {} finally { setBusy(false); } };
+  const redesignAll = async () => { setBusy(true); try { const r = await api(`/projects/${pid}/campaigns/${cid}/redesigns`, { method: "POST" }); if (r.skipped?.length) toastSetter(`تم تجاوز ${r.skipped.length} منشور معتمد أو منشور`, false); toastSetter(`تمت جدولة إعادة توليد ${r.queued} تصميم`, true); reload(); } catch {} finally { setBusy(false); } };
   const reviewable = c.items.filter((i) => ["design_ready", "pending_approval"].includes(i.status)).length;
   return html`<p><a href=${`#/p/${pid}/campaigns`}>← الحملات</a></p>
     <h1>${c.name}</h1>
@@ -279,7 +319,8 @@ function CampaignPage({ pid, cid }) {
       <${DesignEngine} tick=${pending} />
       <div class="actions">
         <button disabled=${busy || !needDesign} onClick=${() => run(`/projects/${pid}/campaigns/${cid}/designs`)}>توليد كل التصاميم (${needDesign})</button>
-        <button class="primary" disabled=${busy || !reviewable} onClick=${() => run(`/projects/${pid}/campaigns/${cid}/approve-all`)}>اعتماد الكل (${reviewable})</button>
+        <button disabled=${busy || !redesignable} onClick=${redesignAll}>إعادة توليد كل المنصات (${redesignable})</button>
+        <button class="primary" disabled=${busy || !reviewable} onClick=${approveAll}>اعتماد وجدولة الكل (${reviewable})</button>
         <span class="row" style="gap:6px;align-items:center"><input type="time" style="width:auto" value=${time} onInput=${(e) => setTime(e.target.value)} />
           <button class="primary" disabled=${busy || !toSchedule} onClick=${scheduleAll}>جدولة المعتمد (${toSchedule})</button></span>
         <button onClick=${() => (location.hash = `#/p/${pid}/calendar`)}>عرض في التقويم</button>
@@ -330,7 +371,7 @@ function CalendarDetail({ it, onClose, onChanged }) {
   const [hist] = useFetch(`/content-items/${it.id}/history`);
   const hasImg = ["design_ready", "pending_approval", "approved", "rejected"].includes(it.status);
   return html`<div class="modal" onClick=${(e) => e.target === e.currentTarget && onClose()}><div class="box item">
-    ${hasImg && html`<img src=${`${API}/content-items/${it.id}/design/image?s=${it.status}`} alt="" />`}
+    ${hasImg && html`<img src=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}`} alt="" />`}
     <h3>${it.headline}</h3><p style="max-height:none">${it.caption}</p>
     <p class="muted" style="max-height:none">${it.campaign_name} · ${PLATFORMS[it.platform]} · ${arDate(it.planned_date)}</p>
     <${Badge} status=${it.status} />
@@ -388,8 +429,8 @@ function PubCard({ p, reload }) {
     ${p.media_type === "video" && !p.has_video && p.status !== "published" && html`<p class="error" style="max-height:none">⚠️ الفيديو لم يُولَّد بعد.
       <button disabled=${busy} onClick=${() => act(`/content-items/${p.content_item_id}/video`)}>🎬 توليد الفيديو</button> ثم «إعادة المحاولة».</p>`}
     ${["awaiting_manual", "scheduled", "published", "failed"].includes(p.status) && (p.media_type === "video" && p.has_video
-      ? html`<video src=${`${API}/content-items/${p.content_item_id}/video`} poster=${`${API}/content-items/${p.content_item_id}/design/image`} controls playsinline preload="none"></video>`
-      : html`<img src=${`${API}/content-items/${p.content_item_id}/design/image`} alt="" loading="lazy" onError=${(e) => (e.target.style.display = "none")} />`)}
+      ? html`<video src=${`${API}/content-items/${p.content_item_id}/video`} poster=${`${API}/content-items/${p.content_item_id}/design/image?platform=${p.platform}`} controls playsinline preload="none"></video>`
+      : html`<img src=${`${API}/content-items/${p.content_item_id}/design/image?platform=${p.platform}`} alt="" loading="lazy" onError=${(e) => (e.target.style.display = "none")} />`)}
     <h3>${p.headline}</h3><p style="max-height:none;color:var(--ink)">${p.caption}</p>
     ${p.last_error && html`<p style="color:var(--bad);max-height:none">${p.last_error}</p>`}
     <div class="actions">

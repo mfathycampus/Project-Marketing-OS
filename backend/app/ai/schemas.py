@@ -21,6 +21,11 @@ class DesignFields(BaseModel):
 
     price: str = Field(default="", description="Price text exactly as listed in products, or empty")
     description: str = Field(default="", description="Short line for the design, max 140 chars, or empty")
+    before: str = Field(default="", description="Problem state for problem_solution_square, max 70 chars")
+    after: str = Field(default="", description="Improved state for problem_solution_square, max 70 chars")
+    step_1: str = Field(default="", description="First step for steps_square, max 50 chars")
+    step_2: str = Field(default="", description="Second step for steps_square, max 50 chars")
+    step_3: str = Field(default="", description="Third step for steps_square, max 50 chars")
 
 
 class DesignSpec(BaseModel):
@@ -59,7 +64,7 @@ class ContentItemOut(BaseModel):
     type: Literal["social_post"] = "social_post"
     platform: Platform
     day_offset: int = Field(ge=0, description="Days after campaign start, 0-based")
-    headline: str = Field(max_length=HEADLINE_MAX)
+    headline: str = Field(max_length=180, description="Draft headline; the system compacts it to the platform limit")
     caption: str
     cta: str = Field(max_length=100)
     media_type: Literal["image", "video"] = Field(
@@ -109,3 +114,4 @@ class AdaptedCaption(BaseModel):
 
 class AdaptOut(BaseModel):
     variants: list[AdaptedCaption] = Field(min_length=1)
+    image_media_id: str = Field(default="", description="Optional image-library id for the social design; never invent ids")

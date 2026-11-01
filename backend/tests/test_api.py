@@ -50,6 +50,25 @@ def test_generate_campaign(client, fake_llm):
     assert "وجبة عائلية" in sent.user_message and "عائلات الرياض" in sent.stable_context
 
 
+def test_long_headline_is_compacted_for_platform(client, fake_llm):
+    pid = make_project(client)
+    payload = campaign_payload(n=1)
+    payload["content_items"][0]["headline"] = "عنوان طويل جدًا لا ينبغي أن يظهر كاملًا داخل التصميم " * 3
+    fake_llm.responses.append(payload)
+    r = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1})
+    assert r.status_code == 201, r.text
+    headline = r.json()["items"][0]["headline"]
+    assert len(headline) <= 60 and headline.endswith("…")
+
+
+def test_campaign_redesigns_queue_all_editable_items(client, fake_llm):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=1))
+    campaign = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()
+    r = client.post(f"/api/v1/projects/{pid}/campaigns/{campaign['id']}/redesigns")
+    assert r.status_code == 202 and r.json()["queued"] == 1 and not r.json()["errors"]
+
+
 def test_invalid_output_is_repaired_once(client, fake_llm):
     pid = make_project(client)
     fake_llm.responses += [campaign_payload(n=1), campaign_payload()]

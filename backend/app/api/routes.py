@@ -14,6 +14,8 @@ from app.content.state_machine import ContentStatus, InvalidTransition
 from app.db import get_session
 from app.models import (AudienceProfile, BrandProfile, BrandRule, Campaign, ContentItem, ContentVariant,
                         Product, Project, Publication)
+from app.config import settings
+from app.publishing.service import schedule_item
 
 router = APIRouter()
 
@@ -205,7 +207,11 @@ def submit_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
 
 @router.post("/content-items/{item_id}/approve", response_model=s.ContentItemApi)
 def approve_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
-    return _apply(session, content_service.approve, _item(session, item_id))
+    item = _apply(session, content_service.approve, _item(session, item_id))
+    if settings.auto_schedule_on_approval:
+        schedule_item(session, item)
+        session.commit()
+    return item
 
 
 @router.post("/content-items/{item_id}/reject", response_model=s.ContentItemApi)
@@ -253,8 +259,16 @@ def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session 
     if c is None or c.project_id != project_id:
         raise HTTPException(404, "campaign not found")
     result = content_service.approve_all(session, c.items)
+    if settings.auto_schedule_on_approval:
+        result["auto_scheduled"], result["schedule_skipped"] = 0, []
+        for item_id in result["approved"]:
+            item_result = schedule_item(session, session.get(ContentItem, item_id))
+            result["auto_scheduled"] += len(item_result["created"])
+            result["schedule_skipped"].extend(item_result["skipped"])
     session.commit()
-    return {"approved": len(result["approved"]), "skipped": result["skipped"]}
+    return {"approved": len(result["approved"]), "skipped": result["skipped"],
+            "auto_scheduled": result.get("auto_scheduled", 0),
+            "schedule_skipped": result.get("schedule_skipped", [])}
 
 
 @router.get("/projects/{project_id}/calendar", response_model=list[s.CalendarItem])

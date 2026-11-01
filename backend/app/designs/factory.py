@@ -33,6 +33,10 @@ class AutoRenderer:
                 log.warning("Chromium render failed, falling back to Pillow: %s", exc)
         return PillowRenderer().render(req)
 
+    def render_platform(self, req: DesignRequest) -> DesignResult:
+        """Use the responsive local compositor for platform variants."""
+        return PillowRenderer().render_platform(req)
+
 
 def get_design_provider(session: Session | None = None) -> DesignProvider:
     if settings.design_provider == "canva":

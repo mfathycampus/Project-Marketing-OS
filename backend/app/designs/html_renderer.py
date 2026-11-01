@@ -1,5 +1,7 @@
 """HTML/CSS -> PNG renderer (Chromium via Playwright). No external service needed."""
 import glob
+import base64
+import mimetypes
 import os
 from html import escape
 from pathlib import Path
@@ -15,10 +17,21 @@ def render_html(req: DesignRequest) -> str:
     spec = REGISTRY[req.template_key]
     raw = (TEMPLATES / f"{req.template_key}.html").read_text(encoding="utf-8")
     ctx = {f.name.upper(): escape(req.values.get(f.name, "")) for f in spec.fields}
+    image_src, image_style = "", "none"
+    if req.image_path and os.path.isfile(req.image_path):
+        raw_image = Path(req.image_path).read_bytes()
+        mime = mimetypes.guess_type(req.image_path)[0] or "image/png"
+        image_src = f"data:{mime};base64," + base64.b64encode(raw_image).decode("ascii")
+        image_style = "block"
     ctx.update(
         WIDTH=spec.width, HEIGHT=spec.height, PRIMARY=escape(req.primary_color),
         SECONDARY=escape(req.secondary_color), BRAND=escape(req.brand_name),
         DIR="rtl" if req.rtl else "ltr",
+        EYEBROW=escape(req.values.get("eyebrow", "")), LABEL=escape(req.values.get("label", "")),
+        FOOTER=escape(req.values.get("footer", "")), BEFORE=escape(req.values.get("before", "")),
+        AFTER=escape(req.values.get("after", "")), STEP_1=escape(req.values.get("step_1", "")),
+        STEP_2=escape(req.values.get("step_2", "")), STEP_3=escape(req.values.get("step_3", "")),
+        IMAGE_SRC=image_src, IMAGE_STYLE=image_style,
     )
     return Template(raw).safe_substitute(ctx)
 

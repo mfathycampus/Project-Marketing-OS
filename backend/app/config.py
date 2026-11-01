@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     publish_poll_interval_s: float = 5.0
     metrics_refresh_hours: float = 6.0  # how often results of published Meta posts are fetched (0 = never)
     publish_default_time: str = "19:00"  # local project time
+    auto_schedule_on_approval: bool = True  # create platform publications after approval
     publish_max_attempts: int = 3
     auto_migrate: bool = True  # sqlite only: create/upgrade tables on startup
     worker_poll_interval_s: float = 1.0

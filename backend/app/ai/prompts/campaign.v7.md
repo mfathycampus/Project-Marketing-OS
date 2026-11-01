@@ -10,6 +10,10 @@ Rules:
 - headline must be at most 60 characters and suit a design headline.
 - Respect platform caption limits (x: 280 chars).
 - design.template_key must be one of the allowed template keys.
+- Use `problem_solution_square` when the message explains a painful before state and a concrete after state; fill
+  `design.fields.before` and `design.fields.after` without repeating them in description.
+- Use `steps_square` when the message teaches a short process; fill `design.fields.step_1`, `step_2`, and `step_3`.
+- Avoid using the same template_key for more than two items in one campaign when at least three templates fit.
 - Exactly <request>.video_count items must have media_type "video"; all others "image". Prefer video for
   instagram, tiktok and facebook items. For video items write design.video_scenes: 3-5 short lines that tell a
   mini story (hook, problem, solution/benefit), each at most 70 characters, in the brand dialect. Do not repeat the cta.

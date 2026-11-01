@@ -1,3 +1,4 @@
+import io
 import json
 import uuid
 
@@ -61,6 +62,19 @@ def test_html_is_escaped_and_rtl():
 def test_html_renderer_makes_real_png():
     r = HtmlRenderer().render(DesignRequest("offer_square", {"headline": "عرض نهاية الأسبوع", "cta": "اطلب الآن", "price": "49 ريال"}))
     assert r.png.startswith(PNG) and (r.width, r.height) == (1080, 1080)
+
+
+def test_responsive_platform_renderer_uses_target_layout():
+    from PIL import Image
+    from app.designs.pillow_renderer import PillowRenderer
+    from app.designs.service import PLATFORM_SIZES
+
+    values = {"headline": "عنوان واضح", "description": "وصف مختصر", "cta": "ابدأ الآن",
+              "step_1": "الأولى", "step_2": "الثانية", "step_3": "الثالثة"}
+    for platform, size in PLATFORM_SIZES.items():
+        result = PillowRenderer().render(DesignRequest("steps_square", values, platform=platform, output_size=size))
+        with Image.open(io.BytesIO(result.png)) as image:
+            assert image.size == size
 
 
 def test_service_happy_path_and_idempotency(client, session, item_id, storage):
@@ -255,7 +269,8 @@ def _png_size(data):
 
 
 @pytest.mark.parametrize("key,size", [("offer_square", (1080, 1080)), ("quote_square", (1080, 1080)),
-                                      ("announcement_story", (1080, 1920))])
+                                      ("announcement_story", (1080, 1920)), ("problem_solution_square", (1080, 1080)),
+                                      ("steps_square", (1080, 1080))])
 def test_pillow_renderer_needs_no_browser(monkeypatch, key, size):
     import sys
 

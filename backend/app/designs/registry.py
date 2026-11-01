@@ -21,16 +21,24 @@ class TemplateSpec:
 
 REGISTRY: dict[str, TemplateSpec] = {
     "offer_square": TemplateSpec("offer_square", 1080, 1080, (
-        FieldSpec("headline", max_len=60), FieldSpec("price", required=False, max_len=30),
-        FieldSpec("description", required=False, max_len=140), FieldSpec("cta", max_len=40),
+        FieldSpec("image_media_id", required=False, max_len=40), FieldSpec("eyebrow", required=False, max_len=32), FieldSpec("headline", max_len=60), FieldSpec("price", required=False, max_len=30),
+        FieldSpec("description", required=False, max_len=140), FieldSpec("label", required=False, max_len=34), FieldSpec("cta", max_len=40), FieldSpec("footer", required=False, max_len=60),
     )),
     "quote_square": TemplateSpec("quote_square", 1080, 1080, (
-        FieldSpec("headline", max_len=60), FieldSpec("description", required=False, max_len=140),
-        FieldSpec("cta", required=False, max_len=40),
+        FieldSpec("image_media_id", required=False, max_len=40), FieldSpec("eyebrow", required=False, max_len=32), FieldSpec("headline", max_len=60), FieldSpec("description", required=False, max_len=140),
+        FieldSpec("label", required=False, max_len=34), FieldSpec("cta", required=False, max_len=40), FieldSpec("footer", required=False, max_len=60),
     )),
     "announcement_story": TemplateSpec("announcement_story", 1080, 1920, (
-        FieldSpec("headline", max_len=60), FieldSpec("description", required=False, max_len=140),
-        FieldSpec("cta", max_len=40),
+        FieldSpec("image_media_id", required=False, max_len=40), FieldSpec("eyebrow", required=False, max_len=32), FieldSpec("headline", max_len=60), FieldSpec("description", required=False, max_len=140),
+        FieldSpec("label", required=False, max_len=34), FieldSpec("cta", max_len=40), FieldSpec("footer", required=False, max_len=60),
+    )),
+    "problem_solution_square": TemplateSpec("problem_solution_square", 1080, 1080, (
+        FieldSpec("image_media_id", required=False, max_len=40), FieldSpec("eyebrow", required=False, max_len=32), FieldSpec("headline", max_len=60), FieldSpec("before", max_len=70), FieldSpec("after", max_len=70),
+        FieldSpec("description", required=False, max_len=120), FieldSpec("cta", max_len=40), FieldSpec("footer", required=False, max_len=60),
+    )),
+    "steps_square": TemplateSpec("steps_square", 1080, 1080, (
+        FieldSpec("image_media_id", required=False, max_len=40), FieldSpec("eyebrow", required=False, max_len=32), FieldSpec("headline", max_len=60), FieldSpec("step_1", max_len=50), FieldSpec("step_2", max_len=50), FieldSpec("step_3", max_len=50),
+        FieldSpec("cta", max_len=40), FieldSpec("footer", required=False, max_len=60),
     )),
 }
 

@@ -56,19 +56,28 @@ def schedule(session: Session, item: ContentItem, when: datetime, platform: str 
 
 
 def schedule_campaign(session: Session, campaign: Campaign, hhmm: str | None = None) -> dict:
-    project = session.get(Project, campaign.project_id)
     hhmm = hhmm or settings.publish_default_time
     created, skipped = [], []
     for item in campaign.items:
-        if item.status != ContentStatus.APPROVED.value or item.planned_date is None:
-            skipped.append({"id": item.id, "reason": "not approved or no date"})
-            continue
-        for platform in platforms_of(item):
-            try:
-                created.append(schedule(session, item, local_to_utc(item.planned_date, hhmm, project.timezone), platform))
-            except PublishingError as exc:
-                skipped.append({"id": item.id, "reason": f"{platform}: {exc}"})
+        result = schedule_item(session, item, hhmm)
+        created.extend(result["created"])
+        skipped.extend(result["skipped"])
     return {"scheduled": len(created), "skipped": skipped}
+
+
+def schedule_item(session: Session, item: ContentItem, hhmm: str | None = None) -> dict:
+    """Create one idempotent publication per platform version of an approved item."""
+    project = session.get(Project, item.project_id)
+    hhmm = hhmm or settings.publish_default_time
+    if item.status != ContentStatus.APPROVED.value or item.planned_date is None:
+        return {"created": [], "skipped": [{"id": item.id, "reason": "not approved or no date"}]}
+    created, skipped = [], []
+    for platform in platforms_of(item):
+        try:
+            created.append(schedule(session, item, local_to_utc(item.planned_date, hhmm, project.timezone), platform))
+        except PublishingError as exc:
+            skipped.append({"id": item.id, "reason": f"{platform}: {exc}"})
+    return {"created": created, "skipped": skipped}
 
 
 def reschedule(pub: Publication, when: datetime) -> Publication:

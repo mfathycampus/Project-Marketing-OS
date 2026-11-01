@@ -1,7 +1,10 @@
 import hashlib
+import io
 import json
 import uuid
+from dataclasses import replace
 
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,6 +18,24 @@ from app.config import settings
 from app.media.library import get_library
 from app.video import broll, voice
 from app.video.renderer import PLATFORM_ASPECT, VideoRenderer, VideoRequest, scenes_for
+
+
+PLATFORM_SIZES = {
+    "instagram": (1080, 1080), "instagram_feed": (1080, 1350), "instagram_story": (1080, 1920),
+    "facebook": (1200, 1200), "tiktok": (1080, 1920), "linkedin": (1200, 1200), "x": (1600, 900),
+}
+
+
+def _platform_png(data: bytes, size: tuple[int, int]) -> bytes | None:
+    """Create a platform-sized PNG; leave invalid external-provider bytes untouched."""
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            image = ImageOps.fit(source.convert("RGB"), size, method=Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            image.save(out, "PNG", optimize=True)
+            return out.getvalue()
+    except (OSError, ValueError):
+        return None
 
 
 class DesignService:
@@ -41,6 +62,7 @@ class DesignService:
             video_style=getattr(brand, "video_style", None) or "modern",
             website=getattr(brand, "website", "") or "",
             offer=getattr(brand, "offer", "") or "",
+            image_path=get_library().resolve(item.design.get("fields", {}).get("image_media_id")) or "",
         )
         video = self._video_request(item, values, req) if item.media_type == "video" else None
         digest = hashlib.sha256(
@@ -64,11 +86,13 @@ class DesignService:
                             media_focus=[get_library().focus_of(m) for m in item.design.get("video_media") or []],
                             end_url=req.website, end_offer=req.offer)
 
-    def enqueue(self, item_id: uuid.UUID) -> DesignJob:
+    def enqueue(self, item_id: uuid.UUID, force: bool = False) -> DesignJob:
         """Create (or reuse) a design job and mark the item DESIGN_PENDING. Rendering happens in run_job."""
         item, req, _ = self._prepare(item_id)
         job = self.session.scalar(select(DesignJob).where(DesignJob.idempotency_key == req.idempotency_key))
-        if job and job.status in ("completed", "pending", "processing"):
+        if job and job.status in ("pending", "processing"):
+            return job
+        if job and job.status == "completed" and not force:
             return job
         if job is None:
             job = DesignJob(content_item_id=item.id, provider=self.provider.name,
@@ -97,6 +121,9 @@ class DesignService:
                 height=result.height, external_url=result.external_url,
             )
             self.session.add(asset)
+            platform_assets = self._create_platform_assets(item, digest, result.png)
+            if platform_assets:
+                item.design = {**(item.design or {}), "platform_assets": platform_assets}
             if item.media_type == "video":
                 self.session.flush()
                 video = VideoRenderer().render(self._video_request(item, req.values, req))
@@ -115,11 +142,33 @@ class DesignService:
             self.session.commit()
             raise
 
+    def _create_platform_assets(self, item: ContentItem, digest: str, base_png: bytes) -> dict:
+        """Render and persist concrete platform layouts, not crops of the base image."""
+        assets: dict[str, dict] = {}
+        for platform, size in PLATFORM_SIZES.items():
+            platform_req = replace(self._prepare(item.id)[1], platform=platform, output_size=size)
+            renderer = getattr(self.provider, "render_platform", None)
+            result = renderer(platform_req) if renderer else None
+            data = result.png if result else _platform_png(base_png, size)
+            if data is None:
+                continue
+            key = f"designs/{item.project_id}/{item.id}/{digest}-{platform}.png"
+            self.storage.put(key, data)
+            assets[platform] = {"storage_key": key, "width": size[0], "height": size[1], "layout": "responsive" if result else "crop_fallback"}
+        return assets
+
     def generate(self, item_id: uuid.UUID) -> DesignAsset:
         """Synchronous convenience: enqueue then render now."""
         job = self.enqueue(item_id)
         if job.status == "completed":
-            return self.session.scalar(select(DesignAsset).where(DesignAsset.job_id == job.id))
+            asset = self.session.scalar(select(DesignAsset).where(DesignAsset.job_id == job.id))
+            item = self.session.get(ContentItem, item_id)
+            if asset and item and not (item.design or {}).get("platform_assets"):
+                versions = self._create_platform_assets(item, asset.storage_key.rsplit("/", 1)[-1].replace(".png", ""), self.storage.get(asset.storage_key))
+                if versions:
+                    item.design = {**(item.design or {}), "platform_assets": versions}
+                    self.session.commit()
+            return asset
         return self.run_job(job.id)
 
     def latest_asset(self, item_id: uuid.UUID) -> DesignAsset | None:

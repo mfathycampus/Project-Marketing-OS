@@ -15,6 +15,9 @@ class DesignRequest:
     video_style: str = "modern"  # brand's ready-made video look
     website: str = ""  # brand link for the video end card
     offer: str = ""
+    image_path: str = ""  # optional media-library image used by social templates
+    platform: str = ""  # target social platform for responsive layout
+    output_size: tuple[int, int] | None = None  # concrete platform canvas size
 
 
 @dataclass
