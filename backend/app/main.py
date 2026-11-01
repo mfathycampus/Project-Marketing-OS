@@ -24,11 +24,26 @@ from app.publishing.worker import InsightsWorker, PublishingWorker
 from app.migrate import auto_migrate_if_sqlite
 
 
+def _assign_existing_media() -> None:
+    """Media saved before projects were separated gets its project where the data says whose it is."""
+    from app.db import SessionLocal
+    from app.media.library import assign_existing
+
+    try:
+        with SessionLocal() as session:
+            result = assign_existing(session)
+        if result["assigned"] or result["unassigned"]:
+            logging.getLogger("uvicorn.error").info("media library: %s", result)
+    except Exception:  # noqa: BLE001 - never block start-up; the media page shows unassigned items
+        logging.getLogger("uvicorn.error").exception("assigning existing media to projects failed")
+
+
 @asynccontextmanager
 async def lifespan(_: object):
     if settings.public_base_url and not settings.app_password:
         raise RuntimeError("APP_PASSWORD is required when PUBLIC_BASE_URL is configured")
     auto_migrate_if_sqlite()
+    _assign_existing_media()
     logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
     workers = [DesignWorker(), PublishingWorker(), InsightsWorker(), CampaignWorker()] if settings.worker_enabled else []
     for w in workers:

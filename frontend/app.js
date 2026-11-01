@@ -42,8 +42,34 @@ function DesignEngine({ tick }) {
 function useFetch(path, deps = []) {
   const [data, setData] = useState(null);
   const [tick, setTick] = useState(0);
-  useEffect(() => { let live = true; api(path).then((d) => live && setData(d)).catch(() => {}); return () => { live = false; }; }, [path, tick, ...deps]);
+  useEffect(() => { if (!path) { setData(null); return; } let live = true; api(path).then((d) => live && setData(d)).catch(() => {}); return () => { live = false; }; }, [path, tick, ...deps]);
   return [data, () => setTick((t) => t + 1), setData];
+}
+
+/* The project whose media library is open (media page + studio); remembered per browser. */
+const MEDIA_PROJECT_KEY = "media-project";
+const rememberedProject = () => { try { return localStorage.getItem(MEDIA_PROJECT_KEY) || ""; } catch { return ""; } };
+const rememberProject = (id) => { try { localStorage.setItem(MEDIA_PROJECT_KEY, id); } catch {} };
+const mediaPath = (pid) => (pid ? `/media?project_id=${pid}` : null);
+
+function ProjectPicker({ projects, value, onChange, extra }) {
+  return html`<div class="field" style="flex:0 0 260px"><label>المشروع</label>
+    <select value=${value} onChange=${(e) => onChange(e.target.value)}>
+      ${(projects || []).map((p) => html`<option value=${p.id}>${p.name}</option>`)}
+      ${extra}
+    </select></div>`;
+}
+
+function useMediaProject(projects, fromUrl) {
+  const [pid, setPid] = useState(fromUrl || rememberedProject());
+  useEffect(() => {
+    if (!projects) return;
+    if (fromUrl) rememberProject(fromUrl);
+    if (fromUrl && fromUrl !== pid) { setPid(fromUrl); return; }
+    if (pid !== "unassigned" && !projects.some((p) => p.id === pid) && projects.length) setPid(projects[0].id);
+  }, [projects, fromUrl]);
+  const choose = (id) => { setPid(id); if (id !== "unassigned") rememberProject(id); };
+  return [pid, choose];
 }
 
 function useHash() {
@@ -270,13 +296,13 @@ function VariantRow({ v, locked, onSave, onDelete }) {
     ${locked ? html`<span class="muted">مجدولة أو منشورة، ألغِ النشر أولًا لتعديلها.</span>` : html`<div class="actions"><button disabled=${text === v.caption} onClick=${() => onSave(v, text)}>حفظ النص</button><button class="danger" onClick=${() => onDelete(v)}>حذف</button></div>`}</div>`;
 }
 
-function EditModal({ it, onClose, onSaved }) {
+function EditModal({ it, pid, onClose, onSaved }) {
   const isVideo = it.media_type === "video";
   const lines = (k) => ((it.design || {})[k] || []).join("\n");
   const [f, setF] = useState({ headline: it.headline, caption: it.caption, cta: it.cta, planned_date: it.planned_date || "", image_media_id: it.design?.fields?.image_media_id || "",
     video_scenes: lines("video_scenes"), video_broll: lines("video_broll"), video_media: [...((it.design || {}).video_media || [])],
     video_stats: [...((it.design || {}).video_stats || [])], video_compare: [...((it.design || {}).video_compare || [])] });
-  const [media] = useFetch("/media");
+  const [media] = useFetch(mediaPath(pid));
   const save = async (e) => {
     e.preventDefault();
     const split = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 6);
@@ -342,7 +368,7 @@ function CampaignPage({ pid, cid }) {
         <button onClick=${() => (location.hash = `#/p/${pid}/calendar`)}>عرض في التقويم</button>
       </div></div>
     <div class="grid">${c.items.map((it) => html`<${ItemCard} key=${it.id} it=${it} pubs=${pubsOf(it.id)} reload=${reload} onEdit=${setEdit} />`)}</div>
-    ${edit && html`<${EditModal} it=${edit} onClose=${() => setEdit(null)} onSaved=${() => { setEdit(null); reload(); }} />`}`;
+    ${edit && html`<${EditModal} it=${edit} pid=${pid} onClose=${() => setEdit(null)} onSaved=${() => { setEdit(null); reload(); }} />`}`;
 }
 
 /* ---------- Calendar ---------- */
@@ -483,7 +509,7 @@ function BrandBrain({ pid }) {
   const [aud, setAud] = useState(null);
   const [prod, setProd] = useState({ name: "", price: "", description: "", features: "" });
   const [rule, setRule] = useState({ kind: "forbidden_word", text: "" });
-  const [media] = useFetch("/media");
+  const [media] = useFetch(mediaPath(pid));
   useEffect(() => { if (bb) { setBrand(bb.brand || { name: "", description: "", mission: "", tone: "", language: "ar", dialect: "", primary_color: "#0F766E", secondary_color: "#F59E0B", logo_position: "top_right" }); setAud(bb.audience || { demographics: "", interests: [], pain_points: [], goals: [] }); } }, [bb && bb.products.length, bb && bb.rules.length, bb === null]);
   if (!bb || !brand || !aud) return html`<${Busy} text="تحميل..." />`;
   const split = (s) => s.split(/[،,\n]/).map((x) => x.trim()).filter(Boolean);
@@ -500,7 +526,7 @@ function BrandBrain({ pid }) {
         <div class="field"><label>اللهجة</label><input value=${brand.dialect} onInput=${(e) => B("dialect", e.target.value)} placeholder="خليجي، فصحى مبسطة" /></div>
         <div class="field" style="max-width:120px"><label>اللون الأساسي</label><input type="color" value=${brand.primary_color} onInput=${(e) => B("primary_color", e.target.value)} /></div>
         <div class="field" style="max-width:120px"><label>اللون الثانوي</label><input type="color" value=${brand.secondary_color} onInput=${(e) => B("secondary_color", e.target.value)} /></div>
-        <${LogoPicker} value=${brand.logo_media_id} media=${media} onChange=${(v) => B("logo_media_id", v)} />
+        <${LogoPicker} pid=${pid} value=${brand.logo_media_id} media=${media} onChange=${(v) => B("logo_media_id", v)} />
         <div class="field" style="flex:0 0 180px"><label>موضع الشعار في المنشور</label><select value=${brand.logo_position || "top_right"} onChange=${(e) => B("logo_position", e.target.value)}>
           <option value="top_right">أعلى اليمين</option><option value="top_left">أعلى اليسار</option><option value="bottom_right">أسفل اليمين</option><option value="bottom_left">أسفل اليسار</option></select></div>
         <div class="field" style="flex:0 0 180px"><label>الموقع (للبطاقة الختامية)</label><input dir="ltr" value=${brand.website || ""} onInput=${(e) => B("website", e.target.value)} placeholder="maeen.app" /></div>
@@ -548,9 +574,9 @@ function MediaPicker({ value, onChange, media: all }) {
     </select></div></div>`;
 }
 
-function LogoPicker({ value, onChange, media }) {
+function LogoPicker({ value, onChange, media, pid }) {
   const images = (media || []).filter((m) => m.kind === "image");
-  return html`<div class="field" style="flex:0 0 240px"><label>الشعار (من <a href="#/media">مكتبة الوسائط</a>)</label>
+  return html`<div class="field" style="flex:0 0 240px"><label>الشعار (من <a href=${pid ? `#/media?p=${pid}` : "#/media"}>وسائط المشروع</a>)</label>
     <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap">
       ${value && html`<img src=${`${API}/media/${value}/poster`} alt="" style="height:38px;max-width:90px;object-fit:contain;border-radius:6px;background:#0002" />`}
       <select value=${value || ""} onChange=${(e) => onChange(e.target.value || null)}>
@@ -559,8 +585,19 @@ function LogoPicker({ value, onChange, media }) {
       </select></div></div>`;
 }
 
-function MediaLibraryPage() {
-  const [items, reload] = useFetch("/media");
+function MediaLibraryPage({ fromUrl }) {
+  const [projects] = useFetch("/projects");
+  const [pid, setPid] = useMediaProject(projects, fromUrl);
+  const unassignedView = pid === "unassigned";
+  const [loose, reloadLoose] = useFetch("/media?unassigned=true");
+  const [items, reloadItems] = useFetch(unassignedView ? "/media?unassigned=true" : mediaPath(projects && pid ? pid : null));
+  const reload = () => { reloadItems(); reloadLoose(); };
+  useEffect(() => { if (unassignedView && loose && loose.length === 0 && projects?.length) setPid(rememberedProject() || projects[0].id); }, [loose]);
+  const moveTo = async (m, target) => {
+    if (!target) return;
+    await api(`/media/${m.id}`, { method: "PATCH", body: { project_id: target, move_project: true } });
+    toastSetter("نُقلت إلى المشروع", true); reload();
+  };
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
   const [focusSaving, setFocusSaving] = useState("");
@@ -574,6 +611,7 @@ function MediaLibraryPage() {
         const fd = new FormData();
         fd.append("file", f);
         fd.append("description", desc);
+        if (!unassignedView) fd.append("project_id", pid);
         const res = await fetch(`${API}/media`, { method: "POST", body: fd });
         if (!res.ok) { let d = res.statusText; try { d = (await res.json()).detail; } catch {} toastSetter(`${f.name}: ${d}`); }
       }
@@ -589,7 +627,18 @@ function MediaLibraryPage() {
   const clearFocus = async (m) => { await api(`/media/${m.id}`, { method: "PATCH", body: { clear_focus: true } }); reload(); };
   const save = async (m, description) => { if (description !== m.description) { await api(`/media/${m.id}`, { method: "PATCH", body: { description } }); reload(); } };
   const del = async (m) => { if (confirm("حذف هذه اللقطة من المكتبة؟")) { await api(`/media/${m.id}`, { method: "DELETE" }); reload(); } };
+  const projectName = (projects || []).find((p) => p.id === pid)?.name || "";
+  if (projects && projects.length === 0) return html`<h1>مكتبة الوسائط</h1><p class="muted">أنشئ مشروعًا أولًا من <a href="#/">المشاريع</a>؛ لكل مشروع مكتبة وسائط خاصة به.</p>`;
   return html`<h1>مكتبة الوسائط</h1>
+    <div class="card"><div class="row" style="align-items:end">
+      <${ProjectPicker} projects=${projects} value=${pid} onChange=${setPid}
+        extra=${loose && loose.length ? html`<option value="unassigned">⚠️ غير مُسنَدة لمشروع (${loose.length})</option>` : null} />
+      <p class="muted" style="flex:1;margin:0">لكل مشروع مكتبته الخاصة: الحملات والتصاميم والفيديوهات لا ترى إلا وسائط مشروعها، فلا تظهر لقطات أو شعار علامة في منشورات علامة أخرى.</p>
+    </div>
+    ${loose && loose.length > 0 && !unassignedView && html`<p class="error" style="margin:10px 0 0">يوجد ${loose.length} ملف غير مُسنَد لأي مشروع، ولن يُستخدم في أي حملة حتى تنقله.
+      <a href="#" onClick=${(e) => { e.preventDefault(); setPid("unassigned"); }}>عرضها وتوزيعها</a></p>`}
+    </div>
+    ${unassignedView ? html`<p class="muted">هذه الملفات رُفعت قبل فصل المكتبات ولم يُعرف مشروعها بيقين. اختر لكل ملف مشروعه من القائمة أسفله.</p>` : html`
     <form class="card" onSubmit=${upload}>
       <h2>أضف لقطات من تطبيقك</h2>
       <p class="muted">ارفع صور شاشات (PNG/JPG) أو تسجيلات شاشة (MP4/MOV) من تطبيقك أو منتجك. تظهر داخل إطار هاتف متحرك في الفيديوهات،
@@ -599,11 +648,11 @@ function MediaLibraryPage() {
       <div class="row">
         <div class="field"><label>الملفات (يمكن اختيار أكثر من ملف)</label><input name="files" type="file" multiple accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/mp4,audio/wav,audio/ogg,.mp3,.m4a,.wav,.ogg" required /></div>
         <div class="field"><label>الوصف (ما يظهر في الشاشة)</label><input value=${desc} maxlength="300" onInput=${(e) => setDesc(e.target.value)} placeholder="مثال: شاشة رفع الفيديو وتحويله إلى مستند Word" /></div>
-        <button class="primary" disabled=${busy}>${busy ? html`<${Busy} text="جارٍ الرفع..." />` : "رفع"}</button>
+        <button class="primary" disabled=${busy || !pid}>${busy ? html`<${Busy} text="جارٍ الرفع..." />` : `رفع إلى ${projectName || "المشروع"}`}</button>
       </div>
-    </form>
+    </form>`}
     <p class="muted">لتثبيت نقطة التركيز: اضغط مباشرة على وجه الشخص أو المنتج أو الجزء الذي يجب الحفاظ عليه عند القص. تظهر العلامة البرتقالية بعد الحفظ، وتُستخدم تلقائيًا في كل المنصات.</p>
-    ${items === null ? html`<${Busy} text="تحميل..." />` : items.length === 0 ? html`<p class="muted">المكتبة فارغة.</p>` : html`
+    ${items === null ? html`<${Busy} text="تحميل..." />` : items.length === 0 ? html`<p class="muted">${unassignedView ? "لا توجد ملفات غير مُسنَدة." : "مكتبة هذا المشروع فارغة."}</p>` : html`
       <div class="grid">${items.map((m) => html`<div class="card item" key=${m.id}>
         ${m.kind === "audio" ? html`<div class="ph" style="aspect-ratio:auto;padding:22px 8px;flex-direction:column;gap:10px">🎵<audio controls preload="none" src=${`${API}/media/${m.id}/file`} style="width:100%"></audio></div>`
           : m.kind === "video" ? html`<video controls preload="none" poster=${`${API}/media/${m.id}/poster`} src=${`${API}/media/${m.id}/file`}></video>`
@@ -617,7 +666,12 @@ function MediaLibraryPage() {
           ? html`🎯 نقطة التركيز محددة: يتحرك المؤشر إليها وينقر ثم يقرّب. <a href="#" onClick=${(e) => { e.preventDefault(); clearFocus(m); }}>إزالة</a>`
           : "🎯 اضغط على الصورة على الزر أو الجزء المهم ليشير إليه الفيديو ويقرّب عليه"}</p>`}
         <textarea rows="2" maxlength="300" placeholder="اكتب ما يظهر في الشاشة" value=${m.description} onBlur=${(e) => save(m, e.target.value)}></textarea>
-        <div class="actions"><button class="danger" onClick=${() => del(m)}>حذف</button></div>
+        <div class="actions" style="justify-content:space-between">
+          <select value="" onChange=${(e) => moveTo(m, e.target.value)} title="نقل الملف إلى مشروع آخر">
+            <option value="">${unassignedView ? "اختر المشروع…" : "نقل إلى مشروع…"}</option>
+            ${(projects || []).filter((p) => p.id !== pid).map((p) => html`<option value=${p.id}>${p.name}</option>`)}
+          </select>
+          <button class="danger" onClick=${() => del(m)}>حذف</button></div>
       </div>`)}</div>`}`;
 }
 
@@ -625,8 +679,11 @@ function MediaLibraryPage() {
 const EMPTY_SCRIPT = { title: "", brand_name: "", scenes: [""], broll: [""], media: [""], stats: [""], compare: [""], cta: "" };
 
 function Studio() {
-  const [opt] = useFetch("/studio/options");
-  const [media] = useFetch("/media");
+  const [projects] = useFetch("/projects");
+  const [pidRaw, setPid] = useMediaProject(projects, "");
+  const pid = pidRaw === "unassigned" ? "" : pidRaw;
+  const [opt] = useFetch(projects ? `/studio/options${pid ? `?project_id=${pid}` : ""}` : null);
+  const [media] = useFetch(mediaPath(pid));
   const [videos, reload] = useFetch("/studio/videos");
   const [prompt, setPrompt] = useState("");
   const [aspect, setAspect] = useState("9:16");
@@ -654,7 +711,7 @@ function Studio() {
   const write = async (e) => {
     e.preventDefault();
     setBusy("script");
-    try { setScript(await api("/studio/script", { method: "POST", body: { prompt, aspect, length } })); } catch {} finally { setBusy(""); }
+    try { setScript(await api("/studio/script", { method: "POST", body: { prompt, aspect, length, project_id: pid } })); } catch {} finally { setBusy(""); }
   };
   const setScene = (i, k, v) => setScript((s) => { const n = { ...s, [k]: [...(s[k] || [])] }; n[k][i] = v; return n; });
   const addScene = () => setScript((s) => ({ ...s, scenes: [...s.scenes, ""], broll: [...s.broll, ""], media: [...(s.media || []), ""], stats: [...(s.stats || []), ""], compare: [...(s.compare || []), ""] }));
@@ -665,7 +722,7 @@ function Studio() {
     setBusy("video");
     try {
       await api("/studio/videos", { method: "POST", body: { ...script, title: script.title || prompt.slice(0, 50) || "فيديو", aspect, voice: curVoice, captions, footage, ...colors, logo: logo || "", style, end_url: endUrl, end_offer: endOffer, music,
-        vary_backgrounds: varyBg, hooks: abTest ? (script.hooks || []).filter((x) => x.trim()) : [] } });
+        vary_backgrounds: varyBg, hooks: abTest ? (script.hooks || []).filter((x) => x.trim()) : [], project_id: pid } });
       try { localStorage.setItem("studio-end", JSON.stringify({ url: endUrl, offer: endOffer })); } catch {}
       toastSetter("بدأ إنشاء الفيديو — يظهر التقدم بالأسفل", true);
       reload();
@@ -673,6 +730,10 @@ function Studio() {
   };
 
   return html`<h1>استوديو الفيديو</h1>
+    <div class="card"><div class="row" style="align-items:end">
+      <${ProjectPicker} projects=${projects} value=${pid} onChange=${(v) => { setPid(v); setLogo(null); setMusic("auto"); setScript((s) => s && { ...s, media: (s.media || []).map(() => "") }); }} />
+      <p class="muted" style="flex:1;margin:0">الاستوديو يستخدم لقطات وشعار وموسيقى هذا المشروع فقط.</p>
+    </div></div>
     <form class="card" onSubmit=${write}>
       <h2>١. اوصف الفيديو</h2>
       <div class="field"><label>اكتب فكرتك بالعربي أو بالإنجليزي</label>
@@ -684,7 +745,7 @@ function Studio() {
         <button type="button" onClick=${() => setScript(script || EMPTY_SCRIPT)}>سأكتب المشاهد بنفسي</button>
       </div>
       ${!opt.ai_ready && html`<p class="muted">مفتاح Anthropic غير مضبوط، فاكتب المشاهد بنفسك.</p>`}
-      ${media && media.length === 0 && html`<p class="muted">💡 ارفع لقطات من تطبيقك في <a href="#/media">مكتبة الوسائط</a> ليعرضها الفيديو داخل هاتف متحرك.</p>`}
+      ${media && media.length === 0 && html`<p class="muted">💡 ارفع لقطات من تطبيقك في <a href=${`#/media?p=${pid}`}>مكتبة وسائط المشروع</a> ليعرضها الفيديو داخل هاتف متحرك.</p>`}
     </form>
 
     ${script && html`<div class="card">
@@ -717,7 +778,7 @@ function Studio() {
           ${opt.voice_engine && Object.entries(opt.voices).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></div>
         <div class="field" style="flex:0 0 auto"><label>لون أساسي</label><input type="color" value=${colors.primary_color} onInput=${(e) => setColors({ ...colors, primary_color: e.target.value })} /></div>
         <div class="field" style="flex:0 0 auto"><label>لون التمييز</label><input type="color" value=${colors.secondary_color} onInput=${(e) => setColors({ ...colors, secondary_color: e.target.value })} /></div>
-        <${LogoPicker} value=${logo} media=${media} onChange=${setLogo} />
+        <${LogoPicker} pid=${pid} value=${logo} media=${media} onChange=${setLogo} />
         <div class="field" style="flex:0 0 200px"><label>الرابط في البطاقة الختامية</label><input dir="ltr" value=${endUrl} onInput=${(e) => setEndUrl(e.target.value)} placeholder="maeen.app" /></div>
         <div class="field" style="flex:0 0 220px"><label>العرض (اختياري)</label><input value=${endOffer} onInput=${(e) => setEndOffer(e.target.value)} placeholder="جرّب مجانًا 7 أيام" /></div>
         ${opt.music && html`<div class="field" style="flex:0 0 230px"><label>الموسيقى</label><select value=${music} onChange=${(e) => setMusic(e.target.value)}>
@@ -734,7 +795,7 @@ function Studio() {
       <div class="actions" style="margin-top:12px"><button class="primary" disabled=${busy || !script.scenes.some((s) => s.trim())} onClick=${make}>${busy === "video" ? html`<${Busy} text="جارٍ البدء..." />` : "٣. أنشئ الفيديو"}</button></div>
     </div>`}
 
-    <${UgcBox} opt=${opt} media=${media} reload=${reload} />
+    <${UgcBox} opt=${opt} media=${media} reload=${reload} pid=${pid} key=${pid} />
     <${StudioLessons} />
 
     <h2>فيديوهاتي</h2>
@@ -783,7 +844,7 @@ function StudioCard({ v, opt, reload }) {
 }
 
 /* ---------- "Your face" videos ---------- */
-function UgcBox({ opt, media, reload }) {
+function UgcBox({ opt, media, reload, pid }) {
   const [open, setOpen] = useState(false);
   const [topic, setTopic] = useState("");
   const [seconds, setSeconds] = useState(30);
@@ -806,7 +867,7 @@ function UgcBox({ opt, media, reload }) {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      fd.append("options", JSON.stringify({ ...o, notes: o.notes || topic }));
+      fd.append("options", JSON.stringify({ ...o, notes: o.notes || topic, project_id: pid }));
       const res = await fetch(`${API}/studio/ugc`, { method: "POST", body: fd });
       if (!res.ok) { let d = res.statusText; try { d = (await res.json()).detail; } catch {} toastSetter(typeof d === "string" ? d : JSON.stringify(d)); return; }
       toastSetter("تم الرفع — يجري تفريغ الكلام والمونتاج، يظهر التقدم بالأسفل", true);
@@ -841,7 +902,7 @@ function UgcBox({ opt, media, reload }) {
         <div class="field" style="flex:0 0 180px"><label>اسم العلامة</label><input value=${o.brand_name} onInput=${set("brand_name")} /></div>
       </div>
       <div class="row" style="margin-top:8px">
-        <${LogoPicker} value=${o.logo} media=${media} onChange=${(v) => setO({ ...o, logo: v || "" })} />
+        <${LogoPicker} pid=${pid} value=${o.logo} media=${media} onChange=${(v) => setO({ ...o, logo: v || "" })} />
         <div class="field" style="flex:0 0 180px"><label>الرابط في الختام</label><input dir="ltr" value=${o.end_url} onInput=${set("end_url")} placeholder="maeen.app" /></div>
         <div class="field" style="flex:0 0 200px"><label>العرض (اختياري)</label><input value=${o.end_offer} onInput=${set("end_offer")} /></div>
         ${opt.styles && html`<div class="field" style="flex:0 0 160px"><label>القالب</label><select value=${o.style} onChange=${set("style")}>${Object.entries(opt.styles).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></div>`}
@@ -988,7 +1049,10 @@ function App() {
   let view;
   if (parts[0] === "p" && parts[1]) view = parts[2] === "c" && parts[3] ? html`<${CampaignPage} pid=${parts[1]} cid=${parts[3]} />` : html`<${Project} id=${parts[1]} tab=${parts[2]} key=${parts[1]} />`;
   else if (parts[0] === "studio") view = html`<${Studio} />`;
-  else if (parts[0] === "media") view = html`<${MediaLibraryPage} />`;
+  else if ((parts[0] || "").split("?")[0] === "media") {
+    const q = Object.fromEntries(new URLSearchParams((parts[0] || "").split("?")[1] || ""));
+    view = html`<${MediaLibraryPage} fromUrl=${q.p || ""} />`;
+  }
   else view = html`<${Projects} />`;
   return html`<header><a href="#/">Marketing OS</a><a href="#/studio">استوديو الفيديو</a><a href="#/media">مكتبة الوسائط</a><span class="sp"></span><a href="/docs" class="muted" style="font-weight:400">API</a></header>
     <main>${view}</main>${toast && html`<div class=${"toast" + (toast.ok ? " ok" : "")} onClick=${() => setToast(null)}>${toast.m}</div>`}`;

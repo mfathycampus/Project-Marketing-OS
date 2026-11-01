@@ -2,6 +2,11 @@
 
 File based like the studio (no tables): media/<id>/ holds meta.json, the original file and a poster image.
 The description is what Claude reads to decide which scene shows which media, so it should say what is on screen.
+
+Every item belongs to one project (`project_id` in meta.json). Campaigns, designs and videos of a project only
+ever see that project's media, so one brand's screenshots or logo never end up in another brand's posts.
+Items with no project yet ("unassigned", e.g. uploaded before projects were separated) are never offered to
+Claude or picked automatically until the user assigns them in the media page.
 """
 import io
 import json
@@ -26,6 +31,9 @@ class MediaError(ValueError):
     pass
 
 
+_KEEP = object()  # "leave the project as it is" in update()
+
+
 class MediaLibrary:
     def __init__(self, storage: LocalStorage | None = None):
         self.storage = storage or LocalStorage()
@@ -47,15 +55,29 @@ class MediaLibrary:
         except OSError as exc:
             raise LookupError("media not found") from exc
 
-    def list(self) -> list[dict]:
+    def list(self, project_id: str | None = None, unassigned: bool = False) -> list[dict]:
+        """All items, one project's items (`project_id`), or the items not assigned to any project."""
         root = self.storage._path("media")
         out = []
         for d in root.iterdir() if root.is_dir() else []:
             try:
-                out.append(self.get(d.name))
+                m = self.get(d.name)
             except (LookupError, ValueError):
                 continue
+            if project_id is not None and m.get("project_id") != str(project_id):
+                continue
+            if unassigned and m.get("project_id"):
+                continue
+            out.append(m)
         return sorted(out, key=lambda m: m["created_at"], reverse=True)
+
+    def belongs(self, mid: str | None, project_id) -> bool:
+        if not mid or project_id is None:
+            return False
+        try:
+            return self.get(mid).get("project_id") == str(project_id)
+        except LookupError:
+            return False
 
     def file(self, mid: str) -> Path:
         meta = self.get(mid)
@@ -65,9 +87,12 @@ class MediaLibrary:
         self.get(mid)
         return self._dir(mid) / "poster.jpg"
 
-    def resolve(self, mid: str | None) -> str | None:
-        """Path of a media id (for the renderer), None when empty or unknown."""
+    def resolve(self, mid: str | None, project_id=None) -> str | None:
+        """Path of a media id (for the renderer), None when empty, unknown, or (with `project_id`) another
+        project's item."""
         if not mid:
+            return None
+        if project_id is not None and not self.belongs(mid, project_id):
             return None
         try:
             path = self.file(mid)
@@ -76,7 +101,7 @@ class MediaLibrary:
         return str(path) if path.is_file() else None
 
     # ---------- write ----------
-    def add(self, filename: str, data: bytes, description: str = "") -> dict:
+    def add(self, filename: str, data: bytes, description: str = "", project_id: str | None = None) -> dict:
         ext = Path(filename or "").suffix.lower()
         if ext not in IMAGE_EXT | VIDEO_EXT | AUDIO_EXT:
             raise MediaError("نوع الملف غير مدعوم: ارفع صورة (PNG/JPG/WEBP) أو فيديو (MP4/MOV/WEBM) أو موسيقى (MP3/M4A/WAV)")
@@ -109,13 +134,17 @@ class MediaLibrary:
             raise MediaError(f"تعذّر قراءة الملف: {exc}") from exc
         meta = {"id": mid, "kind": kind, "file": src.name, "filename": Path(filename).name[:200],
                 "description": description.strip()[:300], "width": width, "height": height,
-                "duration_ms": duration_ms, "created_at": time.time()}
+                "duration_ms": duration_ms, "created_at": time.time(), "project_id": str(project_id) if project_id else None}
         self._save(meta)
         return meta
 
-    def update(self, mid: str, description: str | None = None, focus=None, clear_focus: bool = False) -> dict:
-        """focus = (x, y) in 0..1 of the image/video: where the video points, taps and zooms."""
+    def update(self, mid: str, description: str | None = None, focus=None, clear_focus: bool = False,
+               project_id=_KEEP) -> dict:
+        """focus = (x, y) in 0..1 of the image/video: where the video points, taps and zooms.
+        project_id moves the item to another project (None = unassigned)."""
         meta = self.get(mid)
+        if project_id is not _KEEP:
+            meta["project_id"] = str(project_id) if project_id else None
         if description is not None:
             meta["description"] = description.strip()[:300]
         if clear_focus:
@@ -128,8 +157,8 @@ class MediaLibrary:
         self._save(meta)
         return meta
 
-    def focus_of(self, mid: str | None):
-        if not mid:
+    def focus_of(self, mid: str | None, project_id=None):
+        if not mid or (project_id is not None and not self.belongs(mid, project_id)):
             return None
         try:
             f = self.get(mid).get("focus")
@@ -185,6 +214,43 @@ def describe_for_ai(items: list[dict], limit: int = 30) -> str:
         dur = f", {m['duration_ms'] / 1000:.0f}s" if m.get("duration_ms") else ""
         lines.append(f"- {m['id']} | {m['kind']} ({shape}{dur}) | {m['description'] or m['filename']}")
     return "\n".join(lines)
+
+
+def assign_existing(session, lib: "MediaLibrary | None" = None) -> dict:
+    """One-time, idempotent: give a project to media saved before projects were separated.
+
+    An item is assigned when the data says whose it is: the only project that uses it (brand logo, a post's
+    image or video screens), or the only project there is. Anything ambiguous stays unassigned for the user to
+    decide in the media page; it is never guessed, so nothing can leak into the wrong brand.
+    """
+    from sqlalchemy import select
+
+    from app.models import BrandProfile, ContentItem, Project
+
+    lib = lib or get_library()
+    pending = [m for m in lib.list() if "project_id" not in m]
+    if not pending:
+        return {"assigned": 0, "unassigned": 0}
+    users: dict[str, set[str]] = {}
+    for project_id, logo in session.execute(select(BrandProfile.project_id, BrandProfile.logo_media_id)):
+        if logo:
+            users.setdefault(logo, set()).add(str(project_id))
+    for project_id, design in session.execute(select(ContentItem.project_id, ContentItem.design)):
+        design = design or {}
+        ids = [(design.get("fields") or {}).get("image_media_id"), *(design.get("video_media") or [])]
+        for mid in ids:
+            if mid:
+                users.setdefault(mid, set()).add(str(project_id))
+    projects = [str(p) for p in session.scalars(select(Project.id).where(Project.status != "deleted"))]
+    assigned = unassigned = 0
+    for m in pending:
+        owners = users.get(m["id"], set())
+        owner = next(iter(owners)) if len(owners) == 1 else (projects[0] if not owners and len(projects) == 1 else None)
+        m["project_id"] = owner
+        lib._save(m)
+        assigned += owner is not None
+        unassigned += owner is None
+    return {"assigned": assigned, "unassigned": unassigned}
 
 
 _lib: MediaLibrary | None = None

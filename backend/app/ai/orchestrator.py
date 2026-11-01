@@ -79,7 +79,7 @@ class AIOrchestrator:
             f"tone: {req.tone or 'per brand'}\nbrief: {req.brief}\n"
             f"allowed_template_keys: {', '.join(ALLOWED_TEMPLATES)}\n</request>"
         )
-        library = get_library().list()
+        library = get_library().list(project_id=str(project_id))  # this project's media only
         if library:
             user_message += f"\n\n<media_library>\n{describe_for_ai(library)}\n</media_library>"
         known_media = {m["id"] for m in library}
@@ -91,7 +91,8 @@ class AIOrchestrator:
         )
 
         parsed, run = self._run(project_id, "generate_campaign", prompt_version, llm_req,
-                                req.model_dump(mode="json"), lambda data: self._validate(data, req, forbidden))
+                                req.model_dump(mode="json"), lambda data: self._validate(data, req, forbidden,
+                                                                           {m["id"] for m in library if m["kind"] == "image"}))
         run_ok = run
         start = req.start_date or date.today()
         campaign = Campaign(
@@ -222,7 +223,8 @@ class AIOrchestrator:
         run.latency_ms += r.latency_ms
 
     @staticmethod
-    def _validate(data: dict, req: CampaignRequest, forbidden: list[str]) -> CampaignOut:
+    def _validate(data: dict, req: CampaignRequest, forbidden: list[str], images: set[str] | None = None) -> CampaignOut:
+        """`images`: ids of the project's library images a design may use (None = no image check context)."""
         out = CampaignOut.model_validate(data)
         if len(out.content_items) != req.post_count:
             raise ValueError(f"expected {req.post_count} items, got {len(out.content_items)}")
@@ -259,7 +261,7 @@ class AIOrchestrator:
                     raise ValueError("steps_square needs design.fields.step_1, step_2 and step_3")
                 fields.step_1, fields.step_2, fields.step_3 = (_fit_copy(x, 50) for x in steps)
             image_id = getattr(it.design.fields, "image_media_id", "")
-            if image_id and image_id not in {m["id"] for m in get_library().list() if m["kind"] == "image"}:
+            if image_id and image_id not in (images or set()):
                 raise ValueError(f"unknown image_media_id {image_id}")
             if it.media_type == "video":
                 if not 1 <= len(it.design.video_scenes) <= VIDEO_SCENES_MAX:

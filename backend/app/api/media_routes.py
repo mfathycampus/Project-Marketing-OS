@@ -1,8 +1,13 @@
+import uuid
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from app.db import get_session
 from app.media.library import MediaError, MediaLibrary, get_library
+from app.models import Project
 
 router = APIRouter(prefix="/media")
 
@@ -11,25 +16,41 @@ class MediaPatch(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     focus: list[float] | None = Field(default=None, min_length=2, max_length=2)  # [x, y] in 0..1
     clear_focus: bool = False
+    project_id: uuid.UUID | None = None  # move to this project (with move_project=true; null = unassigned)
+    move_project: bool = False
+
+
+def _project_id(session: Session, project_id: uuid.UUID | None) -> str | None:
+    if project_id is None:
+        return None
+    p = session.get(Project, project_id)
+    if p is None or p.status == "deleted":
+        raise HTTPException(404, "project not found")
+    return str(project_id)
 
 
 @router.get("")
-def list_media(lib: MediaLibrary = Depends(get_library)):
-    return lib.list()
+def list_media(project_id: uuid.UUID | None = None, unassigned: bool = False,
+               lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session)):
+    """One project's media (?project_id=...), the unassigned items (?unassigned=true), or everything."""
+    return lib.list(project_id=_project_id(session, project_id), unassigned=unassigned)
 
 
 @router.post("", status_code=201)
-async def upload(file: UploadFile = File(...), description: str = Form(""), lib: MediaLibrary = Depends(get_library)):
+async def upload(file: UploadFile = File(...), description: str = Form(""), project_id: uuid.UUID | None = Form(None),
+                 lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session)):
+    pid = _project_id(session, project_id)
     try:
-        return lib.add(file.filename or "", await file.read(), description)
+        return lib.add(file.filename or "", await file.read(), description, project_id=pid)
     except MediaError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
 @router.patch("/{mid}")
-def update(mid: str, body: MediaPatch, lib: MediaLibrary = Depends(get_library)):
+def update(mid: str, body: MediaPatch, lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session)):
+    extra = {"project_id": _project_id(session, body.project_id)} if body.move_project else {}
     try:
-        return lib.update(mid, body.description, body.focus, body.clear_focus)
+        return lib.update(mid, body.description, body.focus, body.clear_focus, **extra)
     except LookupError as exc:
         raise HTTPException(404, "media not found") from exc
     except MediaError as exc:

@@ -87,8 +87,8 @@ def test_studio_script_gets_library_and_drops_unknown_ids(fake_llm, isolated_med
 
 
 def test_campaign_video_uses_library_media(client, fake_llm, session, tmp_path, isolated_media_library, monkeypatch):
-    m = isolated_media_library.add("home.png", png(), "الشاشة الرئيسية")
     pid = make_project(client)
+    m = isolated_media_library.add("home.png", png(), "الشاشة الرئيسية", project_id=pid)
     data = campaign_payload(n=1)
     it = data["content_items"][0]
     it["media_type"] = "video"

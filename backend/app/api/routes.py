@@ -16,6 +16,7 @@ from app.db import get_session
 from app.models import (AudienceProfile, BrandProfile, BrandRule, Campaign, ContentItem, ContentVariant,
                         CampaignJob, Product, Project, Publication)
 from app.config import settings
+from app.media.library import get_library
 from app.publishing.service import schedule_item
 
 router = APIRouter()
@@ -78,6 +79,8 @@ def delete_project(project_id: uuid.UUID, session: Session = Depends(get_session
 @router.put("/projects/{project_id}/brand", response_model=s.BrandProfileIn)
 def put_brand(project_id: uuid.UUID, body: s.BrandProfileIn, session: Session = Depends(get_session)):
     p = _project(session, project_id)
+    if body.logo_media_id and not get_library().belongs(body.logo_media_id, project_id):
+        raise HTTPException(422, "الشعار يجب أن يكون صورة من وسائط هذا المشروع")
     if p.brand_profile is None:
         p.brand_profile = BrandProfile(**body.model_dump())
     else:
