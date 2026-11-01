@@ -892,7 +892,12 @@ function StudioLessons() {
   return html`<${LessonsBox} lessons=${data?.lessons} onMake=${make} busy=${busy} hint="كل سيناريو وفيديو جديد في الاستوديو" />`;
 }
 
-function PerformanceSummary({ s }) {
+function AlertsBox({ alerts }) {
+  if (!alerts?.length) return null;
+  return html`<div class="card smart-alerts"><h2>تنبيهات ذكية</h2>${alerts.map((a) => html`<div class=${"smart-alert severity-" + a.severity}><strong>${a.title}</strong><p>${a.reason}</p><span>${a.action}</span></div>`)}</div>`;
+}
+
+function PerformanceSummary({ s, onExecute }) {
   if (!s) return null;
   const pct = (v) => v == null ? "—" : `${(v * 100).toFixed(1)}%`;
   const num = (v) => v == null ? "—" : Number(v).toLocaleString("ar-SA");
@@ -908,7 +913,7 @@ function PerformanceSummary({ s }) {
     </div>
     ${s.by_platform?.length ? html`<div class="performance-platforms"><h3>حسب المنصة</h3>${s.by_platform.map((p) => html`<div class="platform-row"><span>${PLATFORMS[p.key] || p.key}</span><span>${num(p.measured)}/${num(p.posts)} مقاسة · ${pct(p.engagement_rate)}</span></div>`)}</div>` : null}
     ${s.top_posts?.length ? html`<div><h3>أفضل المنشورات</h3><ol class="performance-top">${s.top_posts.map((p) => html`<li><span>${p.headline}</span><strong>${pct(p.engagement_rate)}</strong></li>`)}</ol></div>` : null}
-    ${s.recommendations?.length ? html`<div class="performance-recommendations"><h3>توصيات التحسين</h3>${s.recommendations.map((r) => html`<div class=${"recommendation priority-" + r.priority}><strong>${r.title}</strong><p>${r.reason}</p><span>${r.action}</span></div>`)}</div>` : null}
+    ${s.recommendations?.length ? html`<div class="performance-recommendations"><h3>توصيات التحسين</h3>${s.recommendations.map((r) => html`<div class=${"recommendation priority-" + r.priority}><strong>${r.title}</strong><p>${r.reason}</p><span>${r.action}</span>${r.execution && html`<button class="primary" onClick=${() => onExecute(r)}>أنشئ حملة محسنة الآن</button>`}</div>`)}</div>` : null}
   </div>`;
 }
 
@@ -925,6 +930,7 @@ function Results({ pid }) {
     try { const r = await api(`/projects/${pid}/results/refresh`, { method: "POST" }); toastSetter(`حُدّثت نتائج ${r.updated} منشور${r.failed ? ` (تعذّر ${r.failed})` : ""}`, !r.failed); reload(); } catch {} finally { setBusy(""); }
   };
   const lessons = async () => { setBusy("lessons"); try { await api(`/projects/${pid}/lessons`, { method: "POST" }); reload(); } catch {} finally { setBusy(""); } };
+  const executeRecommendation = async (recommendation) => { setBusy("execute"); try { const c = await api(`/projects/${pid}/campaigns`, { method: "POST", body: { ...recommendation.execution, start_date: iso(new Date()) } }); toastSetter("تم إنشاء حملة محسنة للمراجعة، ولم يتم نشرها تلقائيًا", true); location.hash = `#/p/${pid}/c/${c.id}`; } catch {} finally { setBusy(""); } };
   const save = async (id, body) => { await api(`/publications/${id}/metrics`, { method: "PUT", body }); setEditing(null); reload(); };
   const setFilter = (k, v) => setFilters((old) => ({ ...old, [k]: v }));
   return html`<div class="card"><h2>نتائج المنشورات</h2>
@@ -935,7 +941,8 @@ function Results({ pid }) {
         <div class="field"><label>إلى تاريخ</label><input type="date" value=${filters.end} onInput=${(e) => setFilter("end", e.target.value)} /></div>
         <button type="button" onClick=${() => setFilters({ campaign_id: "", platform: "", start: "", end: "" })}>مسح الفلاتر</button></div>
       <button disabled=${busy} onClick=${refresh}>${busy === "refresh" ? html`<${Busy} text="جارٍ الجلب..." />` : "↻ اجلب النتائج الآن"}</button></div>
-    <${PerformanceSummary} s=${data.summary} />
+    <${AlertsBox} alerts=${data.alerts} />
+    <${PerformanceSummary} s=${data.summary} onExecute=${executeRecommendation} />
     <${LessonsBox} lessons=${data.lessons} onMake=${lessons} busy=${busy === "lessons"} hint="كل حملة جديدة لهذا المشروع" />
     ${data.results.length === 0 ? html`<p class="muted">لا توجد منشورات منشورة بعد.</p>` : html`<div class="grid" style="margin-top:16px">
       ${data.results.map((r) => html`<div class="card item" key=${r.publication_id}>

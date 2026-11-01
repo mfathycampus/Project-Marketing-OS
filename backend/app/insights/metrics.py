@@ -1,7 +1,7 @@
 """Results of published posts: fetched from Meta (Facebook / Instagram) or typed in by hand."""
 import logging
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import httpx
 from sqlalchemy import select
@@ -176,13 +176,19 @@ def project_summary(session: Session, project_id: uuid.UUID, campaign_id: uuid.U
     if measured and denominator and engagement / denominator < 0.02:
         recommendations.append({"priority": "high", "type": "content", "title": "اختبر افتتاحية وCTA أقوى",
                                 "reason": f"معدل التفاعل الحالي {engagement / denominator:.1%}.",
-                                "action": "أعد إنتاج أفضل فكرة بعنوان أقصر، سؤال مباشر، ودعوة واضحة للفعل."})
+                                "action": "أعد إنتاج أفضل فكرة بعنوان أقصر، سؤال مباشر، ودعوة واضحة للفعل.",
+                                "execution": {"objective": "engagement", "duration_days": 7, "post_count": 5,
+                                              "platforms": [platform or (top[0]["platform"] if top else "instagram")],
+                                              "tone": "عملية", "brief": "حسّن افتتاحية المنشورات وCTA اعتمادًا على أفضل المنشورات السابقة، مع رسائل قصيرة قابلة للقياس."}})
     for platform_row in sorted([x for x in group("platform") if x["engagement_rate"] is not None],
                                key=lambda x: x["engagement_rate"], reverse=True):
         if len(group("platform")) > 1:
             recommendations.append({"priority": "medium", "type": "platform", "title": f"ضاعف الاختبار على {platform_row['key']}",
                                     "reason": f"حققت أعلى معدل تفاعل قابل للقياس: {platform_row['engagement_rate']:.1%}.",
-                                    "action": "انقل أفضل قالب ورسالة إلى نسختين إضافيتين على هذه المنصة."})
+                                    "action": "انقل أفضل قالب ورسالة إلى نسختين إضافيتين على هذه المنصة.",
+                                    "execution": {"objective": "engagement", "duration_days": 7, "post_count": 5,
+                                                  "platforms": [platform_row["key"]], "tone": "عملية",
+                                                  "brief": f"حملة اختبارية على {platform_row['key']} تعيد استخدام أفضل فكرة وقالب من المنشورات السابقة."}})
             break
     return {"published": len(rows), "measured": len(measured), "coverage": round(len(measured) / len(rows), 4) if rows else 0,
             **totals, "engagement": engagement, "engagement_rate": round(engagement / denominator, 4) if denominator else None,
@@ -190,6 +196,36 @@ def project_summary(session: Session, project_id: uuid.UUID, campaign_id: uuid.U
             "top_posts": [{"publication_id": r["publication_id"], "headline": r["headline"], "platform": r["platform"],
                            "score": r["metrics"].get("score"), "engagement_rate": round(((r["metrics"].get("likes") or 0) + (r["metrics"].get("comments") or 0) + (r["metrics"].get("shares") or 0) + (r["metrics"].get("saves") or 0)) / ((r["metrics"].get("reach") or r["metrics"].get("views") or 0)), 4) if (r["metrics"].get("reach") or r["metrics"].get("views")) else None} for r in top],
             "recommendations": recommendations}
+
+
+def performance_alerts(session: Session, project_id: uuid.UUID, today: date | None = None) -> list[dict]:
+    """Detect measurable drops and measurement stalls using two comparable 7-day windows."""
+    today = today or utcnow().date()
+    rows = project_results(session, project_id)
+    recent_start, previous_start = today - timedelta(days=6), today - timedelta(days=13)
+
+    def rate(row: dict) -> float | None:
+        m = row.get("metrics") or {}
+        denominator = m.get("reach") or m.get("views")
+        if not denominator:
+            return None
+        return sum(m.get(k) or 0 for k in ("likes", "comments", "shares", "saves")) / denominator
+
+    recent = [r for r in rows if r["published_at"] and recent_start <= datetime.fromisoformat(r["published_at"]).date() <= today]
+    previous = [r for r in rows if r["published_at"] and previous_start <= datetime.fromisoformat(r["published_at"]).date() < recent_start]
+    recent_rates, previous_rates = [rate(r) for r in recent if rate(r) is not None], [rate(r) for r in previous if rate(r) is not None]
+    alerts = []
+    if recent_rates and previous_rates:
+        current, baseline = sum(recent_rates) / len(recent_rates), sum(previous_rates) / len(previous_rates)
+        if baseline > 0 and current < baseline * 0.6:
+            alerts.append({"severity": "high", "type": "engagement_drop", "title": "هبوط مفاجئ في معدل التفاعل",
+                           "reason": f"انخفض من {baseline:.1%} إلى {current:.1%} مقارنة بالـ7 أيام السابقة.",
+                           "action": "راجع آخر القوالب والافتتاحيات وأوقف التوسع في النسخة الضعيفة مؤقتًا."})
+    if recent and not any(rate(r) is not None for r in recent):
+        alerts.append({"severity": "medium", "type": "measurement_stall", "title": "توقف قياس المنشورات الحديثة",
+                       "reason": f"هناك {len(recent)} منشورًا حديثًا بلا وصول أو تفاعل قابل للمقارنة.",
+                       "action": "حدّث صلاحيات Insights أو أدخل النتائج يدويًا قبل اتخاذ قرار أداء."})
+    return alerts
 
 
 def project_lessons(session: Session, llm, project_id: uuid.UUID) -> dict:

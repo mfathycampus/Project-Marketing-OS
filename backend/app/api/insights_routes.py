@@ -43,6 +43,7 @@ def results(project_id: uuid.UUID, campaign_id: uuid.UUID | None = None,
     filters = {"campaign_id": campaign_id, "platform": platform, "start": start, "end": end}
     return {"results": metrics.project_results(session, project_id, **filters),
             "summary": metrics.project_summary(session, project_id, **filters),
+            "alerts": metrics.performance_alerts(session, project_id),
             "lessons": lessons.out(lessons.latest(session, project_id))}
 
 
