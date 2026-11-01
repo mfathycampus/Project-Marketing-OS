@@ -89,9 +89,9 @@ def test_focus_point_api(client):
 
 def test_style_compare_and_focus_reach_campaign_videos(client, fake_llm, session, tmp_path, isolated_media_library,
                                                        monkeypatch):
-    m = isolated_media_library.add("wide.png", png_bytes(1600, 900), "لوحة")
-    isolated_media_library.update(m["id"], focus=(0.3, 0.4))
     pid = make_project(client)
+    m = isolated_media_library.add("wide.png", png_bytes(1600, 900), "لوحة", project_id=pid)
+    isolated_media_library.update(m["id"], focus=(0.3, 0.4))
     brand = client.get(f"/api/v1/projects/{pid}/brand-brain").json()["brand"]
     assert client.put(f"/api/v1/projects/{pid}/brand", json={**brand, "video_style": "corporate"}).status_code == 200
     data = campaign_payload(n=1)

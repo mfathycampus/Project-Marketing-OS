@@ -26,6 +26,7 @@ class DesignFields(BaseModel):
     step_1: str = Field(default="", description="First step for steps_square, max 50 chars")
     step_2: str = Field(default="", description="Second step for steps_square, max 50 chars")
     step_3: str = Field(default="", description="Third step for steps_square, max 50 chars")
+    image_media_id: str = Field(default="", description="Optional id of an IMAGE from <media_library> to show in this design (a product photo or app screen that fits the post); empty when none fits. Never invent ids")
 
 
 class DesignSpec(BaseModel):
@@ -114,4 +115,3 @@ class AdaptedCaption(BaseModel):
 
 class AdaptOut(BaseModel):
     variants: list[AdaptedCaption] = Field(min_length=1)
-    image_media_id: str = Field(default="", description="Optional image-library id for the social design; never invent ids")

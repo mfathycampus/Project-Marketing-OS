@@ -53,7 +53,12 @@ class DesignService:
         brand = project.brand_profile
         template_key = item.design.get("template_key", "")
         fields = {**(item.design.get("fields", {}) or {})}
+        lib, pid = get_library(), str(item.project_id)  # only this project's media, never another brand's
         image_media_id = fields.get("image_media_id")
+        if image_media_id and not lib.belongs(image_media_id, pid):
+            fields.pop("image_media_id", None)
+            image_media_id = None
+            item.design = {**item.design, "fields": fields}
         logo_media_id = getattr(brand, "logo_media_id", None) if brand else None
         if image_media_id and image_media_id == logo_media_id:
             fields.pop("image_media_id", None)
@@ -61,7 +66,7 @@ class DesignService:
             item.design = {**item.design, "fields": fields, "image_selection": "automatic_excluded_logo"}
         if not image_media_id:
             candidate = choose_best_image(
-                [m for m in get_library().list() if m.get("id") != logo_media_id],
+                [m for m in lib.list(project_id=pid) if m.get("id") != logo_media_id],
                 " ".join([item.headline, item.caption, str(fields.get("description", ""))]),
                 template_key,
             )
@@ -77,13 +82,13 @@ class DesignService:
             primary_color=brand.primary_color if brand else "#0F766E",
             secondary_color=brand.secondary_color if brand else "#F59E0B",
             brand_name=brand.name if brand else project.name,
-            logo=get_library().resolve(logo_media_id) or "",
+            logo=lib.resolve(logo_media_id, pid) or "",
             logo_position=getattr(brand, "logo_position", "top_right") or "top_right",
             video_style=getattr(brand, "video_style", None) or "modern",
             website=getattr(brand, "website", "") or "",
             offer=getattr(brand, "offer", "") or "",
-            image_path=get_library().resolve(image_media_id) or "",
-            image_focus=get_library().focus_of(image_media_id),
+            image_path=lib.resolve(image_media_id, pid) or "",
+            image_focus=lib.focus_of(image_media_id, pid),
         )
         video = self._video_request(item, values, req) if item.media_type == "video" else None
         digest = hashlib.sha256(
@@ -100,12 +105,12 @@ class DesignService:
                             item.cta, item.design.get("video_scenes"))
         return VideoRequest(scenes=scenes, cta=item.cta, brand_name=req.brand_name, primary_color=req.primary_color,
                             secondary_color=req.secondary_color, aspect=PLATFORM_ASPECT.get(item.platform, "9:16"),
-                            music_seed=str(item.id), voice=voice.current_voice(),
+                            music_seed=str(item.id), music_project=str(item.project_id), voice=voice.current_voice(),
                             broll=[q for q in item.design.get("video_broll") or [] if q.strip()] if broll.enabled() else [],
-                            media=[get_library().resolve(m) or "" for m in item.design.get("video_media") or []],
+                            media=[get_library().resolve(m, str(item.project_id)) or "" for m in item.design.get("video_media") or []],
                             stats=list(item.design.get("video_stats") or []), logo=req.logo,
                             style=req.video_style, compare=list(item.design.get("video_compare") or []),
-                            media_focus=[get_library().focus_of(m) for m in item.design.get("video_media") or []],
+                            media_focus=[get_library().focus_of(m, str(item.project_id)) for m in item.design.get("video_media") or []],
                             end_url=req.website, end_offer=req.offer)
 
     def enqueue(self, item_id: uuid.UUID, force: bool = False) -> DesignJob:

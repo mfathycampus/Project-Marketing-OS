@@ -81,10 +81,16 @@ class StudioScript(BaseModel):
         "(e.g. a question, a surprising number the user gave, a pain); same language, 3-7 words, *one marked word*"))
 
 
-def write_script(llm: LLMProvider, prompt: str, aspect: str, length: str) -> dict:
+def _lib_items(project_id: str = "") -> list[dict]:
+    """The media a studio video may use: one project's, or (no project chosen, legacy) the whole library."""
+    lib = get_library()
+    return lib.list(project_id=project_id) if project_id else lib.list()
+
+
+def write_script(llm: LLMProvider, prompt: str, aspect: str, length: str, project_id: str = "") -> dict:
     count = LENGTHS.get(length, LENGTHS["medium"])
     fmt = {"9:16": "vertical (Reels / TikTok / Shorts)", "16:9": "landscape (YouTube)"}.get(aspect, "square feed")
-    library = get_library().list()
+    library = _lib_items(project_id)
     lib_txt = f"\n<media_library>\n{describe_for_ai(library)}\n</media_library>" if library else ""
     req = LLMRequest(instructions=PROMPT.read_text(encoding="utf-8"), stable_context=_lessons_context(),
                      user_message=f"<request>\nscene_count: {count}\nformat: {fmt}\ndescription: {prompt}\n</request>{lib_txt}",
@@ -127,6 +133,7 @@ class VideoSpec(BaseModel):
     footage: bool = True
     primary_color: str = "#0F766E"
     secondary_color: str = "#F59E0B"
+    project_id: str = Field(default="", max_length=40)  # whose media / music the video may use
 
 
 # ---------- "your face" videos ----------
@@ -181,8 +188,8 @@ def clean_plan(raw: dict, words: list, media_ids: set[str]) -> dict:
             "cta": str(raw.get("cta") or "").strip()[:40], "overlays": out}
 
 
-def plan_ugc(llm: LLMProvider, words: list, notes: str, cta: str) -> dict:
-    library = [m for m in get_library().list() if m["kind"] != "audio"]
+def plan_ugc(llm: LLMProvider, words: list, notes: str, cta: str, project_id: str = "") -> dict:
+    library = [m for m in _lib_items(project_id) if m["kind"] != "audio"]
     transcript = " ".join(f"[{i}]{w}" for i, (_, _, w) in enumerate(words))
     lib_txt = f"\n<media_library>\n{describe_for_ai(library)}\n</media_library>" if library else ""
     req = LLMRequest(instructions=UGC_PROMPT.read_text(encoding="utf-8"), stable_context=_lessons_context(),
@@ -220,6 +227,7 @@ class UgcSpec(BaseModel):
     smart_edit: bool = True  # Claude plans the hook title + overlays
     primary_color: str = "#0F766E"
     secondary_color: str = "#F59E0B"
+    project_id: str = Field(default="", max_length=40)  # whose media / music the video may use
 
 
 class Studio:
@@ -335,15 +343,16 @@ class Studio:
             cta = spec.cta.strip()
             scenes = spec.scenes + ([cta] if cta and spec.scenes[-1] != cta else [])
             terms = [b.strip() for b in spec.broll if b.strip()] if spec.footage and broll.enabled() else []
+            lib, pid = get_library(), (spec.project_id or None)  # pid None = legacy: whole library
             res = VideoRenderer().render(VideoRequest(
                 scenes=scenes, cta=cta, brand_name=spec.brand_name, primary_color=spec.primary_color,
                 secondary_color=spec.secondary_color, aspect=spec.aspect, music_seed=vid, voice=spec.voice,
-                broll=terms, captions=spec.captions,
-                media=[get_library().resolve(m) or "" for m in spec.media], stats=spec.stats,
-                logo=get_library().resolve(spec.logo) or "", style=spec.style, compare=spec.compare,
-                media_focus=[get_library().focus_of(m) for m in spec.media], end_url=spec.end_url,
+                music_project=spec.project_id, broll=terms, captions=spec.captions,
+                media=[lib.resolve(m, pid) or "" for m in spec.media], stats=spec.stats,
+                logo=lib.resolve(spec.logo, pid) or "", style=spec.style, compare=spec.compare,
+                media_focus=[lib.focus_of(m, pid) for m in spec.media], end_url=spec.end_url,
                 end_offer=spec.end_offer, vary_backgrounds=spec.vary_backgrounds,
-                music=spec.music if spec.music in ("auto", "none", "generated") else (get_library().resolve(spec.music) or "auto")),
+                music=spec.music if spec.music in ("auto", "none", "generated") else (lib.resolve(spec.music, pid) or "auto")),
                 on_progress=progress)
             self.storage.put(f"studio/{vid}/master.mp4", res.mp4)
             self.storage.put(f"studio/{vid}/captions.srt", res.srt().encode("utf-8"))
@@ -421,7 +430,7 @@ class Studio:
             if spec.smart_edit and llm is not None:
                 progress(0.32, "Claude يخطط المونتاج")
                 try:
-                    plan = plan_ugc(llm, words, spec.notes, spec.cta)
+                    plan = plan_ugc(llm, words, spec.notes, spec.cta, spec.project_id)
                 except Exception as exc:  # noqa: BLE001 - the plain edit (cuts + captions) is still worth making
                     log.warning("ugc plan failed for %s: %s", vid, exc)
                     meta["warning"] = "تعذّر تخطيط المونتاج بالذكاء الاصطناعي، فأُنشئ الفيديو بالقص والترجمة فقط"
@@ -429,22 +438,22 @@ class Studio:
             meta["transcript"] = " ".join(w for _, _, w in words)[:4000]
             if not spec.title.strip() and plan["title"]:
                 meta["title"] = plan["title"]
-            lib = get_library()
+            lib, pid = get_library(), (spec.project_id or None)
             overlays = []
             for o in plan["overlays"]:
                 if o["kind"] == "media":
-                    path = lib.resolve(o["value"])
+                    path = lib.resolve(o["value"], pid)
                     if not path:
                         continue
-                    o = {**o, "path": path, "focus": lib.focus_of(o["value"])}
+                    o = {**o, "path": path, "focus": lib.focus_of(o["value"], pid)}
                 overlays.append(o)
             progress(0.35, "المونتاج")
             res = render_ugc(UgcRequest(
                 video=str(src), words=words, overlays=overlays, hook_text=plan["hook_text"],
                 cta=spec.cta.strip() or plan["cta"], brand_name=spec.brand_name, primary_color=spec.primary_color,
-                secondary_color=spec.secondary_color, logo=lib.resolve(spec.logo) or "", style=spec.style,
-                music=spec.music if spec.music in ("auto", "none", "generated") else (lib.resolve(spec.music) or "auto"),
-                music_seed=vid, end_url=spec.end_url, end_offer=spec.end_offer, captions=spec.captions,
+                secondary_color=spec.secondary_color, logo=lib.resolve(spec.logo, pid) or "", style=spec.style,
+                music=spec.music if spec.music in ("auto", "none", "generated") else (lib.resolve(spec.music, pid) or "auto"),
+                music_seed=vid, music_project=spec.project_id, end_url=spec.end_url, end_offer=spec.end_offer, captions=spec.captions,
                 jump_cuts=spec.jump_cuts, punch_zoom=spec.punch_zoom, aspect=spec.aspect,
                 rtl=(spec.language or "ar") == "ar"), on_progress=lambda p: progress(0.35 + p * 0.64))
             self.storage.put(f"studio/{vid}/master.mp4", res.mp4)
@@ -543,7 +552,7 @@ def _voices() -> dict:
             "voice_engine": voice.provider()}
 
 
-def options() -> dict:
+def options(project_id: str = "") -> dict:
     return {
         "aspects": {"9:16": "رأسي 9:16 — ريلز / تيك توك / شورتس", "16:9": "أفقي 16:9 — يوتيوب",
                     "1:1": "مربع 1:1 — منشور", "4:5": "4:5 — منشور إنستغرام"},
@@ -552,7 +561,7 @@ def options() -> dict:
         "footage": broll.provider_name(),
         "styles": {k: v["label"] for k, v in THEMES.items()},
         "music": {"auto": "تلقائي (مقطعك إن وُجد، وإلا موسيقى مولّدة)", "generated": "موسيقى مولّدة", "none": "بدون موسيقى",
-                  **{m["id"]: f"🎵 {m['description'] or m['filename']}" for m in get_library().list() if m["kind"] == "audio"}},
+                  **{m["id"]: f"🎵 {m['description'] or m['filename']}" for m in _lib_items(project_id) if m["kind"] == "audio"}},
         "ai_ready": settings.ai_provider == "fake" or bool(settings.anthropic_api_key),
         "transcribe": transcribe.available(),
         "formats": FORMATS,

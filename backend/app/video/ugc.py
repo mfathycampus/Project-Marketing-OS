@@ -44,6 +44,7 @@ class UgcRequest:
     style: str = "modern"
     music: str = "auto"
     music_seed: str = ""
+    music_project: str = ""  # library tracks of this project only
     end_url: str = ""
     end_offer: str = ""
     captions: bool = True
@@ -174,7 +175,8 @@ def render_ugc(req: UgcRequest, on_progress: Callable[[float], None] | None = No
         tmp = Path(tmpd)
         video, speech = _cut(req.video, segs, w, h, tmp)
         music = VideoRenderer._music(VideoRequest(scenes=[req.video], music=req.music,
-                                                  music_seed=req.music_seed or req.video), total, look["name"], tmp)
+                                                  music_seed=req.music_seed or req.video,
+                                                  music_project=req.music_project), total, look["name"], tmp)
         out = tmp / "out.mp4"
         cmd = [ffmpeg_exe(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                "-r", str(FPS), "-i", "-", "-i", str(speech)]

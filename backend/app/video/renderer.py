@@ -51,6 +51,7 @@ class VideoRequest:
     aspect: str = "9:16"
     rtl: bool = True
     music_seed: str = ""
+    music_project: str = ""  # library tracks of this project only (empty = whole library, the studio's legacy)
     voice: str = ""  # "provider:voice" (e.g. edge:ar-EG-SalmaNeural, elevenlabs:<id>); empty = no narration
     broll: list[str] = field(default_factory=list)  # Pexels search term per scene; empty = brand gradient
     captions: bool = True  # with narration: words appear in short groups synced to the voice, spoken word highlighted
@@ -108,13 +109,16 @@ def scenes_for(headline: str, description: str, price: str, cta: str, scripted: 
     return scenes or ["…"]
 
 
-def pick_music(seed: str) -> Path | None:
-    """One of your tracks (music folder + audio in the media library), the same one for the same video."""
+def pick_music(seed: str, project_id: str = "") -> Path | None:
+    """One of your tracks (music folder + audio in the media library), the same one for the same video.
+    With `project_id`, only that project's library tracks are candidates."""
     tracks = sorted(p for p in MUSIC_DIR.glob("*") if p.suffix.lower() in AUDIO_EXT) if MUSIC_DIR.is_dir() else []
     try:
         from app.media.library import get_library
 
-        tracks += [Path(get_library().resolve(m["id"])) for m in get_library().list() if m["kind"] == "audio"]
+        lib = get_library()
+        items = lib.list(project_id=project_id) if project_id else lib.list()
+        tracks += [Path(lib.resolve(m["id"])) for m in items if m["kind"] == "audio"]
     except Exception:  # noqa: BLE001 - the library is optional here
         pass
     tracks = [t for t in tracks if t and t.is_file()]
@@ -752,7 +756,7 @@ class VideoRenderer:
             return Path(choice) if Path(choice).is_file() else None
         seed = req.music_seed or "|".join(req.scenes)
         if choice == "auto":
-            found = pick_music(seed)
+            found = pick_music(seed, req.music_project)
             if found:
                 return found
         from app.video import music_gen

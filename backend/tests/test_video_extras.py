@@ -56,8 +56,8 @@ def test_brand_logo_and_stats_reach_the_campaign_video(client, fake_llm, session
                                                        monkeypatch):
     buf = io.BytesIO()
     Image.new("RGBA", (300, 100), "orange").save(buf, "PNG")
-    logo = isolated_media_library.add("logo.png", buf.getvalue(), "شعار معين")
     pid = make_project(client)
+    logo = isolated_media_library.add("logo.png", buf.getvalue(), "شعار معين", project_id=pid)
     brand = client.get(f"/api/v1/projects/{pid}/brand-brain").json()["brand"]
     assert client.put(f"/api/v1/projects/{pid}/brand", json={**brand, "logo_media_id": logo["id"]}).status_code == 200
     data = campaign_payload(n=1)

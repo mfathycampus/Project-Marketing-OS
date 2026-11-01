@@ -19,17 +19,18 @@ class ScriptIn(BaseModel):
     prompt: str = Field(min_length=3, max_length=4000)
     aspect: str = "9:16"
     length: str = "medium"
+    project_id: str = Field(default="", max_length=40)  # use this project's media library
 
 
 @router.get("/options")
-def options():
-    return st.options()
+def options(project_id: str = ""):
+    return st.options(project_id)
 
 
 @router.post("/script")
 def write_script(body: ScriptIn, llm: LLMProvider = Depends(get_llm)):
     try:
-        return st.write_script(llm, body.prompt, body.aspect, body.length)
+        return st.write_script(llm, body.prompt, body.aspect, body.length, body.project_id)
     except st.StudioError as exc:
         raise HTTPException(502, str(exc)) from exc
 
