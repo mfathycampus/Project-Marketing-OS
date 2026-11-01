@@ -111,9 +111,16 @@ function Campaigns({ pid }) {
     setBusy(true);
     try {
       const body = { ...f, duration_days: +f.duration_days, post_count: +f.post_count, video_count: Math.min(+f.video_count || 0, +f.post_count), tone: f.tone || null };
-      const c = await api(`/projects/${pid}/campaigns`, { method: "POST", body });
-      location.hash = `#/p/${pid}/c/${c.id}`;
-    } catch {} finally { setBusy(false); }
+      const key = crypto.randomUUID();
+      const job = await api(`/projects/${pid}/campaigns`, { method: "POST", headers: { "X-Async": "true", "Idempotency-Key": key }, body });
+      let state = job;
+      for (let i = 0; i < 180 && state.status !== "completed" && state.status !== "failed"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        state = await api(`/projects/${pid}/campaign-jobs/${job.job_id}`);
+      }
+      if (state.status !== "completed" || !state.campaign_id) throw new Error(state.error || "انتهت مهلة إنشاء الحملة");
+      location.hash = `#/p/${pid}/c/${state.campaign_id}`;
+    } catch (err) { toastSetter(err.message || "تعذر إنشاء الحملة", false); } finally { setBusy(false); }
   };
   return html`<form class="card" onSubmit=${submit}>
       <h2>إنشاء حملة</h2>
@@ -934,7 +941,7 @@ function Results({ pid }) {
     try { const r = await api(`/projects/${pid}/results/refresh`, { method: "POST" }); toastSetter(`حُدّثت نتائج ${r.updated} منشور${r.failed ? ` (تعذّر ${r.failed})` : ""}`, !r.failed); reload(); } catch {} finally { setBusy(""); }
   };
   const lessons = async () => { setBusy("lessons"); try { await api(`/projects/${pid}/lessons`, { method: "POST" }); reload(); } catch {} finally { setBusy(""); } };
-  const executeRecommendation = async (recommendation) => { setBusy("execute"); try { const c = await api(`/projects/${pid}/campaigns`, { method: "POST", body: { ...recommendation.execution, start_date: iso(new Date()) } }); toastSetter("تم إنشاء حملة محسنة للمراجعة، ولم يتم نشرها تلقائيًا", true); location.hash = `#/p/${pid}/c/${c.id}`; } catch {} finally { setBusy(""); } };
+  const executeRecommendation = async (recommendation) => { setBusy("execute"); try { const job = await api(`/projects/${pid}/campaigns`, { method: "POST", headers: { "X-Async": "true", "Idempotency-Key": crypto.randomUUID() }, body: { ...recommendation.execution, start_date: iso(new Date()) } }); let state = job; for (let i = 0; i < 180 && state.status !== "completed" && state.status !== "failed"; i++) { await new Promise((resolve) => setTimeout(resolve, 1000)); state = await api(`/projects/${pid}/campaign-jobs/${job.job_id}`); } if (state.status !== "completed") throw new Error(state.error || "انتهت مهلة إنشاء الحملة"); toastSetter("تم إنشاء حملة محسنة للمراجعة، ولم يتم نشرها تلقائيًا", true); location.hash = `#/p/${pid}/c/${state.campaign_id}`; } catch (err) { toastSetter(err.message || "تعذر تنفيذ التوصية", false); } finally { setBusy(""); } };
   const save = async (id, body) => { await api(`/publications/${id}/metrics`, { method: "PUT", body }); setEditing(null); reload(); };
   const setFilter = (k, v) => setFilters((old) => ({ ...old, [k]: v }));
   return html`<div class="card"><h2>نتائج المنشورات</h2>

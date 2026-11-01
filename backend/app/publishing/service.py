@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.content.state_machine import ContentStatus
 from app.db import utcnow
-from app.models import Campaign, ContentItem, DesignAsset, Project, Publication, VideoAsset
+from app.models import Campaign, ContentItem, DesignAsset, Project, Publication, PublicationAttempt, VideoAsset
 from app.social.provider import ManualProvider, PermanentPublishError, PublishPayload, get_social_provider
 from app.storage.local import LocalStorage
 
-ACTIVE = ("scheduled", "publishing", "awaiting_manual", "published")
+ACTIVE = ("scheduled", "publishing", "needs_check", "awaiting_manual", "published")
 
 
 class PublishingError(ValueError):
@@ -101,6 +101,14 @@ def retry(pub: Publication) -> Publication:
     return pub
 
 
+def confirm_retry(pub: Publication) -> Publication:
+    """Explicitly resume a crash-interrupted publication after checking the platform."""
+    if pub.status != "needs_check":
+        raise PublishingError("only needs_check publications can be confirmed")
+    pub.status, pub.scheduled_at, pub.last_error = "scheduled", utcnow(), None
+    return pub
+
+
 def mark_published(pub: Publication, url: str | None = None) -> Publication:
     if pub.status not in ("awaiting_manual", "scheduled", "failed"):
         raise PublishingError(f"cannot mark a {pub.status} publication as published")
@@ -143,6 +151,9 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
         except OSError:
             video = None
     pub.attempts += 1
+    attempt = PublicationAttempt(publication_id=pub.id, attempt_no=pub.attempts, started_at=utcnow(), status="started")
+    session.add(attempt)
+    session.commit()
     try:
         if item.media_type == "video" and video is None:
             raise PermanentPublishError("لا يوجد فيديو لهذا المنشور: ولّد التصميم أولًا")
@@ -155,6 +166,7 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
             item_id=item.id, project_id=pub.project_id, video=video))
     except Exception as exc:  # noqa: BLE001 - recorded, retried with backoff
         pub.last_error = str(exc)[:1000]
+        attempt.status, attempt.error, attempt.finished_at = "failed", pub.last_error, utcnow()
         if isinstance(exc, PermanentPublishError):
             pub.status = "failed"  # retrying cannot help
         elif pub.attempts < settings.publish_max_attempts:
@@ -164,6 +176,8 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
         session.commit()
         return pub
     pub.status, pub.external_id, pub.external_url, pub.last_error = result.status, result.external_id, result.external_url, None
+    attempt.status, attempt.external_id, attempt.external_url, attempt.finished_at = result.status, result.external_id, result.external_url, utcnow()
+    attempt.response = {"provider": pub.provider, "status": result.status}
     if result.status == "published":
         pub.published_at = utcnow()
     session.commit()
@@ -171,6 +185,6 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
 
 
 def recover_stuck(session: Session) -> int:
-    n = session.execute(update(Publication).where(Publication.status == "publishing").values(status="scheduled")).rowcount
+    n = session.execute(update(Publication).where(Publication.status == "publishing").values(status="needs_check")).rowcount
     session.commit()
     return n or 0

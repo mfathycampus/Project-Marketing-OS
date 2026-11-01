@@ -1,7 +1,8 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,7 +14,7 @@ from app.content import service as content_service
 from app.content.state_machine import ContentStatus, InvalidTransition
 from app.db import get_session
 from app.models import (AudienceProfile, BrandProfile, BrandRule, Campaign, ContentItem, ContentVariant,
-                        Product, Project, Publication)
+                        CampaignJob, Product, Project, Publication)
 from app.config import settings
 from app.publishing.service import schedule_item
 
@@ -157,18 +158,43 @@ def get_llm() -> LLMProvider:
     return get_provider()
 
 
-@router.post("/projects/{project_id}/campaigns", response_model=s.CampaignApi, status_code=201)
+@router.post("/projects/{project_id}/campaigns", response_model=None, status_code=201)
 def create_campaign(
     project_id: uuid.UUID,
     body: CampaignRequest,
+    request: Request,
     session: Session = Depends(get_session),
     llm: LLMProvider = Depends(get_llm),
 ):
     _project(session, project_id)
+    if request.headers.get("x-async", "").lower() == "true":
+        key = request.headers.get("idempotency-key") or str(uuid.uuid4())
+        job = session.scalar(select(CampaignJob).where(CampaignJob.idempotency_key == key))
+        if job is None:
+            job = CampaignJob(project_id=project_id, idempotency_key=key, request=body.model_dump(mode="json"))
+            session.add(job)
+            session.commit()
+        return JSONResponse(status_code=202, content={"job_id": str(job.id), "status": job.status, "idempotency_key": job.idempotency_key})
     try:
-        return AIOrchestrator(session, llm).generate_campaign(project_id, body)
+        campaign = AIOrchestrator(session, llm).generate_campaign(project_id, body)
+        return s.CampaignApi.model_validate(campaign, from_attributes=True)
     except AIGenerationError as exc:
         raise HTTPException(502, f"AI generation failed: {exc}")
+
+
+@router.get("/projects/{project_id}/campaign-jobs/{job_id}")
+def campaign_job_status(project_id: uuid.UUID, job_id: uuid.UUID, session: Session = Depends(get_session)):
+    _project(session, project_id)
+    job = session.get(CampaignJob, job_id)
+    if job is None or job.project_id != project_id:
+        raise HTTPException(404, "campaign job not found")
+    out = {"job_id": str(job.id), "status": job.status, "error": job.error}
+    if job.campaign_id:
+        campaign = session.get(Campaign, job.campaign_id)
+        out["campaign_id"] = str(job.campaign_id)
+        if campaign:
+            out["campaign"] = s.CampaignApi.model_validate(campaign, from_attributes=True).model_dump(mode="json")
+    return out
 
 
 @router.get("/projects/{project_id}/campaigns/{campaign_id}", response_model=s.CampaignApi)

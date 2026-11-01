@@ -111,7 +111,12 @@ def test_claim_is_exclusive_and_crash_recovery(client, approved, engine, monkeyp
     with maker() as s1, maker() as s2:
         first = service.claim_due(s1)
         assert first is not None and service.claim_due(s2) is None  # second worker gets nothing
-        assert service.recover_stuck(s2) == 1  # simulated crash: back to scheduled
+        assert service.recover_stuck(s2) == 1  # simulated crash: manual platform check required
+        assert service.claim_due(s2) is None
+        stuck = s2.get(Publication, first)
+        assert stuck.status == "needs_check"
+        service.confirm_retry(stuck)
+        s2.commit()
         assert service.claim_due(s2) == first
 
 

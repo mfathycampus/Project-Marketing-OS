@@ -1,4 +1,9 @@
 import copy
+import uuid
+
+from sqlalchemy.orm import sessionmaker
+
+from app.models import CampaignJob
 
 GOOD_ITEM = {
     "type": "social_post", "platform": "instagram", "day_offset": 0,
@@ -48,6 +53,25 @@ def test_generate_campaign(client, fake_llm):
     assert len(body["items"]) == 2 and body["items"][0]["status"] == "ai_generated"
     sent = fake_llm.calls[0]
     assert "وجبة عائلية" in sent.user_message and "عائلات الرياض" in sent.stable_context
+
+
+def test_async_campaign_is_idempotent_and_pollable(client, fake_llm, engine, monkeypatch):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=1))
+    key = str(uuid.uuid4())
+    headers = {"X-Async": "true", "Idempotency-Key": key}
+    first = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}, headers=headers)
+    second = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}, headers=headers)
+    assert first.status_code == second.status_code == 202
+    assert first.json()["job_id"] == second.json()["job_id"]
+    with sessionmaker(engine, expire_on_commit=False)() as s:
+        assert s.query(CampaignJob).count() == 1
+    from app.ai import worker as campaign_worker
+    monkeypatch.setattr(campaign_worker, "SessionLocal", sessionmaker(engine, expire_on_commit=False))
+    monkeypatch.setattr(campaign_worker, "get_provider", lambda: fake_llm)
+    assert campaign_worker.process_one() is True
+    state = client.get(f"/api/v1/projects/{pid}/campaign-jobs/{first.json()['job_id']}").json()
+    assert state["status"] == "completed" and state["campaign_id"]
 
 
 def test_long_headline_is_compacted_for_platform(client, fake_llm):

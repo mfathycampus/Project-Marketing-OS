@@ -17,6 +17,7 @@ from app.api.media_routes import router as media_router
 from app.api.insights_routes import router as insights_router
 from app.config import settings
 from app.auth import basic_auth_middleware
+from app.ai.worker import CampaignWorker
 from app.designs.worker import DesignWorker
 from app.publishing.worker import PublishingWorker
 from app.migrate import auto_migrate_if_sqlite
@@ -28,7 +29,7 @@ async def lifespan(_: object):
         raise RuntimeError("APP_PASSWORD is required when PUBLIC_BASE_URL is configured")
     auto_migrate_if_sqlite()
     logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
-    workers = [DesignWorker(), PublishingWorker()] if settings.worker_enabled else []
+    workers = [DesignWorker(), PublishingWorker(), CampaignWorker()] if settings.worker_enabled else []
     for w in workers:
         w.start()
     yield

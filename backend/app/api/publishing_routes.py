@@ -101,6 +101,13 @@ def retry_publication(pub_id: uuid.UUID, session: Session = Depends(get_session)
     return _out(session, pub)
 
 
+@router.post("/publications/{pub_id}/confirm-retry")
+def confirm_retry_publication(pub_id: uuid.UUID, session: Session = Depends(get_session)):
+    pub = _guard(service.confirm_retry, _pub(session, pub_id))
+    session.commit()
+    return _out(session, pub)
+
+
 @router.post("/publications/{pub_id}/reschedule")
 def reschedule_publication(pub_id: uuid.UUID, body: ScheduleIn, session: Session = Depends(get_session)):
     if body.scheduled_at is None:
