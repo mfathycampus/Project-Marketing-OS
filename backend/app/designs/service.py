@@ -160,26 +160,30 @@ class DesignService:
         job.attempts += 1
         self.session.commit()
         try:
+            # Render everything first, with no pending database writes: rendering takes seconds to minutes and a
+            # pending write holds SQLite's lock the whole time ("database is locked" for every other writer).
             result = self.provider.render(req)
-            job.external_job_id = result.external_job_id
             key = f"designs/{item.project_id}/{item.id}/{digest}.png"
             self.storage.put(key, result.png)
+            platform_assets = self._create_platform_assets(item, digest, result.png, req)
+            video = None
+            if item.media_type == "video":
+                video = VideoRenderer().render(self._video_request(item, req.values, req))
+                vkey = f"videos/{item.project_id}/{item.id}/{digest}.mp4"
+                self.storage.put(vkey, video.mp4)
+            # then write it all in one short transaction
+            job.external_job_id = result.external_job_id
             asset = DesignAsset(
                 content_item_id=item.id, job_id=job.id, provider=self.provider.name,
                 template_key=req.template_key, storage_key=key, width=result.width,
                 height=result.height, external_url=result.external_url,
             )
             self.session.add(asset)
-            platform_assets = self._create_platform_assets(item, digest, result.png)
             # rendered_at changes the image URLs in the UI, so the browser shows the new render, not its cache
             item.design = {**(item.design or {}), "rendered_at": int(time.time())}
             if platform_assets:
                 item.design = {**item.design, "platform_assets": platform_assets}
-            if item.media_type == "video":
-                self.session.flush()
-                video = VideoRenderer().render(self._video_request(item, req.values, req))
-                vkey = f"videos/{item.project_id}/{item.id}/{digest}.mp4"
-                self.storage.put(vkey, video.mp4)
+            if video is not None:
                 self.session.add(VideoAsset(content_item_id=item.id, job_id=job.id, storage_key=vkey,
                                             width=video.width, height=video.height, duration_ms=video.duration_ms))
             job.status = "completed"
@@ -187,17 +191,22 @@ class DesignService:
             self.session.commit()
             return asset
         except Exception as exc:
+            self.session.rollback()
+            job = self.session.get(DesignJob, job_id)
+            item = self.session.get(ContentItem, job.content_item_id)
             job.status, job.error = "failed", str(exc)[:1000]
             if item.status == S.DESIGN_PENDING.value:
                 move(self.session, item, S.AI_GENERATED, "design failed")
             self.session.commit()
             raise
 
-    def _create_platform_assets(self, item: ContentItem, digest: str, base_png: bytes) -> dict:
-        """Render and persist concrete platform layouts, not crops of the base image."""
+    def _create_platform_assets(self, item: ContentItem, digest: str, base_png: bytes, req: DesignRequest | None = None) -> dict:
+        """Render and persist concrete platform layouts, not crops of the base image. Pure rendering + files:
+        it never touches the database (callers write the result in one short transaction)."""
+        base = req or self._prepare(item.id)[1]
         assets: dict[str, dict] = {}
         for platform, size in PLATFORM_SIZES.items():
-            platform_req = replace(self._prepare(item.id)[1], platform=platform, output_size=size)
+            platform_req = replace(base, platform=platform, output_size=size)
             renderer = getattr(self.provider, "render_platform", None)
             result = renderer(platform_req) if renderer else None
             data = result.png if result else _platform_png(base_png, size)

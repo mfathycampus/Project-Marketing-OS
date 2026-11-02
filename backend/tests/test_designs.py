@@ -384,3 +384,22 @@ def test_pro_templates_escape_text_and_adapt_layout(tmp_path):
     assert base64.b64encode(white.read_bytes()).decode()[:40] in html  # white logo on the dark template
     assert layout_for(1200, 627, True) == "wide" and layout_for(1080, 1920, True) == "tall"
     assert layout_for(1080, 1080, True) == "square" and layout_for(1080, 1080, False) == "stack"
+
+
+def test_rendering_happens_with_no_pending_database_writes(client, session, item_id, storage):
+    """Rendering takes seconds to minutes: if a write were pending it would hold SQLite's lock the whole time
+    and every other writer (workers, API) would fail with "database is locked"."""
+    seen = []
+
+    class Watching(StubProvider):
+        def render(self, req):
+            seen.append(bool(session.new or session.dirty or session.deleted))
+            return super().render(req)
+
+        def render_platform(self, req):
+            seen.append(bool(session.new or session.dirty or session.deleted))
+            return DesignResult(png=PNG + b"p", width=req.output_size[0], height=req.output_size[1])
+
+    DesignService(session, Watching(), storage).generate(item_id, force=True)
+    assert seen and not any(seen)
+    assert session.get(ContentItem, item_id).status == "design_ready"
