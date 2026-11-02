@@ -209,7 +209,7 @@ function MultiPlatformPreview({ it, onClose }) {
     headlineWarning && "العنوان طويل وقد يقترب من منطقة القص أو يصبح صغيرًا",
     captionWarning && `النص يتجاوز الحد المقترح لهذه المعاينة (${captionLimit} حرف)`,
   ].filter(Boolean);
-  const image = `${API}/content-items/${it.id}/design/image?platform=${current.platform}&s=${it.status}`;
+  const image = `${API}/content-items/${it.id}/design/image?platform=${current.platform}&s=${it.status}&v=${it.design?.rendered_at || ""}`;
   return html`<div class="modal" onClick=${(e) => e.target === e.currentTarget && onClose()}><div class="box preview-modal">
     <div class="preview-head"><div><h2>معاينة قبل النشر</h2><p class="muted">تبديل النسبة يكشف القص المتوقع قبل الاعتماد أو الجدولة.</p></div><button onClick=${onClose}>إغلاق</button></div>
     <div class="preview-tabs">${PREVIEW_MODES.map((m) => html`<button class=${m.key === mode ? "primary" : ""} onClick=${() => setMode(m.key)}>${m.label}</button>`)}</div>
@@ -230,8 +230,8 @@ function ItemCard({ it, pubs, reload, onEdit }) {
   const unscheduled = platforms.filter((pl) => !pubs.some((p) => p.platform === pl));
   const scheduleAllPlatforms = async () => { setBusy(true); try { for (const platform of unscheduled) await api(`/content-items/${it.id}/schedule`, { method: "POST", body: { platform } }); reload(); } catch {} finally { setBusy(false); } };
   return html`<div class="card item">
-    ${hasImg && it.media_type === "video" && it.has_video ? html`<video src=${`${API}/content-items/${it.id}/video?s=${it.status}`} poster=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}`} controls playsinline preload="none"></video>`
-      : hasImg ? html`<img src=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}`} alt="" loading="lazy" />`
+    ${hasImg && it.media_type === "video" && it.has_video ? html`<video src=${`${API}/content-items/${it.id}/video?s=${it.status}&v=${it.design?.rendered_at || ""}`} poster=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}&v=${it.design?.rendered_at || ""}`} controls playsinline preload="none"></video>`
+      : hasImg ? html`<img src=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}&v=${it.design?.rendered_at || ""}`} alt="" loading="lazy" />`
       : html`<div class="ph">${it.status === "design_pending" ? html`<${Busy} text="جارٍ التصميم..." />` : "لا يوجد تصميم بعد"}</div>`}
     ${hasImg && it.media_type === "video" && !it.has_video && html`<p class="error" style="max-height:none">⚠️ هذا المنشور فيديو والفيديو لم يُولَّد بعد.
       <button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/video`)}>🎬 توليد الفيديو</button></p>`}
@@ -413,7 +413,7 @@ function CalendarDetail({ it, onClose, onChanged }) {
   const [hist] = useFetch(`/content-items/${it.id}/history`);
   const hasImg = ["design_ready", "pending_approval", "approved", "rejected"].includes(it.status);
   return html`<div class="modal" onClick=${(e) => e.target === e.currentTarget && onClose()}><div class="box item">
-    ${hasImg && html`<img src=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}`} alt="" />`}
+    ${hasImg && html`<img src=${`${API}/content-items/${it.id}/design/image?platform=${it.platform}&s=${it.status}&v=${it.design?.rendered_at || ""}`} alt="" />`}
     <h3>${it.headline}</h3><p style="max-height:none">${it.caption}</p>
     <p class="muted" style="max-height:none">${it.campaign_name} · ${PLATFORMS[it.platform]} · ${arDate(it.planned_date)}</p>
     <${Badge} status=${it.status} />

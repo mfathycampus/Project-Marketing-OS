@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import time
 import uuid
 from dataclasses import replace
 
@@ -37,6 +38,10 @@ def _platform_png(data: bytes, size: tuple[int, int]) -> bytes | None:
             return out.getvalue()
     except (OSError, ValueError):
         return None
+
+
+# bump when the renderers change, so posts get re-rendered instead of reusing an older design
+RENDER_VERSION = 2
 
 
 class DesignService:
@@ -102,7 +107,7 @@ class DesignService:
         )
         video = self._video_request(item, values, req) if item.media_type == "video" else None
         digest = hashlib.sha256(
-            json.dumps([getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color,
+            json.dumps([RENDER_VERSION, getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color,
                         req.image_path, req.image_focus,
                         video.__dict__ if video else None], sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()[:24]
@@ -159,8 +164,10 @@ class DesignService:
             )
             self.session.add(asset)
             platform_assets = self._create_platform_assets(item, digest, result.png)
+            # rendered_at changes the image URLs in the UI, so the browser shows the new render, not its cache
+            item.design = {**(item.design or {}), "rendered_at": int(time.time())}
             if platform_assets:
-                item.design = {**(item.design or {}), "platform_assets": platform_assets}
+                item.design = {**item.design, "platform_assets": platform_assets}
             if item.media_type == "video":
                 self.session.flush()
                 video = VideoRenderer().render(self._video_request(item, req.values, req))
@@ -194,9 +201,10 @@ class DesignService:
             assets[platform] = {"storage_key": key, "width": size[0], "height": size[1], "layout": "responsive" if result else "crop_fallback"}
         return assets
 
-    def generate(self, item_id: uuid.UUID) -> DesignAsset:
-        """Synchronous convenience: enqueue then render now."""
-        job = self.enqueue(item_id)
+    def generate(self, item_id: uuid.UUID, force: bool = False) -> DesignAsset:
+        """Synchronous convenience: enqueue then render now. `force` re-renders even when nothing changed
+        (the user pressed "إعادة التصميم": they expect a fresh render, e.g. after an update)."""
+        job = self.enqueue(item_id, force=force)
         if job.status == "completed":
             asset = self.session.scalar(select(DesignAsset).where(DesignAsset.job_id == job.id))
             item = self.session.get(ContentItem, item_id)

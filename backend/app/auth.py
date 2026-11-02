@@ -3,7 +3,9 @@
 Needed when the server is exposed through a public tunnel. A few paths must stay open:
 - /health (the public-URL self check)
 - /api/v1/meta/callback (Meta redirects the browser here; the signed state protects it)
-- GET /api/v1/content-items/<uuid>/design/image (Instagram fetches the picture from the internet)
+- /api/v1/linkedin/callback and /api/v1/canva/callback (same: OAuth redirects, protected by their state)
+- GET /api/v1/content-items/<uuid>/design/image and GET .../video (Instagram downloads the picture or the
+  Reel from the internet, without our password; the ids are random UUIDs)
 """
 import base64
 import hmac
@@ -15,13 +17,18 @@ from app.config import settings
 
 _PUBLIC = (
     re.compile(r"^/health$"),
-    re.compile(r"^/api/v1/meta/callback$"),
+    re.compile(r"^/api/v1/(meta|linkedin|canva)/callback$"),
+)
+_PUBLIC_GET = (  # read-only media that the platforms fetch while publishing
     re.compile(r"^/api/v1/content-items/[0-9a-fA-F-]{36}/design/image$"),
+    re.compile(r"^/api/v1/content-items/[0-9a-fA-F-]{36}/video$"),
 )
 
 
 def is_public(method: str, path: str) -> bool:
     if method == "OPTIONS":
+        return True
+    if method in ("GET", "HEAD") and any(p.match(path) for p in _PUBLIC_GET):
         return True
     return any(p.match(path) for p in _PUBLIC)
 

@@ -30,4 +30,10 @@ def test_public_paths_stay_open(monkeypatch):
     assert c.get("/api/v1/meta/callback?state=x").status_code != 401
     uid = "12345678-1234-1234-1234-123456789012"
     assert c.get(f"/api/v1/content-items/{uid}/design/image?format=jpeg").status_code != 401
+    # Instagram downloads the Reel from this URL without our password
+    assert c.get(f"/api/v1/content-items/{uid}/video").status_code != 401
+    assert c.get("/api/v1/linkedin/callback?state=x").status_code != 401
+    # ...but only reading is open
+    assert c.post(f"/api/v1/content-items/{uid}/video").status_code == 401
+    assert c.post(f"/api/v1/content-items/{uid}/design").status_code == 401
     assert c.get("/api/v1/projects").status_code == 401
