@@ -26,11 +26,15 @@ def get_designer(session: Session = Depends(get_session)) -> DesignProvider:
     return factory.get_design_provider(session)
 
 
+# a re-render can replace the file behind the same URL: make browsers re-check instead of using an old copy
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 @router.post("/content-items/{item_id}/design")
 def generate_design(item_id: uuid.UUID, session: Session = Depends(get_session),
                     provider: DesignProvider = Depends(get_designer)):
     try:
-        asset = DesignService(session, provider).generate(item_id)
+        asset = DesignService(session, provider).generate(item_id, force=True)
     except LookupError:
         raise HTTPException(404, "content item not found")
     except DesignSpecError as exc:
@@ -63,7 +67,7 @@ def design_video(item_id: uuid.UUID, session: Session = Depends(get_session)):
     video = DesignService(session, None).latest_video(item_id)  # type: ignore[arg-type]
     if video is None:
         raise HTTPException(404, "no video yet")
-    return Response(LocalStorage().get(video.storage_key), media_type=video.mime_type)
+    return Response(LocalStorage().get(video.storage_key), media_type=video.mime_type, headers=NO_CACHE)
 
 
 @router.get("/designs/health")
@@ -82,8 +86,8 @@ def design_image(item_id: uuid.UUID, format: str | None = None, platform: str | 
         data = LocalStorage().get(selected["storage_key"])
         if format == "jpeg":
             from app.social.images import instagram_jpeg
-            return Response(instagram_jpeg(data), media_type="image/jpeg")
-        return Response(data, media_type="image/png")
+            return Response(instagram_jpeg(data), media_type="image/jpeg", headers=NO_CACHE)
+        return Response(data, media_type="image/png", headers=NO_CACHE)
     asset = DesignService(session, None).latest_asset(item_id)  # type: ignore[arg-type]
     if asset is None:
         raise HTTPException(404, "no design yet")
@@ -91,8 +95,8 @@ def design_image(item_id: uuid.UUID, format: str | None = None, platform: str | 
     if format == "jpeg":  # Instagram: JPEG in an accepted shape
         from app.social.images import instagram_jpeg
 
-        return Response(instagram_jpeg(data), media_type="image/jpeg")
-    return Response(data, media_type=asset.mime_type)
+        return Response(instagram_jpeg(data), media_type="image/jpeg", headers=NO_CACHE)
+    return Response(data, media_type=asset.mime_type, headers=NO_CACHE)
 
 
 @router.get("/canva/connect")
