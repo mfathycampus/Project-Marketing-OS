@@ -15,6 +15,7 @@ from app.content.state_machine import ContentStatus, InvalidTransition
 from app.db import get_session
 from app.models import (AudienceProfile, BrandProfile, BrandRule, Campaign, ContentItem, ContentVariant,
                         CampaignJob, Product, Project, Publication)
+from app.autopilot.service import is_enabled as autopilot_enabled
 from app.config import settings
 from app.media.library import get_library
 from app.publishing.service import schedule_item
@@ -168,14 +169,9 @@ def campaign_suggestion(project_id: uuid.UUID, session: Session = Depends(get_se
     _project(session, project_id)
     previous = list(session.scalars(select(Campaign).where(Campaign.project_id == project_id).order_by(Campaign.created_at)))
     used = " ".join(f"{c.name} {c.brief} {c.strategy}" for c in previous).casefold()
-    options = [
-        ("مشكلة وحل", "عملية ومباشرة", "أنشئ حملة توضّح مشكلة متكررة لدى الجمهور ثم تشرح الحل العملي الذي تقدمه العلامة، مع مثال واضح ونداء لاتخاذ إجراء."),
-        ("معرفة عملية", "تعليمية وموثوقة", "أنشئ حملة تعليمية تقدم نصائح قصيرة قابلة للتطبيق حول المجال، وتربط كل نصيحة بفائدة ملموسة للجمهور."),
-        ("دليل اجتماعي", "إنسانية وواثقة", "أنشئ حملة مبنية على تجربة عميل أو نتيجة حقيقية، تبرز التحول قبل وبعد دون مبالغة أو وعود غير مثبتة."),
-        ("عرض محدود", "حماسية وواضحة", "أنشئ حملة لعرض محدود المدة تشرح القيمة والسعر أو الميزة بوضوح، وتستخدم إحساسًا بالوقت دون ضغط مبالغ فيه."),
-        ("خطوات", "مبسطة ومحفزة", "أنشئ حملة تشرح طريقة الوصول إلى النتيجة في ثلاث خطوات قصيرة، مع إزالة التعقيد وتوجيه الجمهور إلى أول خطوة الآن."),
-        ("قصة العلامة", "دافئة وأصيلة", "أنشئ حملة تحكي سبب بناء المنتج أو الخدمة، وتربط قصة العلامة بمشكلة حقيقية يعيشها الجمهور اليوم."),
-    ]
+    from app.content.angles import ANGLES
+
+    options = [(a, t, b) for a, t, b, _ in ANGLES]
     for angle, tone, brief in options:
         if angle.casefold() not in used:
             return {"angle": angle, "tone": tone, "brief": brief, "used_campaigns": len(previous)}
@@ -259,7 +255,7 @@ def submit_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
 @router.post("/content-items/{item_id}/approve", response_model=s.ContentItemApi)
 def approve_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
     item = _apply(session, content_service.approve, _item(session, item_id))
-    if settings.auto_schedule_on_approval:
+    if settings.auto_schedule_on_approval or autopilot_enabled(session, item.project_id):
         schedule_item(session, item)
         session.commit()
     return item
@@ -313,7 +309,7 @@ def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session 
     if c is None or c.project_id != project_id:
         raise HTTPException(404, "campaign not found")
     result = content_service.approve_all(session, c.items)
-    if settings.auto_schedule_on_approval:
+    if settings.auto_schedule_on_approval or autopilot_enabled(session, project_id):
         result["auto_scheduled"], result["schedule_skipped"] = 0, []
         for item_id in result["approved"]:
             item_result = schedule_item(session, session.get(ContentItem, item_id))

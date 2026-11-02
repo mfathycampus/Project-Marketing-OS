@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     auto_schedule_on_approval: bool = True  # create platform publications after approval
     alert_poll_interval_s: float = 300.0
     alert_webhook_url: str = ""  # optional Slack/Teams-compatible JSON webhook
+    telegram_bot_token: str = ""  # optional: notices (approval needed, gaps, failures) to Telegram via @BotFather bot
+    telegram_chat_id: str = ""  # your chat id (send /start to the bot, then see docs/autopilot-ar.md)
+    autopilot_interval_s: float = 600.0  # how often the autopilot checks every project (0 = off)
     auto_reschedule_on_alert: bool = False  # opt-in: move future posts after a confirmed drop
     publish_max_attempts: int = 3
     auto_migrate: bool = True  # sqlite only: create/upgrade tables on startup
@@ -81,7 +84,7 @@ class Settings(BaseSettings):
                 return prefix + (_BACKEND / path).as_posix()
         return v
 
-    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", mode="before")
+    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", "telegram_bot_token", "telegram_chat_id", mode="before")
     @classmethod
     def _clean_secret(cls, v):
         """Tolerate quotes, stray whitespace and inline '# comments' pasted into .env."""

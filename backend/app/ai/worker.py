@@ -34,6 +34,9 @@ def process_one() -> bool:
         job = session.get(CampaignJob, job_id)
 
         def complete(campaign) -> None:  # same commit as the campaign itself
+            if (job.request or {}).get("autopilot"):
+                from app.autopilot.service import apply_slots
+                apply_slots(session, job, campaign)
             job.campaign_id, job.status, job.finished_at, job.error = campaign.id, "completed", utcnow(), None
 
         try:

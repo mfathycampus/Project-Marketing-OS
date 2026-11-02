@@ -52,15 +52,15 @@ def sync_project(session: Session, project_id: uuid.UUID) -> list[PerformanceAle
         session.add(alert)
         created.append(alert)
     session.commit()
-    if settings.alert_webhook_url:
+    from app import notify
+
+    if notify.enabled():
+        project = session.get(Project, project_id)
         for alert in created:
-            try:
-                response = httpx.post(settings.alert_webhook_url, json={"text": f"{alert.title}: {alert.reason}", "alert": _payload(alert)}, timeout=5)
-                response.raise_for_status()
+            if notify.send(f"{project.name if project else ''}: {alert.title}\n{alert.reason}\n{alert.action}",
+                           link=f"/ui/#/p/{project_id}/results"):
                 alert.delivered_at = utcnow()
-                session.commit()
-            except Exception:  # noqa: BLE001 - webhook failure must not stop publishing
-                log.exception("alert webhook failed for %s", alert.id)
+        session.commit()
     return created
 
 

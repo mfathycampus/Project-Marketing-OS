@@ -71,10 +71,13 @@ def schedule_item(session: Session, item: ContentItem, hhmm: str | None = None) 
     hhmm = hhmm or settings.publish_default_time
     if item.status != ContentStatus.APPROVED.value or item.planned_date is None:
         return {"created": [], "skipped": [{"id": item.id, "reason": "not approved or no date"}]}
+    when = local_to_utc(item.planned_date, item.planned_time or hhmm, project.timezone)
+    if when < utcnow():  # approved after its time: publish shortly instead of leaving a gap
+        when = utcnow() + timedelta(minutes=2)
     created, skipped = [], []
     for platform in platforms_of(item):
         try:
-            created.append(schedule(session, item, local_to_utc(item.planned_date, hhmm, project.timezone), platform))
+            created.append(schedule(session, item, when, platform))
         except PublishingError as exc:
             skipped.append({"id": item.id, "reason": f"{platform}: {exc}"})
     return {"created": created, "skipped": skipped}
@@ -174,6 +177,10 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
         else:
             pub.status = "failed"
         session.commit()
+        if pub.status == "failed":
+            from app import notify
+            notify.send(f"فشل نشر «{item.headline}» على {pub.platform}: {pub.last_error[:300]}",
+                        link=f"/ui/#/p/{pub.project_id}/publish")
         return pub
     pub.status, pub.external_id, pub.external_url, pub.last_error = result.status, result.external_id, result.external_url, None
     attempt.status, attempt.external_id, attempt.external_url, attempt.finished_at = result.status, result.external_id, result.external_url, utcnow()

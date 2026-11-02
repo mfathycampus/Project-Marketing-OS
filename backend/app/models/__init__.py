@@ -1,4 +1,5 @@
 from app.models.ai_run import AIRun
+from app.models.autopilot import AutopilotSettings
 from app.models.design import CanvaConnection, DesignAsset, DesignJob, VideoAsset
 from app.models.campaign import Campaign, ContentItem, ContentStatusHistory, ContentVariant
 from app.models.campaign_job import CampaignJob
@@ -8,6 +9,6 @@ from app.models.social import MetaPending, SocialConnection
 from app.models.project import AudienceProfile, BrandProfile, BrandRule, Product, Project
 
 __all__ = [
-    "AIRun", "CanvaConnection", "DesignAsset", "DesignJob", "AudienceProfile", "BrandProfile", "BrandRule",
+    "AIRun", "AutopilotSettings", "CanvaConnection", "DesignAsset", "DesignJob", "AudienceProfile", "BrandProfile", "BrandRule",
     "Campaign", "CampaignJob", "ContentItem", "Lesson", "PerformanceAlert", "PostMetric", "ContentStatusHistory", "ContentVariant", "MetaPending", "Product", "Project", "Publication", "PublicationAttempt", "SocialConnection", "VideoAsset",
 ]
