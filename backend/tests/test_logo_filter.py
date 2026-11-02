@@ -45,3 +45,48 @@ def test_copy_of_the_logo_is_excluded_even_inverted(tmp_path):
     assert looks_like_logo(_item(width=800, height=800), logo, copy)
     assert looks_like_logo(_item(width=800, height=800), logo, dark)
     assert not looks_like_logo(_item(), logo, photo)
+
+
+def _mark(path, color):
+    im = Image.new("RGBA", (600, 240), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse((20, 60, 140, 180), outline=color, width=18)
+    d.rounded_rectangle((170, 95, 580, 145), radius=24, fill=color)
+    im.save(path)
+    return str(path)
+
+
+def test_white_logo_is_found_and_used_on_dark_backgrounds(tmp_path):
+    from app.designs.assets import find_light_logo, is_light_logo
+    from app.designs.pillow_renderer import PillowRenderer
+    from app.designs.provider import DesignRequest
+
+    logo = _mark(tmp_path / "logo.png", (15, 118, 110, 255))
+    white = _mark(tmp_path / "white.png", (255, 255, 255, 255))
+    photo = _photo(tmp_path / "photo.png")
+    assert is_light_logo(white) and not is_light_logo(logo)
+    items = [{"id": "p", "kind": "image", "filename": "a.png"}, {"id": "w", "kind": "image", "filename": "b.png"}]
+    paths = {"p": photo, "w": white}
+    assert find_light_logo(items, logo, paths.get) == "w"  # found by its shape, no name needed
+
+    req = DesignRequest(template_key="steps_square", values={"headline": "عنوان", "step_1": "أ", "step_2": "ب",
+                        "step_3": "ج", "cta": "جرّب"}, primary_color="#0F766E", brand_name="x",
+                        logo=logo, logo_light=white, output_size=(1080, 1080))
+    png = PillowRenderer().render_platform(req).png
+    import io
+    corner = Image.open(io.BytesIO(png)).convert("L").crop((880, 30, 1050, 140))
+    assert max(corner.tobytes()) > 240  # the white mark is visible on the dark green background
+
+
+def test_video_text_lines_reveal_in_order():
+    from app.video.renderer import reveal_lines
+
+    layer = Image.new("RGBA", (800, 300), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.rectangle((100, 40, 700, 100), fill=(255, 255, 255, 255))
+    d.rectangle((100, 180, 700, 240), fill=(255, 255, 255, 255))
+    cache: dict = {}
+    early = reveal_lines(layer, 0.1, True, cache).getchannel("A")
+    assert max(early.crop((0, 170, 800, 260)).tobytes()) == 0  # second line not started yet
+    assert max(early.crop((600, 0, 800, 120)).tobytes()) > 0  # first line enters from the right (Arabic)
+    assert reveal_lines(layer, 5.0, True, cache) is layer  # finished: the original layer

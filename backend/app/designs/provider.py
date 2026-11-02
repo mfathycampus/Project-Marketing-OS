@@ -12,6 +12,7 @@ class DesignRequest:
     rtl: bool = True
     idempotency_key: str = ""
     logo: str = ""  # path of the brand logo (used by videos)
+    logo_light: str = ""  # white logo for dark backgrounds (falls back to `logo`)
     logo_position: str = "top_right"  # top_left | top_right | bottom_left | bottom_right
     video_style: str = "modern"  # brand's ready-made video look
     website: str = ""  # brand link for the video end card

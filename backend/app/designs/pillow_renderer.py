@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps, features
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, features
 
 from app.designs.provider import DesignRequest, DesignResult
 from app.designs.registry import REGISTRY
@@ -120,16 +120,110 @@ def _paste_media(canvas: Image.Image, path: str, box: tuple[int, int, int, int],
         return
 
 
-def _paste_logo(canvas: Image.Image, path: str, position: str, scale: float = 1.0) -> None:
+def _luma(img: Image.Image) -> float:
+    return sum(img.convert("L").resize((16, 16)).tobytes()) / 256
+
+
+def pick_logo(dark_background: bool, logo: str, light: str = "") -> str:
+    """The white logo on dark backgrounds, the normal one on light backgrounds."""
+    if dark_background and light and Path(light).is_file():
+        return light
+    return logo
+
+
+def _shadow(canvas: Image.Image, box: tuple[int, int, int, int], radius: int, blur: int = 28,
+            offset: int = 14, alpha: int = 90) -> None:
+    """Soft drop shadow under a card/phone, so it sits above the background instead of being glued to it."""
+    pad = blur * 3
+    w, h = box[2] - box[0], box[3] - box[1]
+    layer = Image.new("RGBA", (w + 2 * pad, h + 2 * pad), (0, 0, 0, 0))
+    ImageDraw.Draw(layer).rounded_rectangle((pad, pad, pad + w, pad + h), radius=radius, fill=(0, 0, 0, alpha))
+    layer = layer.filter(ImageFilter.GaussianBlur(blur))
+    canvas.paste(layer, (box[0] - pad, box[1] - pad + offset), layer)
+
+
+def is_portrait_screen(path: str) -> bool:
+    """A phone screenshot (tall image): shown inside a phone frame instead of a cropped tile."""
+    try:
+        with Image.open(path) as im:
+            return im.height / max(1, im.width) >= 1.4
+    except (OSError, ValueError):
+        return False
+
+
+def phone_box(area: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """The largest phone (9:19.5) that fits in `area`, centred."""
+    aw, ah = area[2] - area[0], area[3] - area[1]
+    pw = min(aw, int(ah / 2.05))
+    ph = int(pw * 2.05)
+    x0 = area[0] + (aw - pw) // 2
+    y0 = area[1] + (ah - ph) // 2
+    return (x0, y0, x0 + pw, y0 + ph)
+
+
+def _paste_phone(canvas: Image.Image, path: str, box: tuple[int, int, int, int],
+                 focus: tuple[float, float] | None = None) -> None:
+    """App screenshot inside a phone: dark bezel, rounded screen, soft shadow. Top of the screen is kept."""
     if not path or not Path(path).is_file():
         return
     try:
+        w, h = box[2] - box[0], box[3] - box[1]
+        r = int(w * 0.16)
+        _shadow(canvas, box, r, blur=max(12, int(w * 0.07)), offset=max(6, int(w * 0.04)), alpha=110)
+        body = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(body)
+        d.rounded_rectangle((0, 0, w - 1, h - 1), radius=r, fill=(17, 20, 24, 255))
+        d.rounded_rectangle((2, 2, w - 3, h - 3), radius=r - 2, outline=(70, 76, 84, 255), width=max(2, w // 160))
+        bezel = max(6, int(w * 0.035))
+        sw, sh = w - 2 * bezel, h - 2 * bezel
         with Image.open(path) as source:
-            logo = source.convert("RGBA")
-            logo.thumbnail((int(170 * scale), int(90 * scale)), Image.Resampling.LANCZOS)
+            fy = focus[1] if focus else 0.0  # screenshots: keep the top (app header) unless a focus is set
+            screen = ImageOps.fit(source.convert("RGB"), (sw, sh), method=Image.Resampling.LANCZOS,
+                                  centering=(focus[0] if focus else 0.5, fy))
+        mask = Image.new("L", (sw, sh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, sw - 1, sh - 1), radius=max(4, r - bezel), fill=255)
+        body.paste(screen, (bezel, bezel), mask)
+        notch_w, notch_h = int(w * 0.28), max(8, int(w * 0.055))
+        d.rounded_rectangle(((w - notch_w) // 2, bezel + int(w * 0.02), (w + notch_w) // 2, bezel + int(w * 0.02) + notch_h),
+                            radius=notch_h // 2, fill=(17, 20, 24, 255))
+        canvas.paste(body, (box[0], box[1]), body)
+    except (OSError, ValueError):
+        return
+
+
+def _paste_card(canvas: Image.Image, path: str, box: tuple[int, int, int, int], radius: int,
+                focus: tuple[float, float] | None = None) -> None:
+    """Photo/landscape image as a clean card with a soft shadow and a thin light border."""
+    _shadow(canvas, box, radius, blur=max(10, (box[2] - box[0]) // 18), offset=max(5, (box[2] - box[0]) // 40))
+    _paste_media(canvas, path, box, radius, focus, scrim=False)
+    ImageDraw.Draw(canvas, "RGBA").rounded_rectangle(box, radius=radius, outline=(255, 255, 255, 70), width=2)
+
+
+def _paste_logo(canvas: Image.Image, path: str, position: str, scale: float = 1.0, light: str = "") -> None:
+    """Paste the logo in its corner. On a dark spot it uses the white logo; with no white logo, a dark
+    logo gets a soft light plate behind it so it never disappears into the background."""
+    if not (path and Path(path).is_file()) and not (light and Path(light).is_file()):
+        return
+    try:
+        box_w, box_h = int(170 * scale), int(90 * scale)
         pad = max(24, int(42 * scale))
+        x0 = pad if position.endswith("left") else canvas.width - pad - box_w
+        y0 = pad if position.startswith("top") else canvas.height - pad - box_h
+        spot_dark = _luma(canvas.crop((x0, y0, x0 + box_w, y0 + box_h))) < 120
+        chosen = pick_logo(spot_dark, path, light) if path and Path(path).is_file() else light
+        with Image.open(chosen) as source:
+            logo = source.convert("RGBA")
+            logo.thumbnail((box_w, box_h), Image.Resampling.LANCZOS)
         x = pad if position.endswith("left") else canvas.width - pad - logo.width
         y = pad if position.startswith("top") else canvas.height - pad - logo.height
+        visible = [p for p in zip(logo.getchannel("A").tobytes(), logo.convert("L").tobytes()) if p[0] > 128]
+        logo_dark = bool(visible) and sum(l for _, l in visible) / len(visible) < 110
+        if spot_dark and logo_dark:
+            m = max(10, int(14 * scale))
+            plate = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            ImageDraw.Draw(plate).rounded_rectangle((x - m, y - m, x + logo.width + m, y + logo.height + m),
+                                                    radius=max(12, int(18 * scale)), fill=(255, 255, 255, 235))
+            canvas.paste(plate, (0, 0), plate)
         canvas.paste(logo, (x, y), logo)
     except (OSError, ValueError):
         return
@@ -148,6 +242,7 @@ class Block:
     radius: int = 999
     align: str = "start"  # start | center
     margin_top: int = 0
+    full: bool = False  # card spanning the whole text column (not hugging the text)
 
 
 class _Canvas:
@@ -190,7 +285,7 @@ class _Canvas:
         lh = font.size * b.line_height
         pv, ph = int(b.pad[0] * scale), int(b.pad[1] * scale)
         widths = [self._width(l, font) for l in lines]
-        box_w = int(max(widths)) + 2 * ph
+        box_w = (self.right - self.left) if b.full else int(max(widths)) + 2 * ph
         if b.align == "center":
             x0 = (self.left + self.right - box_w) // 2
         elif self.rtl:
@@ -297,7 +392,7 @@ class PillowRenderer:
             groups.append([Block(v["cta"], 52, True, primary, line_height=1.2, pill=white, pad=(22, 64))])
             _space_between(c, groups, 90, h - 90)
 
-        _paste_logo(img, req.logo, req.logo_position, min(w, h) / 1080)
+        _paste_logo(img, req.logo, req.logo_position, min(w, h) / 1080, req.logo_light)
         buf = io.BytesIO()
         img.save(buf, "PNG", optimize=True)
         return DesignResult(png=buf.getvalue(), width=w, height=h)
@@ -318,8 +413,8 @@ class PillowRenderer:
         wide = w > h * 1.35
         margin = max(48, int(min(w, h) * (0.07 if not wide else 0.055)))
         scale = min(w, h) / 1080
-        title_size = max(42, int((82 if vertical else 76 if wide else 88) * scale))
-        body_size = max(24, int((34 if vertical else 30) * scale))
+        title_size = max(42, int((98 if vertical else 76 if wide else 88) * scale))
+        body_size = max(24, int((38 if vertical else 30) * scale))
         small = max(18, int(24 * scale))
         gap = max(16, int(28 * scale))
         key = req.template_key
@@ -335,7 +430,7 @@ class PillowRenderer:
             text, muted = white, (226, 236, 233)
 
         # space the logo occupies (same numbers as _paste_logo)
-        logo_on = bool(req.logo and Path(req.logo).is_file())
+        logo_on = bool((req.logo and Path(req.logo).is_file()) or (req.logo_light and Path(req.logo_light).is_file()))
         logo_pos = req.logo_position or "top_right"
         logo_band = max(24, int(42 * scale)) + int(90 * scale) + int(14 * scale)
         top = logo_band if logo_on and logo_pos.startswith("top") else margin
@@ -346,21 +441,30 @@ class PillowRenderer:
             header.append(Block(extra["eyebrow"], small, False, muted, margin_top=6))
 
         has_image = bool(req.image_path and Path(req.image_path).is_file())
+        phone = has_image and is_portrait_screen(req.image_path)
         left, right = margin, w - margin
         hdr_left, hdr_right, hdr_top = left, right, top
         image_box = None
+        side_image = has_image and (wide or (phone and not vertical))
         if has_image:
             radius = max(18, int(22 * scale))
-            if wide:  # image column on the side away from the text
-                image_box = (margin, margin, int(w * .35), h - margin)
-                left = hdr_left = image_box[2] + gap
-            elif vertical:  # full-width band under the header
+            on_left = not logo_pos.endswith("left")  # the picture goes on the side away from the logo
+            if side_image:  # a column beside the text: wide canvases, and phone screenshots on square/portrait
+                col_w = int(w * (.30 if wide else .36))
+                x0 = margin if on_left else w - margin - col_w
+                area = (x0, margin, x0 + col_w, h - margin)
+                image_box = phone_box(area) if phone else area
+                if on_left:
+                    left = hdr_left = area[2] + gap
+                else:
+                    right = hdr_right = area[0] - gap
+            elif vertical:  # a band under the header (a centred phone for screenshots)
                 hh = sum(_Canvas(img, req.rtl, left, right).height(b, 1.0) for b in header)
                 itop = top + (hh + gap if hh else 0)
-                image_box = (margin, itop, w - margin, itop + int(h * .24))
-            else:  # square-ish: a card in the top corner opposite the logo
-                side = int(min(w, h) * .26)
-                on_left = not logo_pos.endswith("left")
+                band = (margin, itop, w - margin, itop + int(h * (.42 if phone else .26)))
+                image_box = phone_box(band) if phone else band
+            else:  # square-ish photo: a card in the top corner opposite the logo
+                side = int(min(w, h) * .28)
                 x0 = margin if on_left else w - margin - side
                 image_box = (x0, margin, x0 + side, margin + side)
                 if on_left:
@@ -368,7 +472,10 @@ class PillowRenderer:
                 else:
                     hdr_right = image_box[0] - gap
                 hdr_top = margin if not (logo_on and logo_pos.startswith("top")) else top
-            _paste_media(img, req.image_path, image_box, radius, req.image_focus)
+            if phone:
+                _paste_phone(img, req.image_path, image_box, req.image_focus)
+            else:
+                _paste_card(img, req.image_path, image_box, radius, req.image_focus)
 
         hc = _Canvas(img, req.rtl, hdr_left, hdr_right)
         y = hdr_top
@@ -376,7 +483,7 @@ class PillowRenderer:
             hc.paint(b, int(y), 1.0)
             y += hc.height(b, 1.0)
         content_top = int(y) + (gap if y > hdr_top else 0)
-        if image_box and not wide:
+        if image_box and not side_image:
             content_top = max(content_top, image_box[3] + gap)
         content_top = max(content_top, top)
 
@@ -384,8 +491,8 @@ class PillowRenderer:
         pill_size = max(20, int(body_size * .9))
         pad = (max(14, int(18 * scale)), max(18, int(24 * scale)))
         if key == "steps_square":
-            steps = [Block(f"{i + 1}  {extra[k]}", pill_size, True, white, line_height=1.25, pill=(*secondary, 230),
-                           pad=pad, margin_top=0 if i == 0 else int(16 * scale))
+            steps = [Block(f"{i + 1}  {extra[k]}", pill_size, True, white, line_height=1.25, pill=(*secondary, 235),
+                           pad=pad, margin_top=0 if i == 0 else int(16 * scale), radius=int(22 * scale), full=True)
                      for i, k in enumerate(("step_1", "step_2", "step_3"))]
             groups = [[Block(v["headline"], title_size, True, white, line_height=1.18)], steps]
             if req.with_cta and v["cta"]:
@@ -395,9 +502,9 @@ class PillowRenderer:
                 [Block(v["headline"], title_size, True, ink, line_height=1.18),
                  Block(v["description"], body_size, False, _rgb("#65726E", "#65726E"), line_height=1.4, margin_top=18)],
                 [Block("قبل\n" + extra["before"], pill_size, True, _rgb("#4E5D58", "#4E5D58"), line_height=1.3,
-                       pill=_rgb("#E7EBE9", "#E7EBE9"), pad=pad),
+                       pill=_rgb("#E7EBE9", "#E7EBE9"), pad=pad, radius=int(22 * scale), full=True),
                  Block("بعد\n" + extra["after"], pill_size, True, white, line_height=1.3, pill=primary, pad=pad,
-                       margin_top=int(16 * scale))],
+                       margin_top=int(16 * scale), radius=int(22 * scale), full=True)],
             ]
             if req.with_cta and v["cta"]:
                 groups.append([Block(v["cta"], body_size + 2, True, ink, pill=secondary, pad=(16, 34))])
@@ -409,7 +516,7 @@ class PillowRenderer:
             groups.append([Block(v["cta"], body_size + 4, True, primary, pill=white, pad=(16, 34))])
         _space_between(c, groups, content_top, bottom)
 
-        _paste_logo(img, req.logo, logo_pos, scale)
+        _paste_logo(img, req.logo, logo_pos, scale, req.logo_light)
         buf = io.BytesIO(); img.save(buf, "PNG", optimize=True)
         return DesignResult(png=buf.getvalue(), width=w, height=h)
 

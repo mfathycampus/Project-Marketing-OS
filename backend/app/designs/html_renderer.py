@@ -11,6 +11,24 @@ from app.designs.provider import DesignRequest, DesignResult
 from app.designs.registry import REGISTRY
 
 TEMPLATES = Path(__file__).parent / "templates"
+FONTS = Path(__file__).parent / "fonts"
+DARK_TEMPLATES = {"offer_square", "announcement_story", "steps_square"}  # the white logo goes on these
+_FONT_CSS: str | None = None
+
+
+def font_face_css() -> str:
+    """@font-face rules for the bundled Arabic font, embedded so Chromium never falls back to a system font."""
+    global _FONT_CSS
+    if _FONT_CSS is None:
+        rules = []
+        for name, weight in (("Tajawal-Regular", 400), ("Tajawal-Bold", 700), ("Tajawal-ExtraBold", 800)):
+            f = FONTS / f"{name}.ttf"
+            if f.is_file():
+                data = base64.b64encode(f.read_bytes()).decode("ascii")
+                rules.append(f'@font-face{{font-family:"Tajawal";font-weight:{weight};'
+                             f'src:url(data:font/ttf;base64,{data}) format("truetype")}}')
+        _FONT_CSS = "".join(rules)
+    return _FONT_CSS
 
 
 def render_html(req: DesignRequest) -> str:
@@ -22,9 +40,10 @@ def render_html(req: DesignRequest) -> str:
     if req.image_focus:
         image_position = f"{req.image_focus[0] * 100:.1f}% {req.image_focus[1] * 100:.1f}%"
     logo_src, logo_style = "", "display:none;"
-    if req.logo and os.path.isfile(req.logo):
-        mime = mimetypes.guess_type(req.logo)[0] or "image/png"
-        logo_src = f"data:{mime};base64," + base64.b64encode(Path(req.logo).read_bytes()).decode("ascii")
+    logo = req.logo_light if req.template_key in DARK_TEMPLATES and req.logo_light and os.path.isfile(req.logo_light) else req.logo
+    if logo and os.path.isfile(logo):
+        mime = mimetypes.guess_type(logo)[0] or "image/png"
+        logo_src = f"data:{mime};base64," + base64.b64encode(Path(logo).read_bytes()).decode("ascii")
         vertical = "top:28px;" if req.logo_position.startswith("top") else "bottom:28px;"
         horizontal = "left:28px;" if req.logo_position.endswith("left") else "right:28px;"
         logo_style = f"display:block;position:absolute;{vertical}{horizontal}max-width:170px;max-height:90px;object-fit:contain;z-index:4;"
@@ -44,7 +63,8 @@ def render_html(req: DesignRequest) -> str:
         IMAGE_SRC=image_src, IMAGE_STYLE=image_style, IMAGE_POSITION=image_position,
         LOGO_SRC=logo_src, LOGO_STYLE=logo_style,
     )
-    return Template(raw).safe_substitute(ctx)
+    out = Template(raw).safe_substitute(ctx)
+    return out.replace("<style>", "<style>" + font_face_css(), 1)
 
 
 class RendererUnavailable(RuntimeError):
@@ -77,13 +97,20 @@ class HtmlRenderer:
                 "python -m pip install playwright ثم python -m playwright install chromium، وأعد تشغيل الخادم") from exc
 
         spec = REGISTRY[req.template_key]
-        html = render_html(req)
+        w, h = req.output_size or (spec.width, spec.height)
+        from app.designs.pro_templates import build_html
+
+        html = build_html(req, w, h)
         with sync_playwright() as p:
             browser = _launch(p)
             try:
-                page = browser.new_page(viewport={"width": spec.width, "height": spec.height})
+                page = browser.new_page(viewport={"width": w, "height": h})
                 page.set_content(html, wait_until="load")
+                page.wait_for_timeout(50)  # let the fit script settle
                 png = page.screenshot(type="png")
             finally:
                 browser.close()
-        return DesignResult(png=png, width=spec.width, height=spec.height)
+        return DesignResult(png=png, width=w, height=h)
+
+    def render_platform(self, req: DesignRequest) -> DesignResult:
+        return self.render(req)

@@ -19,6 +19,7 @@ class BrandProfileIn(BaseModel):
     primary_color: str = Field(default="#0F766E", pattern="^#[0-9A-Fa-f]{6}$")
     secondary_color: str = Field(default="#F59E0B", pattern="^#[0-9A-Fa-f]{6}$")
     logo_media_id: str | None = Field(default=None, max_length=40)  # image from the media library
+    logo_light_media_id: str | None = Field(default=None, max_length=40)  # white logo for dark backgrounds
     logo_position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
     video_style: Literal["modern", "calm", "energetic", "corporate"] = "modern"
     website: str = Field(default="", max_length=120)
