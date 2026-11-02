@@ -15,10 +15,12 @@ from app.api.routes import router
 from app.api.studio_routes import router as studio_router
 from app.api.media_routes import router as media_router
 from app.api.insights_routes import router as insights_router
+from app.api.autopilot_routes import router as autopilot_router
 from app import heartbeat
 from app.config import settings
 from app.auth import basic_auth_middleware
 from app.ai.worker import CampaignWorker
+from app.autopilot.worker import AutopilotWorker
 from app.designs.worker import DesignWorker
 from app.publishing.worker import InsightsWorker, PublishingWorker
 from app.migrate import auto_migrate_if_sqlite
@@ -45,7 +47,7 @@ async def lifespan(_: object):
     auto_migrate_if_sqlite()
     _assign_existing_media()
     logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
-    workers = [DesignWorker(), PublishingWorker(), InsightsWorker(), CampaignWorker()] if settings.worker_enabled else []
+    workers = [DesignWorker(), PublishingWorker(), InsightsWorker(), CampaignWorker(), AutopilotWorker()] if settings.worker_enabled else []
     for w in workers:
         w.start()
     yield
@@ -63,6 +65,7 @@ app.include_router(linkedin_router, prefix="/api/v1")
 app.include_router(studio_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
 app.include_router(insights_router, prefix="/api/v1")
+app.include_router(autopilot_router, prefix="/api/v1")
 
 
 @app.get("/health")

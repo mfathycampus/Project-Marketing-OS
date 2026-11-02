@@ -1,0 +1,266 @@
+"""Autopilot: keeps every day of the horizon covered.
+
+One `tick` per project (the AutopilotWorker runs it every few minutes):
+1. refresh the lessons when enough new results came in (the next campaign learns from them);
+2. if a coming day has fewer posts than wanted, queue ONE campaign for the gap, planned from the results;
+3. move generated content along: design it, then send it for approval (the only human step);
+4. content still waiting for approval when its day has passed moves to the next free day, so no day is lost;
+5. tell the person: what waits for approval, and which close day has nothing approved yet.
+Approval schedules the post automatically (approve -> publishing.service.schedule_item).
+"""
+import logging
+import uuid
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app import notify
+from app.autopilot import planner
+from app.content import service as content_service
+from app.content.state_machine import ContentStatus as S, InvalidTransition
+from app.db import utcnow
+from app.models import (AutopilotSettings, Campaign, CampaignJob, ContentItem, ContentVariant, DesignJob, Lesson,
+                        PerformanceAlert, Project)
+from app.ai.schemas import CAPTION_LIMITS
+
+log = logging.getLogger("autopilot")
+KEY_PREFIX = "autopilot:"
+MAX_JOBS_PER_DAY = 3  # cost guard: never more than this many generated campaigns per project per day
+FAILURE_BACKOFF = timedelta(hours=1)
+MAX_DESIGN_ATTEMPTS = 2
+LESSON_EVERY = 3  # refresh lessons after this many new measured posts
+
+
+def is_enabled(session: Session, project_id: uuid.UUID) -> bool:
+    return bool(session.scalar(select(AutopilotSettings.enabled).where(AutopilotSettings.project_id == project_id)))
+
+
+# ---------------------------------------------------------------- called by the campaign worker
+
+def apply_slots(session: Session, job: CampaignJob, campaign: Campaign) -> None:
+    """Runs inside the transaction that saves an autopilot campaign: put each post on its planned day and
+    time, copy it to the other platforms, archive any extra post the model added."""
+    meta = (job.request or {}).get("autopilot") or {}
+    slots = meta.get("slots") or []
+    campaign.source, campaign.autopilot = "autopilot", meta
+    cfg = planner.get_settings(session, campaign.project_id)
+    items = sorted(campaign.items, key=lambda i: i.day_offset)
+    for k, item in enumerate(items):
+        if k >= len(slots):
+            content_service.move(session, item, S.ARCHIVED, "autopilot: more posts than free days")
+            continue
+        day = date.fromisoformat(slots[k]["date"])
+        item.planned_date, item.planned_time = day, slots[k]["time"]
+        item.day_offset = (day - campaign.start_date).days if campaign.start_date else item.day_offset
+        have = {item.platform, *[v.platform for v in item.variants]}
+        for platform in cfg.platforms:
+            if platform not in have and len(item.caption) <= CAPTION_LIMITS.get(platform, 0):
+                item.variants.append(ContentVariant(platform=platform, caption=item.caption))
+
+
+# ---------------------------------------------------------------- the tick
+
+def tick(session: Session, project_id: uuid.UUID, llm=None, now: datetime | None = None) -> dict:
+    now = now or utcnow()
+    project = session.get(Project, project_id)
+    cfg = planner.get_settings(session, project_id)
+    if project is None or project.status != "active" or not cfg.enabled:
+        return {"enabled": False}
+    today = planner.project_today(project, now)
+    report: dict = {"enabled": True}
+    try:
+        report["lessons"] = _refresh_lessons(session, project, llm)
+        report["designs_queued"], report["submitted"] = _advance(session, project)
+        report["moved"] = _roll_forward(session, project, cfg, today)
+        cov = planner.coverage(session, project, cfg, today)
+        report["queued_campaign"] = _fill_gap(session, project, cfg, cov, today, now)
+        cov = planner.coverage(session, project, cfg, today)
+        report["notified"] = _notify(session, project, cfg, cov, today)
+        cfg.last_error = None
+        cfg.last_status = _status_line(report, cov)
+    except Exception as exc:  # noqa: BLE001 - one project's failure must not stop the others
+        session.rollback()
+        cfg = planner.get_settings(session, project_id)
+        log.exception("autopilot tick failed for %s", project_id)
+        cfg.last_error, cfg.last_status = str(exc)[:2000], "فشل التشغيل الأخير"
+        report["error"] = str(exc)
+    cfg.last_run_at = now
+    session.commit()
+    return report
+
+
+def _refresh_lessons(session: Session, project: Project, llm) -> bool:
+    """New lessons when at least LESSON_EVERY more posts were measured since the last ones."""
+    from app.insights.lessons import MIN_RESULTS, LessonsError
+    from app.insights.metrics import project_lessons, project_results
+
+    measured = sum(1 for r in project_results(session, project.id)
+                   if r["metrics"] and any(r["metrics"].get(k) for k in ("views", "reach", "likes")))
+    if measured < MIN_RESULTS:
+        return False
+    last = session.scalar(select(Lesson).where(Lesson.project_id == project.id).order_by(Lesson.created_at.desc()).limit(1))
+    if last is not None and measured - last.based_on < LESSON_EVERY:
+        return False
+    if llm is None:
+        from app.ai.provider import get_provider
+        llm = get_provider()
+    try:
+        project_lessons(session, llm, project.id)
+        return True
+    except LessonsError as exc:
+        log.warning("autopilot lessons skipped for %s: %s", project.id, exc)
+        session.rollback()
+        return False
+
+
+def _auto_items(session: Session, project: Project, statuses: tuple) -> list[ContentItem]:
+    return list(session.scalars(select(ContentItem).join(Campaign, Campaign.id == ContentItem.campaign_id).where(
+        ContentItem.project_id == project.id, Campaign.source == "autopilot", ContentItem.status.in_(statuses))))
+
+
+def _advance(session: Session, project: Project) -> tuple[int, int]:
+    """Design what was generated; send what is designed for approval."""
+    from app.designs.factory import get_design_provider
+    from app.designs.registry import DesignSpecError
+    from app.designs.service import DesignService
+
+    queued = 0
+    todo = _auto_items(session, project, (S.AI_GENERATED.value,))
+    if todo:
+        svc = DesignService(session, get_design_provider(session))
+        for item in todo:
+            failures = session.scalar(select(func.count()).select_from(DesignJob).where(
+                DesignJob.content_item_id == item.id, DesignJob.status == "failed")) or 0
+            if failures >= MAX_DESIGN_ATTEMPTS:
+                continue  # shown on the autopilot page; a person retries it by hand
+            try:
+                svc.enqueue(item.id, force=failures > 0)
+                queued += 1
+            except DesignSpecError as exc:
+                log.warning("autopilot cannot design %s: %s", item.id, exc)
+    submitted = 0
+    for item in _auto_items(session, project, (S.DESIGN_READY.value,)):
+        try:
+            content_service.submit_for_approval(session, item)
+            submitted += 1
+        except InvalidTransition:
+            continue  # a video item whose video is not ready yet
+    session.commit()
+    return queued, submitted
+
+
+def _roll_forward(session: Session, project: Project, cfg: AutopilotSettings, today: date) -> int:
+    """Unapproved autopilot content whose day has passed moves to the next day without enough posts."""
+    late = list(session.scalars(select(ContentItem).join(Campaign, Campaign.id == ContentItem.campaign_id).where(
+        ContentItem.project_id == project.id, Campaign.source == "autopilot", ContentItem.planned_date < today,
+        ContentItem.status.in_((S.PENDING_APPROVAL.value, *planner.IN_PRODUCTION))).order_by(ContentItem.planned_date)))
+    if not late:
+        return 0
+    cov = planner.coverage(session, project, cfg, today + timedelta(days=1))
+    free = [date.fromisoformat(r["date"]) for r in cov for _ in range(max(0, cfg.posts_per_day - r["total"]))]
+    moved = 0
+    for item in late:
+        if not free:
+            break
+        item.planned_date = free.pop(0)
+        moved += 1
+    session.commit()
+    return moved
+
+
+def _fill_gap(session: Session, project: Project, cfg: AutopilotSettings, cov: list[dict], today: date,
+              now: datetime) -> str | None:
+    slots = planner.missing_slots(cov, cfg, today)
+    if not slots:
+        return None
+    jobs = session.scalars(select(CampaignJob).where(CampaignJob.project_id == project.id,
+                                                     CampaignJob.idempotency_key.like(f"{KEY_PREFIX}%"))
+                           .order_by(CampaignJob.created_at.desc())).all()
+    if any(j.status in ("pending", "processing") for j in jobs):
+        return None  # one at a time: the running one will change the coverage
+    if jobs and jobs[0].status == "failed" and jobs[0].finished_at and _aware(jobs[0].finished_at) > now - FAILURE_BACKOFF:
+        return None
+    since = now - timedelta(days=1)
+    if sum(1 for j in jobs if _aware(j.created_at) > since) >= MAX_JOBS_PER_DAY:
+        cfg.last_status = "وصل الحد اليومي لتوليد الحملات؛ يُستأنف غدًا"
+        return None
+    plan = planner.plan_campaign(session, project, cfg, slots, today)
+    key = f"{KEY_PREFIX}{project.id}:{slots[0].isoformat()}:{len(slots)}:{len(jobs)}"
+    job = CampaignJob(project_id=project.id, idempotency_key=key,
+                      request=plan["request"] | {"autopilot": plan["autopilot"]})
+    session.add(job)
+    session.commit()
+    return str(job.id)
+
+
+def _aware(dt: datetime) -> datetime:
+    from datetime import timezone
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _alert(session: Session, project: Project, fingerprint: str, severity: str, type_: str, title: str,
+           reason: str, action: str) -> bool:
+    if session.scalar(select(PerformanceAlert.id).where(PerformanceAlert.project_id == project.id,
+                                                        PerformanceAlert.fingerprint == fingerprint)):
+        return False
+    session.add(PerformanceAlert(project_id=project.id, fingerprint=fingerprint, severity=severity, type=type_,
+                                 title=title, reason=reason, action=action, data={}))
+    session.commit()
+    notify.send(f"{project.name}: {title}\n{reason}\n{action}", link=f"/ui/#/p/{project.id}/autopilot")
+    return True
+
+
+def _notify(session: Session, project: Project, cfg: AutopilotSettings, cov: list[dict], today: date) -> int:
+    sent = 0
+    pending = sum(r["pending"] for r in cov)
+    if pending != cfg.notified_pending:  # the count changed: the older "N waiting" notice is out of date
+        for a in session.scalars(select(PerformanceAlert).where(
+                PerformanceAlert.project_id == project.id, PerformanceAlert.type == "approval_needed",
+                PerformanceAlert.read_at.is_(None))):
+            a.read_at = utcnow()
+    if pending and pending > cfg.notified_pending:
+        first = next(r["date"] for r in cov if r["pending"])
+        if _alert(session, project, f"approval:{today.isoformat()}:{pending}", "medium", "approval_needed",
+                  f"{pending} منشور بانتظار اعتمادك",
+                  f"أقرب منشور بانتظار الاعتماد يوم {first}.",
+                  "افتح الطيار الآلي واعتمد أو ارفض؛ المعتمد يُجدول تلقائيًا."):
+            sent += 1
+    cfg.notified_pending = pending
+    for r in cov:
+        if r["state"] in ("approved", "published"):  # the gap was closed: retire its warning
+            a = session.scalar(select(PerformanceAlert).where(PerformanceAlert.project_id == project.id,
+                                                              PerformanceAlert.fingerprint == f"gap:{r['date']}",
+                                                              PerformanceAlert.read_at.is_(None)))
+            if a is not None:
+                a.read_at = utcnow()
+        if r["at_risk"] and date.fromisoformat(r["date"]) > today:
+            if _alert(session, project, f"gap:{r['date']}", "high", "schedule_gap",
+                      f"لا يوجد منشور معتمد ليوم {r['date']}",
+                      {"missing": "لا يوجد محتوى لهذا اليوم بعد؛ الطيار الآلي يولّده الآن.",
+                       "in_production": "المحتوى قيد التصميم.",
+                       "awaiting_approval": "المحتوى جاهز وينتظر اعتمادك."}.get(r["state"], ""),
+                      "اعتمد محتوى هذا اليوم قبل موعده حتى لا يمر بلا نشر."):
+                sent += 1
+    session.commit()
+    return sent
+
+
+def _status_line(report: dict, cov: list[dict]) -> str:
+    covered = sum(1 for r in cov if r["state"] in ("approved", "published"))
+    waiting = sum(r["pending"] for r in cov)
+    parts = [f"{covered} من {len(cov)} يومًا معتمد", f"{waiting} بانتظار الاعتماد"]
+    if report.get("queued_campaign"):
+        parts.append("تم طلب حملة جديدة لسد الفجوة")
+    return "، ".join(parts)
+
+
+def tick_all(llm=None) -> int:
+    from app.db import SessionLocal
+
+    with SessionLocal() as s:
+        ids = s.scalars(select(AutopilotSettings.project_id).where(AutopilotSettings.enabled.is_(True))).all()
+    for pid in ids:
+        with SessionLocal() as s:
+            tick(s, pid, llm)
+    return len(ids)

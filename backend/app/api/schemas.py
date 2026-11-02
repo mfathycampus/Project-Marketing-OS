@@ -92,6 +92,7 @@ class ContentItemApi(ORM):
     platform: str
     day_offset: int
     planned_date: date | None = None
+    planned_time: str | None = None
     headline: str
     caption: str
     cta: str
@@ -116,6 +117,7 @@ class CampaignSummary(ORM):
     id: uuid.UUID
     name: str
     objective: str
+    source: str = "manual"
     start_date: date | None = None
     created_at: datetime
 

@@ -21,7 +21,7 @@ def approved(client, fake_llm, session, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "auto_schedule_on_approval", False)
     pid = make_project(client)
     fake_llm.responses.append(campaign_payload(n=2))
-    body = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 2, "start_date": "2026-11-02"}).json()
+    body = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 2, "start_date": "2030-11-02"}).json()
     storage = LocalStorage(str(tmp_path))
     for it in body["items"]:
         DesignService(session, StubProvider(), storage).generate(uuid.UUID(it["id"]))
@@ -43,7 +43,7 @@ def test_schedule_all_uses_project_timezone(client, approved):
     assert r["scheduled"] == 2
     pubs = client.get(f"/api/v1/projects/{pid}/publications").json()
     # Asia/Riyadh is UTC+3, so 19:00 local = 16:00 UTC
-    assert pubs[0]["scheduled_at"].startswith("2026-11-02T16:00:00")
+    assert pubs[0]["scheduled_at"].startswith("2030-11-02T16:00:00")
     assert {p["status"] for p in pubs} == {"scheduled"}
     # scheduling twice is refused per item/platform
     again = client.post(f"/api/v1/projects/{pid}/campaigns/{body['id']}/schedule-all", json={}).json()

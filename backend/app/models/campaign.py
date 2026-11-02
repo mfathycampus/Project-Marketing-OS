@@ -19,6 +19,8 @@ class Campaign(Base, IdMixin, TimestampMixin):
     duration_days: Mapped[int] = mapped_column(default=7)
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     ai_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("ai_runs.id"), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), default="manual", server_default="manual")  # manual | autopilot
+    autopilot: Mapped[dict] = mapped_column(JSON, default=dict)  # why the autopilot made it: angle, insight, slots
 
     items: Mapped[list["ContentItem"]] = relationship(
         back_populates="campaign", cascade="all, delete-orphan", order_by="ContentItem.day_offset"
@@ -36,6 +38,7 @@ class ContentItem(Base, IdMixin, TimestampMixin):
     platform: Mapped[str] = mapped_column(String(30))
     day_offset: Mapped[int] = mapped_column(default=0)
     planned_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    planned_time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "HH:MM" project time; None = default
     headline: Mapped[str] = mapped_column(String(300), default="")
     caption: Mapped[str] = mapped_column(Text, default="")
     cta: Mapped[str] = mapped_column(String(200), default="")
