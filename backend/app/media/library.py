@@ -232,9 +232,11 @@ def assign_existing(session, lib: "MediaLibrary | None" = None) -> dict:
     if not pending:
         return {"assigned": 0, "unassigned": 0}
     users: dict[str, set[str]] = {}
-    for project_id, logo in session.execute(select(BrandProfile.project_id, BrandProfile.logo_media_id)):
-        if logo:
-            users.setdefault(logo, set()).add(str(project_id))
+    for project_id, *logos in session.execute(
+            select(BrandProfile.project_id, BrandProfile.logo_media_id, BrandProfile.logo_light_media_id)):
+        for logo in logos:
+            if logo:
+                users.setdefault(logo, set()).add(str(project_id))
     for project_id, design in session.execute(select(ContentItem.project_id, ContentItem.design)):
         design = design or {}
         ids = [(design.get("fields") or {}).get("image_media_id"), *(design.get("video_media") or [])]

@@ -527,6 +527,7 @@ function BrandBrain({ pid }) {
         <div class="field" style="max-width:120px"><label>اللون الأساسي</label><input type="color" value=${brand.primary_color} onInput=${(e) => B("primary_color", e.target.value)} /></div>
         <div class="field" style="max-width:120px"><label>اللون الثانوي</label><input type="color" value=${brand.secondary_color} onInput=${(e) => B("secondary_color", e.target.value)} /></div>
         <${LogoPicker} pid=${pid} value=${brand.logo_media_id} media=${media} onChange=${(v) => B("logo_media_id", v)} />
+        <${LogoPicker} pid=${pid} light label="الشعار الأبيض (للخلفيات الداكنة)" value=${brand.logo_light_media_id} media=${media} onChange=${(v) => B("logo_light_media_id", v)} />
         <div class="field" style="flex:0 0 180px"><label>موضع الشعار في المنشور</label><select value=${brand.logo_position || "top_right"} onChange=${(e) => B("logo_position", e.target.value)}>
           <option value="top_right">أعلى اليمين</option><option value="top_left">أعلى اليسار</option><option value="bottom_right">أسفل اليمين</option><option value="bottom_left">أسفل اليسار</option></select></div>
         <div class="field" style="flex:0 0 180px"><label>الموقع (للبطاقة الختامية)</label><input dir="ltr" value=${brand.website || ""} onInput=${(e) => B("website", e.target.value)} placeholder="maeen.app" /></div>
@@ -574,13 +575,13 @@ function MediaPicker({ value, onChange, media: all }) {
     </select></div></div>`;
 }
 
-function LogoPicker({ value, onChange, media, pid }) {
+function LogoPicker({ value, onChange, media, pid, label, light }) {
   const images = (media || []).filter((m) => m.kind === "image");
-  return html`<div class="field" style="flex:0 0 240px"><label>الشعار (من <a href=${pid ? `#/media?p=${pid}` : "#/media"}>وسائط المشروع</a>)</label>
+  return html`<div class="field" style="flex:0 0 240px"><label>${label || "الشعار"} (من <a href=${pid ? `#/media?p=${pid}` : "#/media"}>وسائط المشروع</a>)</label>
     <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap">
-      ${value && html`<img src=${`${API}/media/${value}/poster`} alt="" style="height:38px;max-width:90px;object-fit:contain;border-radius:6px;background:#0002" />`}
+      ${value && html`<img src=${`${API}/media/${value}/poster`} alt="" style=${`height:38px;max-width:90px;object-fit:contain;border-radius:6px;background:${light ? "#0F2E2A" : "#0002"}`} />`}
       <select value=${value || ""} onChange=${(e) => onChange(e.target.value || null)}>
-        <option value="">بدون شعار</option>
+        <option value="">${light ? "تلقائي (يُكتشف من الوسائط)" : "بدون شعار"}</option>
         ${images.map((m) => html`<option value=${m.id}>${(m.description || m.filename).slice(0, 40)}</option>`)}
       </select></div></div>`;
 }

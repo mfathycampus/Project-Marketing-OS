@@ -57,6 +57,7 @@ class VideoRequest:
     captions: bool = True  # with narration: words appear in short groups synced to the voice, spoken word highlighted
     media: list[str] = field(default_factory=list)  # per scene: path of an app screenshot/recording ('' = none)
     stats: list[str] = field(default_factory=list)  # per scene: "value|label" (e.g. "5|ساعات توفرها") -> animated stat
+    logo_light: str = ""  # white logo, used on the dark themes
     logo: str = ""  # path of the brand logo (PNG with transparency is best); replaces the brand name, big on the CTA
     style: str = "modern"  # ready-made look: modern | calm | energetic | corporate (see themes.py)
     compare: list[str] = field(default_factory=list)  # per scene: "before|after" -> animated before/after cards
@@ -206,6 +207,63 @@ def _stack(top: Image.Image, bottom: Image.Image, gap: int) -> Image.Image:
     out = Image.new("RGBA", (max(top.width, bottom.width), top.height + gap + bottom.height), (0, 0, 0, 0))
     out.alpha_composite(top, ((out.width - top.width) // 2, 0))
     out.alpha_composite(bottom, ((out.width - bottom.width) // 2, top.height + gap))
+    return out
+
+
+def _line_bands(layer: Image.Image) -> list[tuple[int, int]]:
+    """Vertical extents of the text lines in a text layer (rows that have ink, small gaps merged)."""
+    alpha = layer.getchannel("A")
+    w, h = alpha.size
+    rows = alpha.resize((max(1, w // 8), h)).point(lambda v: 255 if v > 90 else 0)
+    ink = [any(rows.crop((0, y, rows.width, y + 1)).tobytes()) for y in range(h)]
+    bands, start, gap = [], None, 0
+    for y, on in enumerate(ink):
+        if on:
+            if start is None:
+                start = y
+            gap = 0
+        elif start is not None:
+            gap += 1
+            if gap > max(6, h // 60):
+                bands.append((start, y - gap + 1))
+                start, gap = None, 0
+    if start is not None:
+        bands.append((start, h))
+    return [b for b in bands if b[1] - b[0] > 6]
+
+
+def reveal_lines(layer: Image.Image, t: float, rtl: bool, cache: dict, per_line: float = 0.16,
+                 each: float = 0.5) -> Image.Image:
+    """Kinetic text: each line sweeps in from the reading side and rises into place, one after another."""
+    key = id(layer)
+    bands = cache.get(key)
+    if bands is None:
+        bands = cache[key] = _line_bands(layer) or [(0, layer.height)]
+    if t >= per_line * (len(bands) - 1) + each:
+        return layer
+    out = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+    w = layer.width
+    feather = max(24, w // 10)
+    for j, (y0, y1) in enumerate(bands):
+        pad = (y1 - y0) // 3
+        a, b = max(0, y0 - pad), min(layer.height, y1 + pad)
+        p = _ease_out(max(0.0, min(1.0, (t - j * per_line) / each)))
+        if p <= 0:
+            continue
+        band = layer.crop((0, a, w, b))
+        if p < 1:
+            edge = int((w + feather) * p)
+            ramp = Image.linear_gradient("L").rotate(90 if rtl else -90, expand=True).resize((feather, b - a))
+            mask = Image.new("L", (w, b - a), 0)
+            if rtl:  # Arabic: revealed from the right edge leftwards
+                mask.paste(255, (max(0, w - edge + feather), 0, w, b - a))
+                mask.paste(ramp, (w - edge, 0))
+            else:
+                mask.paste(255, (0, 0, max(0, edge - feather), b - a))
+                mask.paste(ramp, (edge - feather, 0))
+            band.putalpha(Image.composite(band.getchannel("A"), Image.new("L", band.size, 0), mask))
+        dy = int((1 - p) * (y1 - y0) * 0.35)
+        out.alpha_composite(band, (0, a + dy))
     return out
 
 
@@ -581,8 +639,9 @@ class VideoRenderer:
         emph = [e for _, e in parsed]
         req = replace(req, scenes=[t for t, _ in parsed], cta=parse_emphasis(req.cta)[0])  # voice reads clean text
         stats = [parse_stat(req.stats[i]) if i < len(req.stats) else None for i in range(len(req.scenes))]
-        logo_small = load_logo(req.logo, int(w * 0.32), int(min(w, h) * 0.085)) if req.logo else None
-        logo_big = load_logo(req.logo, int(w * 0.5), int(min(w, h) * 0.2)) if req.logo else None
+        logo_path = req.logo_light if req.logo_light and look["fg"] == themes.WHITE else req.logo  # white logo on dark
+        logo_small = load_logo(logo_path, int(w * 0.32), int(min(w, h) * 0.085)) if logo_path else None
+        logo_big = load_logo(logo_path, int(w * 0.5), int(min(w, h) * 0.2)) if logo_path else None
         self.look = look
         brand = logo_small or (self._layer(w, Block(req.brand_name, 44, look["fg"], alpha=0.85), req.rtl, margin)
                                if req.brand_name else None)
@@ -605,7 +664,8 @@ class VideoRenderer:
                         else _phone_layout(w, h, margin, req.rtl) if kind else None)
         # per scene: (text centre x, text centre y, text width, text max height); scenes with app media leave room
         boxes = [(g["text"] if g else (w // 2, h // 2, w - 2 * margin, int(h * 0.6))) for g in geos]
-        sizes_k = [max(0.62, min(1.0, b[2] / (w - 2 * margin))) * look["text_k"] for b in boxes]
+        sizes_k = [max(0.62, min(1.0, b[2] / (w - 2 * margin))) * look["text_k"] * (1.0 if g else 1.18)
+                   for b, g in zip(boxes, geos)]  # text-only scenes: bigger, bolder type fills the frame
         layers = []
         for i, (text, dur) in enumerate(zip(req.scenes, durs)):
             is_cta = i == len(req.scenes) - 1 and text == req.cta and bool(req.cta)
@@ -715,6 +775,8 @@ class VideoRenderer:
                                 lay, enter_t, quick = self._caption_at(groups[idx], t, cache, idx == 0, lk["pill"],
                                                                        tw + 2 * margin, margin, req.rtl, sizes_k[idx],
                                                                        emph[idx])
+                            elif not is_cta and idx > 0:  # lines sweep in (the hook is on screen at frame 1)
+                                lay = reveal_lines(layer, t, req.rtl, cache)
                             busy = bk in ("mesh", "rays")  # already full of light: no extra glows
                             frame = self._frame(base, glow if lk["glows"] and not busy else None, brand, lay, t, dur,
                                                 (start + t) / total, is_cta, lk["pill"], w, h, margin,

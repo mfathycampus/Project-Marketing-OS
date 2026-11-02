@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.content.service import move
 from app.content.state_machine import ContentStatus as S
 from app.designs.provider import DesignProvider, DesignRequest
-from app.designs.assets import choose_best_image, looks_like_logo
+from app.designs.assets import choose_best_image, find_light_logo, looks_like_logo
 from app.designs.registry import REGISTRY, DesignSpecError, build_values
 from app.models import ContentItem, DesignAsset, DesignJob, Project, VideoAsset
 from app.storage.local import LocalStorage
@@ -66,9 +66,15 @@ class DesignService:
             item.design = {**item.design, "fields": fields}
         logo_media_id = getattr(brand, "logo_media_id", None) if brand else None
         logo_path = lib.resolve(logo_media_id) or "" if logo_media_id else ""
+        project_media = lib.list(project_id=pid)
+        light_id = getattr(brand, "logo_light_media_id", None) if brand else None
+        if not (light_id and lib.belongs(light_id, pid)):
+            light_id = find_light_logo(project_media, logo_path, lib.resolve) if logo_path else None
+        light_path = lib.resolve(light_id) or "" if light_id else ""
 
-        def usable(m: dict) -> bool:  # never the logo, a copy of it, or an icon as the post's picture
-            return m.get("id") != logo_media_id and not looks_like_logo(m, logo_path, lib.resolve(m.get("id")) or "")
+        def usable(m: dict) -> bool:  # never a logo, a copy of it, or an icon as the post's picture
+            return m.get("id") not in (logo_media_id, light_id) and \
+                not looks_like_logo(m, logo_path, lib.resolve(m.get("id")) or "")
 
         if image_media_id:
             try:
@@ -81,7 +87,7 @@ class DesignService:
                 item.design = {**item.design, "fields": fields, "image_selection": "automatic_excluded_logo"}
         if not image_media_id:
             candidate = choose_best_image(
-                [m for m in lib.list(project_id=pid) if usable(m)],
+                [m for m in project_media if usable(m)],
                 " ".join([item.headline, item.caption, str(fields.get("description", ""))]),
                 template_key,
             )
@@ -98,6 +104,7 @@ class DesignService:
             secondary_color=brand.secondary_color if brand else "#F59E0B",
             brand_name=brand.name if brand else project.name,
             logo=lib.resolve(logo_media_id, pid) or "",
+            logo_light=light_path,
             logo_position=getattr(brand, "logo_position", "top_right") or "top_right",
             video_style=getattr(brand, "video_style", None) or "modern",
             website=getattr(brand, "website", "") or "",
@@ -107,7 +114,7 @@ class DesignService:
         )
         video = self._video_request(item, values, req) if item.media_type == "video" else None
         digest = hashlib.sha256(
-            json.dumps([RENDER_VERSION, getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color,
+            json.dumps([RENDER_VERSION, getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color, req.logo, req.logo_light,
                         req.image_path, req.image_focus,
                         video.__dict__ if video else None], sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()[:24]
@@ -123,7 +130,7 @@ class DesignService:
                             music_seed=str(item.id), music_project=str(item.project_id), voice=voice.current_voice(),
                             broll=[q for q in item.design.get("video_broll") or [] if q.strip()] if broll.enabled() else [],
                             media=[get_library().resolve(m, str(item.project_id)) or "" for m in item.design.get("video_media") or []],
-                            stats=list(item.design.get("video_stats") or []), logo=req.logo,
+                            stats=list(item.design.get("video_stats") or []), logo=req.logo, logo_light=req.logo_light,
                             style=req.video_style, compare=list(item.design.get("video_compare") or []),
                             media_focus=[get_library().focus_of(m, str(item.project_id)) for m in item.design.get("video_media") or []],
                             end_url=req.website, end_offer=req.offer)
