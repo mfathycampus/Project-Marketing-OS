@@ -1,9 +1,67 @@
 """Deterministic visual-asset selection for social templates."""
 import re
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+# words people use when they upload a logo / app icon (Arabic and English)
+_LOGO_WORDS = {"logo", "logos", "icon", "favicon", "brandmark", "شعار", "الشعار", "لوجو", "اللوجو", "لوغو",
+               "ايقونة", "أيقونة", "الأيقونة", "الايقونة"}
+MIN_IMAGE_SIDE = 400  # smaller files are icons/stickers, not photos or screenshots for a post
+
+
+def _dhash(path: str, invert: bool = False) -> int | None:
+    """64-bit difference hash of an image flattened on white; None if it cannot be read."""
+    try:
+        with Image.open(path) as src:
+            im = src.convert("RGBA")
+            bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+            gray = Image.alpha_composite(bg, im).convert("L")
+            gray = ImageOps.autocontrast(gray)
+            if invert:
+                gray = ImageOps.invert(gray)
+            small = gray.resize((9, 8), Image.Resampling.LANCZOS)
+    except (OSError, ValueError):
+        return None
+    px = small.tobytes()
+    bits = 0
+    for row in range(8):
+        for col in range(8):
+            bits = (bits << 1) | (px[row * 9 + col] > px[row * 9 + col + 1])
+    return bits
+
+
+def _same_picture(logo_path: str, path: str) -> bool:
+    a = _dhash(logo_path)
+    if a is None:
+        return False
+    # also compare against the inverted picture: a light logo on a dark tile is still the logo
+    for b in (_dhash(path), _dhash(path, invert=True)):
+        if b is not None and bin(a ^ b).count("1") <= 10:
+            return True
+    return False
+
+
+def looks_like_logo(item: dict, logo_path: str = "", path: str = "") -> bool:
+    """True for an image that is the brand logo, a copy of it, or an icon: never a post's main picture."""
+    if item.get("kind") != "image":
+        return True
+    words = _tokens(f"{item.get('description', '')} {item.get('filename', '')}".replace("_", " ").replace("-", " "))
+    if words & _LOGO_WORDS:
+        return True
+    width, height = int(item.get("width") or 0), int(item.get("height") or 0)
+    if width and height and min(width, height) < MIN_IMAGE_SIDE:
+        return True
+    if logo_path and path and Path(logo_path).is_file() and Path(path).is_file():
+        if Path(logo_path).read_bytes() == Path(path).read_bytes():
+            return True
+        if _same_picture(logo_path, path):
+            return True
+    return False
 
 
 def _tokens(text: str) -> set[str]:
-    return {t for t in re.findall(r"[\w\u0600-\u06ff]+", (text or "").casefold()) if len(t) > 2}
+    return {t for t in re.findall(r"[^\W_]+", (text or "").casefold()) if len(t) > 2}
 
 
 def choose_best_image(items: list[dict], content_text: str, template_key: str) -> dict | None:
