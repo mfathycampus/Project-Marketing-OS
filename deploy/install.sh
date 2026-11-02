@@ -59,7 +59,7 @@ say "1/9 System packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q curl ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https \
-  sqlite3 ffmpeg fonts-dejavu-core fonts-noto-core tzdata iptables-persistent netfilter-persistent >/dev/null
+  sqlite3 rclone gnupg ffmpeg fonts-dejavu-core fonts-noto-core tzdata iptables-persistent netfilter-persistent >/dev/null
 timedatectl set-timezone Asia/Riyadh 2>/dev/null || true
 
 if ! command -v caddy >/dev/null; then
@@ -215,7 +215,8 @@ EOF
   /usr/local/bin/marketing-os-duckdns || warn "DuckDNS update failed: check the token"
   echo "*/5 * * * * root /usr/local/bin/marketing-os-duckdns" > /etc/cron.d/marketing-os-duckdns
 fi
-chmod 755 "$APP_DIR/deploy/backup.sh"
+chmod 755 "$APP_DIR/deploy/backup.sh" "$APP_DIR/deploy/restore.sh" "$APP_DIR/deploy/offsite-setup.sh"
+[[ -f "$CONF_DIR/backup.env" ]] || warn "no off-site backup yet: run  sudo $APP_DIR/deploy/offsite-setup.sh"
 cat > /etc/systemd/system/$SERVICE-backup.service <<EOF
 [Unit]
 Description=Marketing OS daily backup

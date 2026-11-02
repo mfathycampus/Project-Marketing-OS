@@ -88,6 +88,24 @@ Oracle قد يسترجع الأجهزة المجانية **الخاملة** (ا�
 ## 9) النسخ الاحتياطي والاستعادة
 - كل يوم 03:30: نسخة من قاعدة البيانات (تُحفظ 14 يومًا) و`.env`. كل أحد وقبل كل تحديث: نسخة من الوسائط والتصاميم والفيديوهات.
 - المكان: `/var/backups/marketing-os` على السيرفر.
+- **نسخة خارج السيرفر (ضرورية):** النسخ على نفس السيرفر تضيع معه. شغّل مرة واحدة على السيرفر:
+  ```
+  sudo /opt/marketing-os/deploy/offsite-setup.sh
+  ```
+  يثبّت rclone ويربطه بمكان تخزين (Google Drive أسهلها)، وينشئ كلمة سر للتشفير، ثم يأخذ أول نسخة.
+  - كل نسخة يومية تُشفَّر (gpg AES256) ثم تُرفع، وتُحذف النسخ الخارجية الأقدم من 30 يومًا.
+  - **احفظ كلمة السر التي يطبعها في مدير كلمات المرور**؛ بدونها لا يمكن فتح النسخ.
+  - ربط Google Drive من سيرفر بلا متصفح: عند سؤال `Use web browser to automatically authenticate?` اختر `n`،
+    ثم نزّل rclone على جهازك من rclone.org/downloads وشغّل الأمر `rclone authorize "drive" ...` الذي يظهر لك، والصق الناتج في السيرفر.
+  - اختياري: رابط Healthchecks.io (مجاني) ليصلك بريد لو لم تحدث النسخة اليومية.
+  - الإعدادات في `/etc/marketing-os/backup.env`.
+- **تجربة الاستعادة شهريًا** (تثبت أن النسخ صالحة فعلًا):
+  ```
+  sudo /opt/marketing-os/deploy/restore.sh latest                     # أحدث نسخة على السيرفر
+  sudo /opt/marketing-os/deploy/restore.sh offsite-latest --with-media # أحدث نسخة خارجية + الوسائط
+  ```
+  القاعدة الحالية تُحفظ قبل الاستبدال باسم `marketing.db.before-restore-...`.
+- **احفظ أيضًا `ENCRYPTION_KEY`** من `/opt/marketing-os/.env` في مدير كلمات المرور: بدونه لا تعمل توكنات الحسابات المربوطة بعد الاستعادة.
 - **تنزيل نسخة إلى جهازك** (يُنصح بها شهريًا):
   ```
   scp -i %USERPROFILE%\.ssh\oracle-marketing-os.key -r ubuntu@129.159.10.20:/var/backups/marketing-os/db .
