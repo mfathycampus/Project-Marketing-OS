@@ -35,7 +35,7 @@ if settings.database_url.startswith("sqlite"):
     def _configure_sqlite(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
-        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA busy_timeout=30000")  # several workers + API requests write; wait instead of failing
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
 
