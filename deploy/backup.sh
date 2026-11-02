@@ -1,34 +1,83 @@
 #!/usr/bin/env bash
 # Marketing OS backup: a consistent copy of the database every day (kept 14 days), the settings, and
 # the media/designs/videos folder once a week (kept 2 weeks).
+#
+# Off-site copy (strongly recommended — a copy on the same server is lost with the server):
+#   /etc/marketing-os/backup.env may set
+#     OFFSITE_REMOTE=gdrive:marketing-os-backups   # any rclone remote:path (Google Drive, Oracle Object Storage, ...)
+#     BACKUP_PASSPHRASE=long-random-secret          # files are encrypted (gpg AES256) before they leave the server
+#     OFFSITE_KEEP_DAYS=30                          # older off-site copies are deleted
+#     HEALTHCHECK_URL=https://hc-ping.com/<uuid>    # pinged on success, <url>/fail on failure
+#   Set it up with: sudo /opt/marketing-os/deploy/offsite-setup.sh   (see docs/deploy-oracle-ar.md, section 9)
+#
 # Usage: backup.sh daily | pre-update
-# Restore: see docs/deploy-oracle-ar.md ("الاستعادة").
+# Restore: deploy/restore.sh (or docs/deploy-oracle-ar.md, "الاستعادة").
 set -Eeuo pipefail
 
 APP_DIR=${APP_DIR:-/opt/marketing-os}
 BACKUP_DIR=${BACKUP_DIR:-/var/backups/marketing-os}
+BACKUP_ENV=${BACKUP_ENV:-/etc/marketing-os/backup.env}
 DB="$APP_DIR/backend/marketing.db"
 STORAGE="$APP_DIR/backend/var/storage"
 KIND="${1:-daily}"
 STAMP=$(date +%Y%m%d-%H%M%S)
 
+OFFSITE_REMOTE="" BACKUP_PASSPHRASE="" OFFSITE_KEEP_DAYS=30 HEALTHCHECK_URL=""
+if [[ -f "$BACKUP_ENV" ]]; then
+  # shellcheck disable=SC1090
+  . "$BACKUP_ENV"
+fi
+
+ping_hc() {  # $1 = "" (success) or "/fail"
+  [[ -n "$HEALTHCHECK_URL" ]] && curl -fsS -m 10 --retry 3 "$HEALTHCHECK_URL$1" -o /dev/null || true
+}
+trap 'echo "backup FAILED at line $LINENO" >&2; ping_hc /fail' ERR
+
 mkdir -p "$BACKUP_DIR/db" "$BACKUP_DIR/storage" "$BACKUP_DIR/env"
 chmod 700 "$BACKUP_DIR"
+made=()
 
 if [[ -f "$DB" ]]; then
   # sqlite's online backup is consistent even while the app is writing (WAL)
   sqlite3 "$DB" ".backup '$BACKUP_DIR/db/marketing-$KIND-$STAMP.db'"
   sqlite3 "$BACKUP_DIR/db/marketing-$KIND-$STAMP.db" 'PRAGMA integrity_check;' | grep -qx ok
   gzip -f "$BACKUP_DIR/db/marketing-$KIND-$STAMP.db"
+  made+=("$BACKUP_DIR/db/marketing-$KIND-$STAMP.db.gz")
 fi
-[[ -f "$APP_DIR/.env" ]] && install -m 600 "$APP_DIR/.env" "$BACKUP_DIR/env/env-$STAMP"
+if [[ -f "$APP_DIR/.env" ]]; then
+  install -m 600 "$APP_DIR/.env" "$BACKUP_DIR/env/env-$STAMP"
+  made+=("$BACKUP_DIR/env/env-$STAMP")
+fi
 
 # media, designs and videos: weekly (Sunday) and before every update
 if [[ "$KIND" == "pre-update" || "$(date +%u)" == "7" ]] && [[ -d "$STORAGE" ]]; then
   tar -czf "$BACKUP_DIR/storage/storage-$KIND-$STAMP.tar.gz" -C "$APP_DIR/backend/var" storage
+  made+=("$BACKUP_DIR/storage/storage-$KIND-$STAMP.tar.gz")
 fi
 
 find "$BACKUP_DIR/db" -name 'marketing-*.db.gz' -mtime +14 -delete
 find "$BACKUP_DIR/env" -name 'env-*' -mtime +14 -delete
 find "$BACKUP_DIR/storage" -name 'storage-*.tar.gz' -mtime +14 -delete
+
+# ---- off-site copy: encrypted, then uploaded with rclone ----
+if [[ -n "$OFFSITE_REMOTE" ]]; then
+  command -v rclone >/dev/null || { echo "OFFSITE_REMOTE is set but rclone is not installed" >&2; false; }
+  [[ -n "$BACKUP_PASSPHRASE" ]] || { echo "BACKUP_PASSPHRASE is required for the off-site copy" >&2; false; }
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  pass="$tmp/pass"; (umask 077; printf '%s' "$BACKUP_PASSPHRASE" > "$pass")
+  for f in "${made[@]}"; do
+    sub=$(basename "$(dirname "$f")")  # db | env | storage
+    mkdir -p "$tmp/$sub"
+    gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-file "$pass" \
+        --symmetric --cipher-algo AES256 -o "$tmp/$sub/$(basename "$f").gpg" "$f"
+  done
+  rm -f "$pass"
+  rclone copy "$tmp" "$OFFSITE_REMOTE" --exclude pass --retries 5 --low-level-retries 10 --quiet
+  rclone delete "$OFFSITE_REMOTE" --min-age "${OFFSITE_KEEP_DAYS}d" --quiet || true
+  echo "off-site copy uploaded to $OFFSITE_REMOTE (${#made[@]} files, encrypted)"
+else
+  echo "WARNING: no off-site copy (OFFSITE_REMOTE not set in $BACKUP_ENV) — the backups live on this server only" >&2
+fi
+
+ping_hc ""
 echo "backup ($KIND) done: $BACKUP_DIR"

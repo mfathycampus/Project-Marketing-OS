@@ -68,7 +68,7 @@ def test_hook_is_visible_on_the_very_first_frame():
     res = renderer.VideoRenderer().render(renderer.VideoRequest(["سؤال الافتتاحية القوي؟", "ب"],
                                                                 primary_color="#000000", secondary_color="#000000"))
     im = first_frame(res.mp4).convert("L")
-    assert max(im.crop((90, 700, 990, 1200)).getdata()) > 200  # white text already on screen (the cover frame)
+    assert max(im.crop((90, 700, 990, 1200)).get_flattened_data()) > 200  # white text already on screen (the cover frame)
 
 
 def test_end_card_adds_link_and_holds_longer():
@@ -102,4 +102,4 @@ def test_hook_stat_shows_a_number_on_the_first_frame():
     res = renderer.VideoRenderer().render(renderer.VideoRequest(["أ", "ب"], stats=["81|دقيقة", ""],
                                                                 primary_color="#000000", secondary_color="#000000"))
     im = first_frame(res.mp4).convert("L")
-    assert max(im.crop((300, 600, 780, 1100)).getdata()) > 200  # the number is on the cover frame
+    assert max(im.crop((300, 600, 780, 1100)).get_flattened_data()) > 200  # the number is on the cover frame
