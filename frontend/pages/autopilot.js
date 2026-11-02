@@ -18,6 +18,7 @@ const TPL = { offer_square: "عرض", quote_square: "معرفة", announcement_s
 
 export function Autopilot({ pid, ui }) {
   const { api, useFetch, Busy, toast, PLATFORMS, arDate } = ui;
+  const canApprove = !ui.can || ui.can("approve");
   const [data, reload, setData] = useFetch(`/projects/${pid}/autopilot`);
   const [busy, setBusy] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -34,7 +35,7 @@ export function Autopilot({ pid, ui }) {
   return html`
     <div class="card ap-head">
       <div class="ap-switch">
-        <button class=${s.enabled ? "primary" : ""} disabled=${!!busy} onClick=${toggle}>${s.enabled ? "● الطيار الآلي يعمل" : "تشغيل الطيار الآلي"}</button>
+        <button class=${s.enabled ? "primary" : ""} disabled=${!!busy || !canApprove} onClick=${toggle}>${s.enabled ? "● الطيار الآلي يعمل" : "تشغيل الطيار الآلي"}</button>
         <div>
           <strong>${s.enabled ? "يولّد المحتوى من نتائجك ويغطي كل يوم؛ أنت تعتمد فقط" : "متوقف: لن يُولَّد محتوى تلقائيًا"}</strong>
           <p class="muted" style="margin:2px 0 0">${s.last_status || "لم يعمل بعد"}${s.last_run_at ? ` · آخر فحص ${new Date(s.last_run_at).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" })}` : ""}</p>
@@ -65,7 +66,7 @@ export function Autopilot({ pid, ui }) {
       <p class="muted" style="margin:10px 0 0;font-size:13px">اليوم الحالي لا يُولَّد له محتوى (لا وقت للتصميم والاعتماد)؛ المحتوى غير المعتمد عند فوات يومه ينتقل تلقائيًا لأقرب يوم فارغ.</p>
     </div>
     <div class="card"><div class="ap-row"><h2>بانتظار اعتمادك (${pending.length})</h2>
-      ${pending.length > 1 && html`<button class="primary" disabled=${!!busy} onClick=${approveAll}>${busy === "all" ? html`<${Busy} text="يعتمد..." />` : `اعتماد الكل (${pending.length})`}</button>`}</div>
+      ${pending.length > 1 && canApprove && html`<button class="primary" disabled=${!!busy} onClick=${approveAll}>${busy === "all" ? html`<${Busy} text="يعتمد..." />` : `اعتماد الكل (${pending.length})`}</button>`}</div>
       ${pending.length === 0 ? html`<p class="muted">لا شيء الآن. سيصلك تنبيه عند وصول محتوى جديد.</p>` : html`<div class="grid">${pending.map((it) => html`<div class="card item" key=${it.id}>
         ${it.media_type === "video" && it.has_video
           ? html`<video src=${`/api/v1/content-items/${it.id}/video?v=${it.rendered_at || ""}`} controls playsinline preload="none"></video>`
@@ -75,8 +76,8 @@ export function Autopilot({ pid, ui }) {
         <p class="muted" style="max-height:none">${arDate(it.date)} · ${it.time || ""} · ${TPL[it.template_key] || ""}</p>
         <div class="actions" style="margin-bottom:8px">${it.platforms.map((p) => html`<span class="badge">${PLATFORMS[p] || p}</span>`)}</div>
         <div class="actions">
-          <button class="primary" disabled=${!!busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد وجدولة</button>
-          <button class="danger" disabled=${!!busy} onClick=${() => { const r = prompt("سبب الرفض (يساعد في التحسين)؟", ""); if (r !== null) act(`/content-items/${it.id}/reject`, { reason: r }); }}>رفض</button>
+          ${canApprove ? html`<button class="primary" disabled=${!!busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد وجدولة</button>
+          <button class="danger" disabled=${!!busy} onClick=${() => { const r = prompt("سبب الرفض (يساعد في التحسين)؟", ""); if (r !== null) act(`/content-items/${it.id}/reject`, { reason: r }); }}>رفض</button>` : html`<span class="muted">الاعتماد للمراجع أو المدير</span>`}
           <a href=${`#/p/${pid}/c/${it.campaign_id}`}><button>تعديل</button></a>
         </div>
       </div>`)}</div>`}

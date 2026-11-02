@@ -18,6 +18,13 @@ from app.config import settings
 
 
 @pytest.fixture(autouse=True)
+def no_user_cache(monkeypatch):
+    from app import security
+    monkeypatch.setattr(security, "_TESTING", True)
+    monkeypatch.setattr(security, "_users_seen", False)
+
+
+@pytest.fixture(autouse=True)
 def local_auth_defaults(monkeypatch):
     """API tests run locally; auth-specific tests override these values explicitly."""
     monkeypatch.setattr(settings, "app_password", "")

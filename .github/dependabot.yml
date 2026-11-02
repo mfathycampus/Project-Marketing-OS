@@ -1,8 +1,12 @@
 version: 2
 updates:
+  # Python packages: the server installs the tested pins in backend/requirements.lock. Dependabot must not
+  # raise the ranges in pyproject.toml (that silently installs untested versions on the next deploy), so
+  # only lockfile updates are allowed; security fixes still arrive through GitHub security alerts.
   - package-ecosystem: pip
     directory: /backend
     schedule: { interval: weekly }
+    versioning-strategy: lockfile-only
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /

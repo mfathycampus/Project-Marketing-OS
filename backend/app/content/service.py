@@ -12,7 +12,10 @@ def move(session: Session, item: ContentItem, dst: S, note: str = "") -> Content
     """Validate and apply a transition, recording it in history. Caller commits."""
     src = item.status
     item.status = transition(src, dst).value
-    session.add(ContentStatusHistory(content_item_id=item.id, from_status=src, to_status=item.status, note=note))
+    from app.security import actor_name
+
+    session.add(ContentStatusHistory(content_item_id=item.id, from_status=src, to_status=item.status, note=note,
+                                     actor=actor_name() or ("autopilot" if note.startswith("autopilot") else "")))
     return item
 
 

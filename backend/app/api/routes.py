@@ -291,7 +291,7 @@ def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depe
 @router.get("/content-items/{item_id}/history")
 def item_history(item_id: uuid.UUID, session: Session = Depends(get_session)):
     _item(session, item_id)
-    return [{"from": h.from_status, "to": h.to_status, "note": h.note, "at": h.at}
+    return [{"from": h.from_status, "to": h.to_status, "note": h.note, "at": h.at, "by": h.actor}
             for h in content_service.history(session, item_id)]
 
 

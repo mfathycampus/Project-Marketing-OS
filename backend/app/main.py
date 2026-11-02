@@ -16,9 +16,10 @@ from app.api.studio_routes import router as studio_router
 from app.api.media_routes import router as media_router
 from app.api.insights_routes import router as insights_router
 from app.api.autopilot_routes import router as autopilot_router
+from app.api.auth_routes import router as auth_router
 from app import heartbeat
 from app.config import settings
-from app.auth import basic_auth_middleware
+from app.auth import auth_middleware
 from app.ai.worker import CampaignWorker
 from app.autopilot.worker import AutopilotWorker
 from app.designs.worker import DesignWorker
@@ -40,11 +41,25 @@ def _assign_existing_media() -> None:
         logging.getLogger("uvicorn.error").exception("assigning existing media to projects failed")
 
 
+def _bootstrap_admin() -> None:
+    """The existing APP_USER / APP_PASSWORD becomes the first admin user (once)."""
+    from app.db import SessionLocal
+    from app.security import bootstrap_admin
+
+    try:
+        with SessionLocal() as session:
+            if bootstrap_admin(session, settings.app_user, settings.app_password):
+                logging.getLogger("uvicorn.error").info("created the first admin user '%s'", settings.app_user)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("uvicorn.error").exception("creating the first admin user failed")
+
+
 @asynccontextmanager
 async def lifespan(_: object):
     if settings.public_base_url and not settings.app_password:
         raise RuntimeError("APP_PASSWORD is required when PUBLIC_BASE_URL is configured")
     auto_migrate_if_sqlite()
+    _bootstrap_admin()
     _assign_existing_media()
     logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
     workers = [DesignWorker(), PublishingWorker(), InsightsWorker(), CampaignWorker(), AutopilotWorker()] if settings.worker_enabled else []
@@ -56,7 +71,7 @@ async def lifespan(_: object):
 
 
 app = FastAPI(title="Project Marketing OS", lifespan=lifespan)
-app.middleware("http")(basic_auth_middleware)
+app.middleware("http")(auth_middleware)
 app.include_router(router, prefix="/api/v1")
 app.include_router(design_router, prefix="/api/v1")
 app.include_router(publishing_router, prefix="/api/v1")
@@ -66,6 +81,7 @@ app.include_router(studio_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
 app.include_router(insights_router, prefix="/api/v1")
 app.include_router(autopilot_router, prefix="/api/v1")
+app.include_router(auth_router, prefix="/api/v1")
 
 
 @app.get("/health")
