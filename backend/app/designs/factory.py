@@ -34,7 +34,19 @@ class AutoRenderer:
         return PillowRenderer().render(req)
 
     def render_platform(self, req: DesignRequest) -> DesignResult:
-        """Use the responsive local compositor for platform variants."""
+        """Platform sizes use the same professional HTML templates; Pillow's responsive layout is the fallback."""
+        cls = type(self)
+        if cls.chromium_ok is not False:
+            try:
+                result = HtmlRenderer().render(req)
+                cls.chromium_ok = True
+                return result
+            except RendererUnavailable as exc:
+                cls.chromium_ok, cls.last_error = False, str(exc)
+                log.warning("Chromium renderer unavailable, using Pillow from now on: %s", exc)
+            except Exception as exc:  # noqa: BLE001
+                cls.last_error = str(exc)
+                log.warning("Chromium platform render failed, falling back to Pillow: %s", exc)
         return PillowRenderer().render_platform(req)
 
 

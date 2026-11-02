@@ -97,13 +97,20 @@ class HtmlRenderer:
                 "python -m pip install playwright ثم python -m playwright install chromium، وأعد تشغيل الخادم") from exc
 
         spec = REGISTRY[req.template_key]
-        html = render_html(req)
+        w, h = req.output_size or (spec.width, spec.height)
+        from app.designs.pro_templates import build_html
+
+        html = build_html(req, w, h)
         with sync_playwright() as p:
             browser = _launch(p)
             try:
-                page = browser.new_page(viewport={"width": spec.width, "height": spec.height})
+                page = browser.new_page(viewport={"width": w, "height": h})
                 page.set_content(html, wait_until="load")
+                page.wait_for_timeout(50)  # let the fit script settle
                 png = page.screenshot(type="png")
             finally:
                 browser.close()
-        return DesignResult(png=png, width=spec.width, height=spec.height)
+        return DesignResult(png=png, width=w, height=h)
+
+    def render_platform(self, req: DesignRequest) -> DesignResult:
+        return self.render(req)

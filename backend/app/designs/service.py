@@ -41,7 +41,7 @@ def _platform_png(data: bytes, size: tuple[int, int]) -> bytes | None:
 
 
 # bump when the renderers change, so posts get re-rendered instead of reusing an older design
-RENDER_VERSION = 2
+RENDER_VERSION = 3
 
 
 class DesignService:

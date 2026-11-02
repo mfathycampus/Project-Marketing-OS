@@ -366,3 +366,21 @@ def test_designs_health_endpoint(client):
     body = client.get("/api/v1/designs/health").json()
     assert body["pillow_ready"] is True and body["python"]
     assert body["arabic_shaping"] in ("raqm", "arabic-reshaper")
+
+
+def test_pro_templates_escape_text_and_adapt_layout(tmp_path):
+    from PIL import Image
+    from app.designs.pro_templates import build_html, layout_for
+
+    white = tmp_path / "w.png"
+    Image.new("RGBA", (200, 80), (255, 255, 255, 255)).save(white)
+    dark = tmp_path / "d.png"
+    Image.new("RGBA", (200, 80), (10, 10, 10, 255)).save(dark)
+    req = DesignRequest("steps_square", {"headline": "<script>x</script>", "cta": "C", "step_1": "a"},
+                        logo=str(dark), logo_light=str(white))
+    html = build_html(req, 1080, 1350)
+    assert "<script>x</script>" not in html and "&lt;script&gt;" in html
+    import base64
+    assert base64.b64encode(white.read_bytes()).decode()[:40] in html  # white logo on the dark template
+    assert layout_for(1200, 627, True) == "wide" and layout_for(1080, 1920, True) == "tall"
+    assert layout_for(1080, 1080, True) == "square" and layout_for(1080, 1080, False) == "stack"
