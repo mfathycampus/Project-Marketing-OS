@@ -175,9 +175,12 @@ class MetaClient:
         return self._call("POST", url, data={"description": description, "access_token": token},
                           files={"source": ("video.mp4", video, "video/mp4")}, timeout=600)
 
-    def ig_create_reel(self, ig_id: str, token: str, caption: str, video_url: str | None = None) -> dict:
+    def ig_create_reel(self, ig_id: str, token: str, caption: str, video_url: str | None = None,
+                       cover_url: str | None = None) -> dict:
         """Reels container. Without video_url it is a resumable upload: send the bytes with ig_upload."""
         data = {"media_type": "REELS", "caption": caption, "share_to_feed": "true", "access_token": token}
+        if cover_url:
+            data["cover_url"] = cover_url
         if video_url:
             data["video_url"] = video_url
         else:
@@ -312,7 +315,7 @@ class MetaProvider:
             raise PermanentPublishError("إنستغرام يحتاج صورة؛ ولّد التصميم أولًا")
         hosted = None
         if settings.public_base_url:
-            url = f"{settings.public_base_url.rstrip('/')}/api/v1/content-items/{p.item_id}/design/image?format=jpeg"
+            url = f"{settings.public_base_url.rstrip('/')}/api/v1/content-items/{p.item_id}/design/image?format=jpeg&platform=instagram_feed"
         else:
             page_id = self._linked_page_id()
             if not page_id:
@@ -326,8 +329,9 @@ class MetaProvider:
 
     def _instagram_reel(self, token: str, p: PublishPayload) -> PublishResult:
         if settings.public_base_url and p.item_id:
-            url = f"{settings.public_base_url.rstrip('/')}/api/v1/content-items/{p.item_id}/video"
-            container = self.client.ig_create_reel(self.conn.account_id, token, p.caption, url)["id"]
+            base = f"{settings.public_base_url.rstrip('/')}/api/v1/content-items/{p.item_id}"
+            cover = f"{base}/design/image?format=jpeg&platform=reel_cover" if p.has_cover else None
+            container = self.client.ig_create_reel(self.conn.account_id, token, p.caption, f"{base}/video", cover)["id"]
         else:
             created = self.client.ig_create_reel(self.conn.account_id, token, p.caption)
             container = created["id"]

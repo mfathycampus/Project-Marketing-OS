@@ -1,0 +1,135 @@
+"""Media quality: varied light looks, readable product screenshots, product in every video scene, reel covers."""
+import subprocess
+import uuid
+
+import pytest
+from PIL import Image, ImageDraw
+
+from app.designs.pro_templates import LOOKS, _theme, build_html, contrast, layout_for
+from app.designs.provider import DesignRequest
+from app.designs.service import choose_look, fill_scene_media, video_look
+from app.media.focus import clip_plan, crop_box, zoom_crop
+from app.models import ContentItem
+from tests.test_api import REQ, campaign_payload, make_project
+
+
+def _shot(path, busy_at=(0.75, 0.3)):
+    im = Image.new("RGB", (1920, 1080), "#f4f6f8")
+    d = ImageDraw.Draw(im)
+    x, y = int(busy_at[0] * 1920), int(busy_at[1] * 1080)
+    for i in range(40):  # lots of detail in one area
+        d.line((x - 300, y - 200 + i * 10, x + 300, y - 200 + i * 10), fill="#333", width=2)
+    im.save(path)
+    return path
+
+
+# ---------- looks ----------
+
+@pytest.mark.parametrize("look", LOOKS)
+def test_every_look_is_light_and_readable(look):
+    for primary, secondary in (("#0F766E", "#f2b84b"), ("#FACC15", "#7DD3FC"), ("#1D4ED8", "#F59E0B")):
+        t = _theme("offer_square", primary, secondary, look)
+        assert t["dark"] is False and t["glow1"] == "transparent"
+        assert contrast(t["fg"], t["bg"]) >= 7
+        assert contrast(t["accent-text"], t["bg"]) >= 4.5
+        assert contrast(t["cta-fg"], t["cta-bg"]) >= 4.5
+        assert contrast(t["price-fg"], t["price-bg"]) >= 4.5
+
+
+def test_look_is_drawn():
+    html = build_html(DesignRequest("offer_square", {"headline": "h", "cta": "c"}, look="sun"), 1080, 1350)
+    assert "look-sun" in html and 'class="deco d1"' in html
+    assert 'look-' not in build_html(DesignRequest("offer_square", {"headline": "h", "cta": "c"}), 1080, 1350).split('<body')[1].split('>')[0]
+
+
+def test_neighbouring_posts_get_different_looks(client, fake_llm, session):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=6))
+    camp = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 6}).json()
+    picked = []
+    for it in camp["items"]:
+        item = session.get(ContentItem, uuid.UUID(it["id"]))
+        look = choose_look(session, item)
+        item.design = {**item.design, "look": look}
+        session.commit()
+        picked.append(look)
+    assert all(a != b for a, b in zip(picked, picked[1:]))
+    assert len(set(picked[:5])) == 5  # five posts, five looks
+
+
+def test_video_look_follows_the_design_look():
+    assert video_look("auto", "cream") == "cream" and video_look("auto", "frame") == "clean"
+    assert video_look("calm", "cream") == "calm"  # an explicit brand choice wins
+    assert video_look("auto", "") == "clean"
+
+
+# ---------- screenshots ----------
+
+def test_wide_screenshot_is_cut_to_its_busy_part(tmp_path):
+    with Image.open(_shot(tmp_path / "s.png")) as im:
+        part = zoom_crop(im, None)
+    assert part.width < 1000 and abs(part.width / part.height - 1.6) < 0.02
+    box = crop_box((1920, 1080), (0.75, 0.3), 2.2, 1.6)
+    assert box[0] > 900  # moved to the right, where the detail is
+    small = Image.new("RGB", (800, 500))
+    assert zoom_crop(small, None) is small  # small images are left alone
+
+
+def test_wide_media_goes_under_the_text_in_a_square():
+    assert layout_for(1080, 1080, True, 1.6) == "stack" and layout_for(1080, 1080, True, 0.5) == "square"
+
+
+# ---------- video ----------
+
+def test_every_scene_gets_a_recording():
+    lib = [{"id": "a", "kind": "video", "description": "يسجل عنك خطوة خطوة"},
+           {"id": "b", "kind": "video", "description": "دليلك المصور والمرقم"},
+           {"id": "c", "kind": "image", "description": "لوجو معين", "width": 500, "height": 500},
+           {"id": "d", "kind": "video", "description": "تعديل الدليل بسهولة"}]
+    scenes = ["كم ساعة تكتب؟", "دليلك المصور جاهز", "تقدر تعدل الدليل بسهولة", "جرّب الآن"]
+    out = fill_scene_media(scenes, ["", "", "", ""], lib, "جرّب الآن", ["", "", "", ""], ["", "", "", ""])
+    assert out[3] == "" and "c" not in out and len({x for x in out if x}) == 3
+    assert out[1] == "b" and out[2] == "d"  # matched by the words of the scene
+    kept = fill_scene_media(scenes, ["d", "", "", ""], lib, "جرّب الآن", ["", "5|ساعات", "", ""], [])
+    assert kept[0] == "d" and kept[1] == ""  # the AI's pick stays; a stat scene keeps its number
+
+
+def test_recording_plays_where_things_happen(tmp_path):
+    from app.video.renderer import ffmpeg_exe
+
+    base = Image.new("RGB", (640, 360), "#f4f6f8")
+    raw = b""
+    for f in range(10 * 10):  # 10 s at 10 fps: still for 6 s, then a box moving in the bottom-right
+        im = base.copy()
+        if f >= 60:
+            ImageDraw.Draw(im).rectangle((480 + (f % 10) * 8, 260, 520 + (f % 10) * 8, 300), fill="black")
+        raw += im.tobytes()
+    path = tmp_path / "rec.mp4"
+    subprocess.run([ffmpeg_exe(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "640x360", "-r", "10",
+                    "-i", "-", "-pix_fmt", "yuv420p", str(path)], input=raw, check=True)
+    start, (fx, fy) = clip_plan(str(path), 3.0, ffmpeg_exe())
+    assert start >= 5.0 and fx > 0.7 and fy > 0.65
+
+
+def test_reel_cover_keeps_text_in_the_grid_crop():
+    html = build_html(DesignRequest("offer_square", {"headline": "h", "cta": "c"}, platform="reel_cover", look="paper"),
+                      1080, 1920)
+    assert "--safe-top:269px" in html and "--safe-bottom:269px" in html
+
+
+def test_instagram_posts_the_4_5_layout(client, fake_llm, session, monkeypatch):
+    from app.publishing import service as pub
+
+    assert pub.FEED_ASSET["instagram"] == "instagram_feed" and pub.FEED_ASSET["facebook"] == "instagram_feed"
+
+
+# ---------- variety ----------
+
+def test_recent_posts_reach_the_prompt(client, fake_llm, session):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=2))
+    client.post(f"/api/v1/projects/{pid}/campaigns", json=REQ)
+    fake_llm.responses.append(campaign_payload(n=2))
+    client.post(f"/api/v1/projects/{pid}/campaigns", json=REQ)
+    second = fake_llm.calls[-1].user_message
+    assert "<recent_posts>" in second and "عرض نهاية الأسبوع" in second and "offer_square×2" in second

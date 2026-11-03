@@ -109,7 +109,7 @@ def test_style_compare_and_focus_reach_campaign_videos(client, fake_llm, session
 
     monkeypatch.setattr(renderer.VideoRenderer, "render", fake_render)
     DesignService(session, StubProvider(), LocalStorage(str(tmp_path))).generate(uuid.UUID(item["id"]))
-    assert seen == {"style": "corporate", "compare": ["", "يدوي|تلقائي"], "focus": [(0.3, 0.4), None]}
+    assert seen == {"style": "corporate", "compare": ["", "يدوي|تلقائي"], "focus": [(0.3, 0.4), None, None]}  # one slot per scene (CTA included)
     assert client.put(f"/api/v1/projects/{pid}/brand", json={**brand, "video_style": "neon"}).status_code == 422
 
 
@@ -127,4 +127,4 @@ def test_studio_style_compare_focus(tmp_path, isolated_media_library, monkeypatc
     studio.create(st.VideoSpec(scenes=["أ", "ب"], media=[m["id"], ""], compare=["", "x|y"], style="energetic"),
                   run_async=False)
     assert seen == {"style": "energetic", "compare": ["", "x|y"], "focus": [(0.6, 0.2), None]}
-    assert set(st.options()["styles"]) == {"modern", "calm", "energetic", "corporate"}
+    assert set(st.options()["styles"]) == {"auto", "clean", "cream", "tint", "sun", "modern", "calm", "energetic", "corporate"}

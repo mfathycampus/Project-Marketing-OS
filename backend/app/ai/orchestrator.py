@@ -61,7 +61,7 @@ class AIOrchestrator:
         self.provider = provider
 
     def generate_campaign(self, project_id: uuid.UUID, req: CampaignRequest, before_commit=None,
-                          prompt: str = "campaign.v7") -> Campaign:
+                          prompt: str = "campaign.v8") -> Campaign:
         """`before_commit(campaign)` runs inside the same transaction that saves the campaign, so a caller
         (the campaign worker) can record the result atomically: a crash can never leave a saved campaign
         whose job still looks unfinished and gets generated again."""

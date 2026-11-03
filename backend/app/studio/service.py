@@ -117,7 +117,7 @@ class VideoSpec(BaseModel):
     stats: list[str] = Field(default_factory=list, max_length=MAX_SCENES)  # "value|label" per scene ('' = none)
     logo: str = ""  # media-library image id of the brand logo
     compare: list[str] = Field(default_factory=list, max_length=MAX_SCENES)  # "before|after" per scene ('' = none)
-    style: str = "modern"  # ready-made look (app/video/themes.py)
+    style: str = "auto"  # ready-made look (app/video/themes.py)
     end_url: str = Field(default="", max_length=80)  # link on the final card, e.g. maeen.app
     end_offer: str = Field(default="", max_length=80)  # optional offer on the final card
     music: str = "auto"  # auto | none | generated | media-library audio id
@@ -212,7 +212,7 @@ class UgcSpec(BaseModel):
     notes: str = Field(default="", max_length=1000)  # what the video is about (helps Claude pick overlays)
     language: str = "ar"  # speech language for transcription ("" = detect)
     aspect: str = "9:16"
-    style: str = "modern"
+    style: str = "auto"
     logo: str = ""
     music: str = "auto"
     end_url: str = Field(default="", max_length=80)

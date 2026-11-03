@@ -14,6 +14,7 @@ from app.content.service import move
 from app.content.state_machine import ContentStatus as S
 from app.designs.provider import DesignProvider, DesignRequest
 from app.designs.assets import choose_best_image, find_light_logo, looks_like_logo
+from app.designs.pro_templates import LOOKS
 from app.designs.registry import REGISTRY, DesignSpecError, build_values
 from app.models import ContentItem, DesignAsset, DesignJob, Project, VideoAsset
 from app.storage.local import LocalStorage
@@ -44,7 +45,58 @@ def _platform_png(data: bytes, size: tuple[int, int]) -> bytes | None:
 
 
 # bump when the renderers change, so posts get re-rendered instead of reusing an older design
-RENDER_VERSION = 3
+RENDER_VERSION = 4
+
+
+def video_look(brand_style: str, design_look: str) -> str:
+    """The brand's chosen video look, or (auto) the light look that matches this post's design look."""
+    from app.video.themes import FROM_DESIGN, THEMES
+
+    if brand_style and brand_style != "auto" and brand_style in THEMES:
+        return brand_style
+    return FROM_DESIGN.get(design_look or "", "clean")
+
+
+def fill_scene_media(scenes: list[str], chosen: list[str], library: list[dict], cta: str,
+                     stats: list[str], compare: list[str]) -> list[str]:
+    """One screen recording (or screenshot) per scene: the AI's picks first, and every empty slot filled with the
+    library item whose description best matches the scene's words, never the same item twice in one video.
+    Stat / comparison scenes and the closing call-to-action keep their own visuals."""
+    from app.designs.assets import _tokens, looks_like_logo
+
+    pool = [m for m in library if m.get("kind") == "video" or (m.get("kind") == "image" and not looks_like_logo(m))]
+    if not pool:
+        return chosen
+    out = (chosen + [""] * len(scenes))[:len(scenes)]
+    used = {m for m in out if m}
+    videos_first = sorted(pool, key=lambda m: m.get("kind") != "video")
+    for i, text in enumerate(scenes):
+        is_cta = i == len(scenes) - 1 and cta and text.replace("*", "") == cta
+        busy = (i < len(stats) and stats[i]) or (i < len(compare) and compare[i])
+        if out[i] or is_cta or busy:
+            continue
+        words = _tokens(text.replace("*", ""))
+        free = [m for m in videos_first if m["id"] not in used]
+        if not free:
+            break
+        best = max(free, key=lambda m: (len(words & _tokens(f"{m.get('description', '')} {m.get('filename', '')}")),
+                                        m.get("kind") == "video"))
+        out[i] = best["id"]
+        used.add(best["id"])
+    return out
+
+
+def choose_look(session: Session, item: ContentItem) -> str:
+    """The look this project's feed has used least lately (ties: a stable pick per post), so neighbouring posts
+    never wear the same clothes. A person can still set design["look"] by hand ("classic" = the old dark look)."""
+    recent = session.scalars(select(ContentItem.design).where(
+        ContentItem.project_id == item.project_id, ContentItem.id != item.id)
+        .order_by(ContentItem.created_at.desc()).limit(12)).all()
+    used = [(d or {}).get("look") for d in recent]
+    last = next((u for u in used if u), None)
+    seed = int(hashlib.sha256(str(item.id).encode()).hexdigest(), 16)
+    return min((lk for lk in LOOKS if lk != last),
+               key=lambda lk: (used.count(lk), (LOOKS.index(lk) + seed) % len(LOOKS)))
 
 
 class DesignService:
@@ -101,6 +153,10 @@ class DesignService:
                 item.design = {**item.design, "fields": fields, "image_selection": "automatic"}
         values = build_values(template_key, item.headline, item.cta, fields)
         image_media_id = item.design.get("fields", {}).get("image_media_id")
+        look = item.design.get("look")
+        if look not in LOOKS and look != "classic":
+            look = choose_look(self.session, item)
+            item.design = {**item.design, "look": look}
         req = DesignRequest(
             template_key=template_key,
             values=values,
@@ -110,16 +166,18 @@ class DesignService:
             logo=lib.resolve(logo_media_id, pid) or "",
             logo_light=light_path,
             logo_position=getattr(brand, "logo_position", "top_right") or "top_right",
-            video_style=getattr(brand, "video_style", None) or "modern",
+            video_style=getattr(brand, "video_style", None) or "auto",
+            video_voice=getattr(brand, "video_voice", None) or "auto",
             website=getattr(brand, "website", "") or "",
             offer=getattr(brand, "offer", "") or "",
             image_path=lib.resolve(image_media_id, pid) or "",
             image_focus=lib.focus_of(image_media_id, pid),
+            look="" if look == "classic" else look,
         )
         video = self._video_request(item, values, req) if item.media_type == "video" else None
         digest = hashlib.sha256(
             json.dumps([RENDER_VERSION, getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color, req.logo, req.logo_light,
-                        req.image_path, req.image_focus,
+                        req.image_path, req.image_focus, req.look,
                         video.__dict__ if video else None], sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()[:24]
         req.idempotency_key = f"{item.id}:{digest}"
@@ -129,15 +187,36 @@ class DesignService:
     def _video_request(item: ContentItem, values: dict, req: DesignRequest) -> VideoRequest:
         scenes = scenes_for(values.get("headline", ""), values.get("description", ""), values.get("price", ""),
                             item.cta, item.design.get("video_scenes"))
+        media_ids = fill_scene_media(scenes, list(item.design.get("video_media") or []),
+                                     get_library().list(project_id=str(item.project_id)), item.cta,
+                                     list(item.design.get("video_stats") or []), list(item.design.get("video_compare") or []))
         return VideoRequest(scenes=scenes, cta=item.cta, brand_name=req.brand_name, primary_color=req.primary_color,
                             secondary_color=req.secondary_color, aspect=PLATFORM_ASPECT.get(item.platform, "9:16"),
-                            music_seed=str(item.id), music_project=str(item.project_id), voice=voice.current_voice(),
+                            music_seed=str(item.id), music_project=str(item.project_id),
+                            voice="" if req.video_voice == "off" else voice.current_voice(),
                             broll=[q for q in item.design.get("video_broll") or [] if q.strip()] if broll.enabled() else [],
-                            media=[get_library().resolve(m, str(item.project_id)) or "" for m in item.design.get("video_media") or []],
+                            media=[get_library().resolve(m, str(item.project_id)) or "" for m in media_ids],
                             stats=list(item.design.get("video_stats") or []), logo=req.logo, logo_light=req.logo_light,
-                            style=req.video_style, compare=list(item.design.get("video_compare") or []),
-                            media_focus=[get_library().focus_of(m, str(item.project_id)) for m in item.design.get("video_media") or []],
+                            style=video_look(req.video_style, req.look), compare=list(item.design.get("video_compare") or []),
+                            media_focus=[get_library().focus_of(m, str(item.project_id)) for m in media_ids],
                             end_url=req.website, end_offer=req.offer)
+
+    def _reel_cover(self, item: ContentItem, digest: str, req: DesignRequest) -> dict | None:
+        """The reel's cover: the hook as the headline over the post's design, its text inside the middle 3:4 that the
+        profile grid shows (an auto-picked video frame is usually half a sentence on a blank background)."""
+        render = getattr(self.provider, "render_platform", None)
+        if render is None:
+            return None
+        hook = ((item.design.get("video_scenes") or [""])[0] or req.values.get("headline", "")).replace("*", "")
+        try:
+            result = render(replace(req, platform="reel_cover", output_size=(1080, 1920),
+                                    values={**req.values, "headline": hook or req.values.get("headline", "")}))
+        except Exception:  # noqa: BLE001 - no cover is better than no video
+            log.exception("reel cover failed for %s", item.id)
+            return None
+        key = f"designs/{item.project_id}/{item.id}/{digest}-reel_cover.png"
+        self.storage.put(key, result.png)
+        return {"storage_key": key, "width": 1080, "height": 1920, "layout": "cover"}
 
     def enqueue(self, item_id: uuid.UUID, force: bool = False) -> DesignJob:
         """Create (or reuse) a design job and mark the item DESIGN_PENDING. Rendering happens in run_job."""
@@ -177,6 +256,9 @@ class DesignService:
                 platform_assets = self._create_platform_assets(item, digest, result.png, req)
                 video = None
                 if item.media_type == "video":
+                    cover = self._reel_cover(item, digest, req)
+                    if cover:
+                        platform_assets["reel_cover"] = cover
                     video = VideoRenderer().render(self._video_request(item, req.values, req))
                     vkey = f"videos/{item.project_id}/{item.id}/{digest}.mp4"
                     self.storage.put(vkey, video.mp4)

@@ -20,6 +20,7 @@ class PublishPayload:
     item_id: uuid.UUID | None = None
     project_id: uuid.UUID | None = None
     video: bytes | None = None  # set for media_type "video"; image is then the cover
+    has_cover: bool = False  # a designed reel cover exists (design/image?platform=reel_cover)
 
 
 @dataclass

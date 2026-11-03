@@ -18,6 +18,11 @@ PER_THEME = {
     "calm": ["gradient", "mesh", "dots"],
     "energetic": ["rays", "split", "mesh", "grid", "dots"],
     "corporate": LIGHT_KINDS,
+    # flat light looks: one calm shape per scene, never blurred
+    "clean": ["soft_circle", "soft_band", "soft_corner"],
+    "cream": ["soft_band", "soft_corner", "soft_circle"],
+    "tint": ["soft_corner", "soft_circle", "soft_band"],
+    "sun": ["soft_circle", "soft_corner", "soft_band"],
 }
 
 
@@ -29,9 +34,28 @@ def plan(theme: str, n: int, vary: bool = True) -> list[str]:
     return [kinds[i % len(kinds)] for i in range(n)]
 
 
-def build(kind: str, w: int, h: int, primary, secondary, dark, seed: int = 0) -> Image.Image:
+def build(kind: str, w: int, h: int, primary, secondary, dark, seed: int = 0, base=None) -> Image.Image:
     W, H = w + 2 * DRIFT, h + 2 * DRIFT
     rnd = random.Random(seed)
+    if kind.startswith("soft_"):
+        b = tuple(base or (255, 255, 255))
+        sunny = b == tuple(secondary)
+        im = Image.new("RGB", (W, H), b)
+        d = ImageDraw.Draw(im)
+        c1 = _mix(b, (255, 255, 255), 0.35) if sunny else _mix(b, primary, 0.10)
+        c2 = _mix(b, (255, 255, 255), 0.55) if sunny else _mix(b, secondary, 0.30)
+        if kind == "soft_circle":
+            r = W * 0.42
+            d.ellipse((W * 0.78 - r, H * 0.10 - r, W * 0.78 + r, H * 0.10 + r), fill=c1)
+            r2 = W * 0.16
+            d.ellipse((W * 0.12 - r2, H * 0.86 - r2, W * 0.12 + r2, H * 0.86 + r2), outline=c2, width=max(8, w // 70))
+        elif kind == "soft_band":
+            d.polygon([(0, H * 0.80), (W, H * 0.66), (W, H), (0, H)], fill=c1)
+            d.rectangle((W * 0.08, H * 0.13, W * 0.08 + w * 0.16, H * 0.13 + max(10, h // 120)), fill=c2)
+        else:  # soft_corner
+            d.rounded_rectangle((W * 0.55, -H * 0.1, W * 1.2, H * 0.30), int(W * 0.12), fill=c1)
+            d.rounded_rectangle((-W * 0.2, H * 0.78, W * 0.35, H * 1.1), int(W * 0.10), fill=c2)
+        return im
     light_base = (247, 248, 250)
     if kind.startswith("light"):
         im = Image.new("RGB", (W, H), light_base)

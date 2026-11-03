@@ -4,6 +4,8 @@ modern     brand gradient, two drifting lights, zoom-through cuts, text slides u
 calm       softer gradient, one slow light, long cross-fades, text fades in gently
 energetic  diagonal gradient, fast lights, white-flash punch cuts, text pops in, bigger type
 corporate  clean light background with brand bands, no lights, sliding cuts, dark text
+auto       (default) a light look per post, rotated with the post's design look: clean / cream / tint / sun
+clean, cream, tint, sun  flat light backgrounds with simple shapes, dark text, the product large
 """
 from PIL import Image, ImageDraw
 
@@ -12,7 +14,20 @@ THEMES = {
     "calm": {"label": "هادئ"},
     "energetic": {"label": "حماسي"},
     "corporate": {"label": "رسمي (خلفية فاتحة)"},
+    "auto": {"label": "متنوّع فاتح (موصى به)"},
+    "clean": {"label": "أبيض نظيف"},
+    "cream": {"label": "كريمي دافئ"},
+    "tint": {"label": "لون العلامة الفاتح"},
+    "sun": {"label": "اللون الثانوي"},
 }
+LIGHT_LOOKS = ("clean", "cream", "tint", "sun")
+# a post's design look -> the video look that matches it
+FROM_DESIGN = {"paper": "clean", "frame": "clean", "cream": "cream", "tint": "tint", "sun": "sun"}
+
+
+def light_base(name: str, primary, secondary):
+    return {"clean": (255, 255, 255), "cream": (251, 245, 234), "tint": _mix(primary, (255, 255, 255), 0.90),
+            "sun": secondary}[name]
 WHITE, INK_DARK = (255, 255, 255), (22, 32, 42)
 
 
@@ -29,7 +44,7 @@ def _gradient(w: int, h: int, start, end, diagonal: bool) -> Image.Image:
 
 def build(name: str, w: int, h: int, primary, secondary, dark) -> dict:
     """Everything the renderer needs for one look."""
-    name = name if name in THEMES else "modern"
+    name = name if name in THEMES and name != "auto" else ("clean" if name == "auto" else "modern")
     t = {"name": name, "fg": WHITE, "emph": secondary, "pill": secondary, "pill_fg": INK_DARK, "shadow": True,
          "glows": 2, "glow_speed": 1.0, "transition": ("zoom", 0.3), "enter": (0.55, 70, False), "text_k": 1.0,
          "bar_track": (255, 255, 255, 60)}
@@ -41,6 +56,12 @@ def build(name: str, w: int, h: int, primary, secondary, dark) -> dict:
     elif name == "energetic":
         t.update(bg=_gradient(w, h, _mix(primary, secondary, 0.25), _mix(dark, (0, 0, 0), 0.3), diagonal=True),
                  glows=2, glow_speed=2.2, transition=("punch", 0.2), enter=(0.35, 0, True), text_k=1.08)
+    elif name in LIGHT_LOOKS:  # flat light look: no glows, no gradient, dark text, calm cuts
+        base = light_base(name, primary, secondary)
+        accent = primary if name != "sun" else INK_DARK
+        t.update(bg=Image.new("RGB", (w, h), base), fg=INK_DARK, emph=accent, pill=primary if name != "sun" else INK_DARK,
+                 pill_fg=WHITE, shadow=False, glows=0, transition=("slide", 0.35), enter=(0.45, 24, False),
+                 bar_track=(22, 32, 42, 40), base=base)
     else:  # corporate
         bg = Image.new("RGB", (w, h), (247, 248, 250))
         d = ImageDraw.Draw(bg)

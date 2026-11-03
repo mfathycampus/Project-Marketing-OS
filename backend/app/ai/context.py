@@ -61,7 +61,38 @@ def build_campaign_context(session: Session, project: Project, brief: str) -> Co
             f"- {p.name} | price: {p.price} | {p.description} | features: {', '.join(p.features)}"
             for p in products
         ) + "\n</products>"
+    recent = recent_posts_text(session, project.id)
+    if recent:
+        volatile = f"{volatile}\n\n{recent}".strip()
     return ContextPackage(stable="\n\n".join(stable_parts), volatile=volatile)
+
+
+def recent_posts_text(session: Session, project_id, days: int = 30, limit: int = 30) -> str:
+    """What this brand posted lately, so a new campaign says something new: the same hook twice in a month reads
+    as a bot. Headlines and video hooks, newest first, plus how often each template was used."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.models import ContentItem
+
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    rows = session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
+                                                     ContentItem.created_at >= since,
+                                                     ContentItem.status != "archived")
+                           .order_by(ContentItem.created_at.desc()).limit(limit)).all()
+    if not rows:
+        return ""
+    lines, templates = [], {}
+    for it in rows:
+        hook = ((it.design or {}).get("video_scenes") or [""])[0].replace("*", "")
+        lines.append(f"- {it.headline}" + (f" | hook: {hook}" if hook else ""))
+        key = (it.design or {}).get("template_key")
+        if key:
+            templates[key] = templates.get(key, 0) + 1
+    used = ", ".join(f"{k}×{v}" for k, v in sorted(templates.items(), key=lambda kv: -kv[1]))
+    return ("<recent_posts>\n" + "\n".join(lines) + (f"\ntemplates used: {used}" if used else "")
+            + "\n</recent_posts>")
 
 
 def _rank_products(project: Project, brief: str):

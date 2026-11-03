@@ -610,8 +610,12 @@ function BrandBrain({ pid }) {
           <option value="top_right">أعلى اليمين</option><option value="top_left">أعلى اليسار</option><option value="bottom_right">أسفل اليمين</option><option value="bottom_left">أسفل اليسار</option></select></div>
         <div class="field" style="flex:0 0 180px"><label>الموقع (للبطاقة الختامية)</label><input dir="ltr" value=${brand.website || ""} onInput=${(e) => B("website", e.target.value)} placeholder="maeen.app" /></div>
         <div class="field" style="flex:0 0 200px"><label>العرض (اختياري)</label><input value=${brand.offer || ""} onInput=${(e) => B("offer", e.target.value)} placeholder="جرّب مجانًا 7 أيام" /></div>
-        <div class="field" style="flex:0 0 180px"><label>قالب الفيديو</label><select value=${brand.video_style || "modern"} onChange=${(e) => B("video_style", e.target.value)}>
-          <option value="modern">عصري (الافتراضي)</option><option value="calm">هادئ</option><option value="energetic">حماسي</option><option value="corporate">رسمي (خلفية فاتحة)</option></select></div>
+        <div class="field" style="flex:0 0 200px"><label>شكل الفيديو</label><select value=${brand.video_style || "auto"} onChange=${(e) => B("video_style", e.target.value)}>
+          <option value="auto">متنوّع فاتح (موصى به)</option><option value="clean">أبيض نظيف</option><option value="cream">كريمي دافئ</option>
+          <option value="tint">لون العلامة الفاتح</option><option value="sun">اللون الثانوي</option><option value="corporate">رسمي</option>
+          <option value="modern">داكن متدرّج (القديم)</option><option value="calm">داكن هادئ</option><option value="energetic">داكن حماسي</option></select></div>
+        <div class="field" style="flex:0 0 200px"><label>صوت الفيديو</label><select value=${brand.video_voice || "auto"} onChange=${(e) => B("video_voice", e.target.value)}>
+          <option value="auto">تعليق صوتي + موسيقى</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
       </div>
       <p><label>وصف النشاط</label><textarea value=${brand.description} onInput=${(e) => B("description", e.target.value)}></textarea></p>
       <p><label>الرسالة</label><input value=${brand.mission} onInput=${(e) => B("mission", e.target.value)} /></p>
@@ -773,7 +777,7 @@ function Studio() {
   const [footage, setFootage] = useState(true);
   const [colors, setColors] = useState({ primary_color: "#0F766E", secondary_color: "#F59E0B" });
   const [logo, setLogo] = useState(null);
-  const [style, setStyle] = useState("modern");
+  const [style, setStyle] = useState("auto");
   const [music, setMusic] = useState("auto");
   const [varyBg, setVaryBg] = useState(true);
   const [abTest, setAbTest] = useState(true);
@@ -930,7 +934,7 @@ function UgcBox({ opt, media, reload, pid }) {
   const [talk, setTalk] = useState(null);
   const [file, setFile] = useState(null);
   const remembered = (() => { try { return JSON.parse(localStorage.getItem("studio-end") || "{}"); } catch { return {}; } })();
-  const [o, setO] = useState({ notes: "", cta: "", brand_name: "", style: "modern", music: "auto", logo: "", end_url: remembered.url || "",
+  const [o, setO] = useState({ notes: "", cta: "", brand_name: "", style: "auto", music: "auto", logo: "", end_url: remembered.url || "",
     end_offer: remembered.offer || "", captions: true, jump_cuts: true, punch_zoom: true, smart_edit: true, aspect: "9:16", language: "ar",
     primary_color: "#0F766E", secondary_color: "#F59E0B" });
   const [busy, setBusy] = useState("");
