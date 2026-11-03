@@ -79,6 +79,7 @@ FIRST_RUN=0
 [[ -f "$APP_DIR/backend/pyproject.toml" ]] || FIRST_RUN=1
 if [[ $FIRST_RUN -eq 0 ]] && systemctl is-active --quiet "$SERVICE"; then
   say "Stopping the running service for the update"
+  systemctl stop "$SERVICE-worker" 2>/dev/null || true   # workers first: no job is cut mid-write by the web stop
   systemctl stop "$SERVICE"
   if [[ -x "$APP_DIR/deploy/backup.sh" ]]; then "$APP_DIR/deploy/backup.sh" pre-update || warn "pre-update backup failed"; fi
 fi
@@ -165,10 +166,40 @@ User=$APP_USER
 WorkingDirectory=$APP_DIR/backend
 Environment=FFMPEG_BINARY=/usr/bin/ffmpeg
 Environment=PYTHONUNBUFFERED=1
+# the background workers run in their own service (below); this one only serves the website and the API
+Environment=WORKER_ENABLED=false
+Environment=WORKERS_EXTERNAL=true
 ExecStart=$APP_DIR/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port $PORT --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Background workers (designs, publishing, results, campaigns, autopilot, studio videos) in their own process:
+# a heavy render never slows the website, and a crash or memory spike in one never takes the other down.
+cat > /etc/systemd/system/$SERVICE-worker.service <<EOF
+[Unit]
+Description=Marketing OS background workers
+After=network-online.target $SERVICE.service
+Wants=network-online.target
+
+[Service]
+User=$APP_USER
+WorkingDirectory=$APP_DIR/backend
+Environment=FFMPEG_BINARY=/usr/bin/ffmpeg
+Environment=PYTHONUNBUFFERED=1
+Environment=WORKER_ENABLED=true
+ExecStart=$APP_DIR/backend/.venv/bin/python -m app.worker
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+MemoryMax=8G
 NoNewPrivileges=true
 ProtectSystem=full
 PrivateTmp=true
@@ -240,6 +271,11 @@ EOF
 say "9/9 Start"
 systemctl daemon-reload
 systemctl enable --now $SERVICE >/dev/null
+systemctl restart $SERVICE >/dev/null   # pick up a changed unit (web + workers split) on an update
+# the web service migrates the database at start-up; start the workers once it answers
+for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break; sleep 2; done
+systemctl enable $SERVICE-worker >/dev/null
+systemctl restart $SERVICE-worker
 systemctl enable --now $SERVICE-backup.timer >/dev/null
 systemctl reload caddy 2>/dev/null || systemctl restart caddy
 
@@ -259,7 +295,7 @@ if [[ -n "$GENERATED_PASSWORD" ]]; then
 else
   echo " Login password: the APP_PASSWORD from your .env"
 fi
-echo " Logs:     sudo journalctl -u $SERVICE -f"
+echo " Logs:     sudo journalctl -u $SERVICE -f   (workers: -u $SERVICE-worker)"
 echo " Restart:  sudo systemctl restart $SERVICE"
 echo " Backups:  $BACKUP_DIR (daily 03:30)"
 echo " HTTPS certificate: issued automatically on the first visit (needs ports 80/443 open in Oracle)."
