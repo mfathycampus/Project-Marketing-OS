@@ -83,3 +83,4 @@ input[type=color]{padding:2px;height:40px;width:56px}
 .tbl th{color:var(--muted);font-weight:600}.tbl tr.off{opacity:.55}.tbl tr.warnrow td{color:var(--warn)}.tbl select{width:auto}
 header button{padding:4px 10px}
 @media (max-width:640px){.tbl{font-size:12px}.tbl td,.tbl th{padding:5px}}
+.role-note{background:var(--card);border:1px dashed var(--line);border-inline-start:4px solid var(--brand);border-radius:10px;padding:8px 12px;font-size:14px;color:var(--muted);margin:0 0 12px}

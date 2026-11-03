@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Marketing OS backup: a consistent copy of the database every day (kept 14 days), the settings, and
-# the media/designs/videos folder once a week (kept 2 weeks).
+# the media/designs/videos folder once a week on Sunday night (kept 2 weeks).
+# "pre-update" (run while the site is stopped for an update) copies only the database and settings, so an
+# update never keeps the site down for long: code updates do not touch the media files.
 #
 # Off-site copy (strongly recommended — a copy on the same server is lost with the server):
 #   /etc/marketing-os/backup.env may set
@@ -49,8 +51,8 @@ if [[ -f "$APP_DIR/.env" ]]; then
   made+=("$BACKUP_DIR/env/env-$STAMP")
 fi
 
-# media, designs and videos: weekly (Sunday) and before every update
-if [[ "$KIND" == "pre-update" || "$(date +%u)" == "7" ]] && [[ -d "$STORAGE" ]]; then
+# media, designs and videos: weekly (Sunday night), never during an update
+if [[ "$KIND" == "daily" && "$(date +%u)" == "7" ]] && [[ -d "$STORAGE" ]]; then
   tar -czf "$BACKUP_DIR/storage/storage-$KIND-$STAMP.tar.gz" -C "$APP_DIR/backend/var" storage
   made+=("$BACKUP_DIR/storage/storage-$KIND-$STAMP.tar.gz")
 fi
@@ -72,8 +74,16 @@ if [[ -n "$OFFSITE_REMOTE" ]]; then
         --symmetric --cipher-algo AES256 -o "$tmp/$sub/$(basename "$f").gpg" "$f"
   done
   rm -f "$pass"
-  rclone copy "$tmp" "$OFFSITE_REMOTE" --exclude pass --retries 5 --low-level-retries 10 --quiet
-  rclone delete "$OFFSITE_REMOTE" --min-age "${OFFSITE_KEEP_DAYS}d" --quiet || true
+  # bounded: a slow or rate-limited remote (Google Drive "quota exceeded") must never hang a backup or an update
+  limit=$([[ "$KIND" == "pre-update" ]] && echo 120 || echo 1800)
+  if ! timeout "$limit" rclone copy "$tmp" "$OFFSITE_REMOTE" --exclude pass --retries 2 --low-level-retries 3 \
+       --timeout 60s --contimeout 15s --quiet; then
+    echo "WARNING: the off-site upload failed or took longer than ${limit}s; the local copy is fine" >&2
+    ping_hc /fail
+    echo "backup ($KIND) done locally: $BACKUP_DIR"
+    exit 0
+  fi
+  timeout 300 rclone delete "$OFFSITE_REMOTE" --min-age "${OFFSITE_KEEP_DAYS}d" --quiet || true
   echo "off-site copy uploaded to $OFFSITE_REMOTE (${#made[@]} files, encrypted)"
 else
   echo "WARNING: no off-site copy (OFFSITE_REMOTE not set in $BACKUP_ENV) — the backups live on this server only" >&2

@@ -45,8 +45,8 @@ export function Autopilot({ pid, ui }) {
         </div>
       </div>
       <div class="actions">
-        ${s.enabled && html`<button disabled=${!!busy} onClick=${run}>${busy === "run" ? html`<${Busy} text="يفحص..." />` : "↻ افحص الآن"}</button>`}
-        <button onClick=${() => setShowSettings(!showSettings)}>⚙ الإعدادات</button>
+        ${s.enabled && canApprove && html`<button disabled=${!!busy} onClick=${run}>${busy === "run" ? html`<${Busy} text="يفحص..." />` : "↻ افحص الآن"}</button>`}
+        ${canApprove && html`<button onClick=${() => setShowSettings(!showSettings)}>⚙ الإعدادات</button>`}
       </div>
     </div>
     ${showSettings && html`<${Settings} s=${s} busy=${busy === "save"} onSave=${save} PLATFORMS=${PLATFORMS} />`}
