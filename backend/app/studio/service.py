@@ -11,10 +11,8 @@ import os
 import shutil
 import subprocess
 import tempfile
-import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
@@ -233,9 +231,8 @@ class UgcSpec(BaseModel):
 class Studio:
     def __init__(self, storage: LocalStorage | None = None):
         self.storage = storage or LocalStorage()
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio")
-        self._active: set[str] = set()
-        self._lock = threading.Lock()
+        # the queue is the meta.json files themselves (status "queued"): it survives restarts, and the
+        # StudioWorker (in the worker process) renders them one at a time
 
     # ---------- storage ----------
     def _dir(self, vid: str) -> Path:
@@ -263,9 +260,6 @@ class Studio:
             meta = json.loads((self._dir(vid) / "meta.json").read_text(encoding="utf-8"))
         except OSError as exc:
             raise LookupError("video not found") from exc
-        if meta["status"] in ("queued", "rendering") and vid not in self._active:  # server restarted mid-render
-            meta.update(status="failed", error="توقف الإنشاء لأن الخادم أُعيد تشغيله. أعد المحاولة")
-            self._save(meta)
         return meta
 
     def list(self) -> list[dict]:
@@ -279,9 +273,8 @@ class Studio:
         return sorted(out, key=lambda m: m["created_at"], reverse=True)
 
     def delete(self, vid: str) -> None:
-        if vid in self._active:
+        if self.get(vid)["status"] == "rendering":
             raise StudioError("لا يمكن حذف فيديو أثناء إنشائه")
-        self.get(vid)
         shutil.rmtree(self._dir(vid), ignore_errors=True)
 
     def master(self, vid: str) -> Path:
@@ -317,11 +310,7 @@ class Studio:
                     "error": None, "created_at": time.time() + k * 0.001, "group": group, "variant": label,
                     "spec": v_spec | {"scenes": v_scenes, "hooks": []}, "width": None, "height": None, "duration_ms": None}
             self._save(meta)
-            with self._lock:
-                self._active.add(vid)
-            if run_async:
-                self._pool.submit(self._render, vid)
-            else:
+            if not run_async:
                 self._render(vid)
             first = first or vid
         return self.get(first)
@@ -361,9 +350,40 @@ class Studio:
             log.exception("studio render %s failed", vid)
             meta.update(status="failed", error=str(exc)[:500])
         finally:
-            with self._lock:
-                self._active.discard(vid)
             self._save(meta)
+
+    # ---------- the queue (drained by app.studio.worker.StudioWorker) ----------
+    def next_queued(self) -> dict | None:
+        queued = [m for m in self.list() if m["status"] == "queued"]
+        return min(queued, key=lambda m: m["created_at"]) if queued else None
+
+    def run(self, meta: dict) -> None:
+        if meta.get("kind") == "ugc":
+            llm = None
+            if (meta.get("spec") or {}).get("smart_edit", True):
+                try:
+                    from app.ai.provider import get_provider
+                    llm = get_provider()
+                except Exception:  # noqa: BLE001 - no AI key: the edit runs without Claude's plan
+                    log.warning("no LLM for the smart edit of %s", meta["id"])
+            self._render_ugc(meta["id"], llm)
+        else:
+            self._render(meta["id"])
+
+    def recover(self) -> int:
+        """Videos left "rendering" by a crash or restart go back to the queue (once; then they fail)."""
+        n = 0
+        for meta in self.list():
+            if meta["status"] != "rendering":
+                continue
+            meta["attempts"] = meta.get("attempts", 0) + 1
+            if meta["attempts"] >= 2:
+                meta.update(status="failed", error="توقف الإنشاء مرتين بسبب إعادة تشغيل الخادم. أعد المحاولة")
+            else:
+                meta.update(status="queued", progress=0.0)
+            self._save(meta)
+            n += 1
+        return n
 
     def create_ugc(self, spec: UgcSpec, filename: str, fileobj, llm: LLMProvider | None = None,
                    run_async: bool = True) -> dict:
@@ -390,11 +410,7 @@ class Studio:
                 "source": src.name, "spec": spec.model_dump(), "plan": None, "width": None, "height": None,
                 "duration_ms": None}
         self._save(meta)
-        with self._lock:
-            self._active.add(vid)
-        if run_async:
-            self._pool.submit(self._render_ugc, vid, llm)
-        else:
+        if not run_async:
             self._render_ugc(vid, llm)
         return self.get(vid)
 
@@ -464,8 +480,6 @@ class Studio:
             log.exception("ugc render %s failed", vid)
             meta.update(status="failed", error=str(exc)[:500])
         finally:
-            with self._lock:
-                self._active.discard(vid)
             self._save(meta)
 
     # ---------- results (the learning loop) ----------
