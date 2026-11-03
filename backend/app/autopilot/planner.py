@@ -84,7 +84,8 @@ def coverage(session: Session, project: Project, cfg: AutopilotSettings, today: 
                                 "platforms": [i.platform, *[v.platform for v in i.variants]],
                                 "template_key": (i.design or {}).get("template_key"),
                                 "time": i.planned_time, "publications": pubs.get(i.id, []),
-                                "rendered_at": (i.design or {}).get("rendered_at")} for i in its]})
+                                "rendered_at": (i.design or {}).get("rendered_at"),
+                                "qa": (i.design or {}).get("qa")} for i in its]})
     return rows
 
 

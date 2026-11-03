@@ -1,0 +1,44 @@
+{
+  "brands": {
+    "moeen": {
+      "brand": {"name": "معين", "description": "منصة سعودية لإدارة المدارس الأهلية: الحضور والرسوم والتواصل مع أولياء الأمور في تطبيق واحد",
+                "tone": "مهنية ودودة وواضحة", "language": "ar", "dialect": "msa", "website": "moeen.app",
+                "offer": "جرّب 14 يومًا بلا التزام", "primary_color": "#1D4ED8", "secondary_color": "#F59E0B"},
+      "audience": {"demographics": "مدراء وملاك المدارس الأهلية في السعودية", "pain_points": ["تأخر تحصيل الرسوم", "ضياع رسائل أولياء الأمور", "الحضور الورقي"],
+                   "goals": ["توفير وقت الإدارة", "رضا أولياء الأمور"], "interests": ["التحول الرقمي", "التعليم"]},
+      "products": [{"name": "معين للمدارس", "description": "نظام إدارة مدرسية سحابي", "price": "من 900 ريال شهريًا",
+                    "features": ["تحصيل الرسوم إلكترونيًا", "تطبيق لأولياء الأمور", "حضور بالبصمة", "تقارير فورية"]}],
+      "rules": [{"kind": "forbidden_word", "text": "مجاني"}, {"kind": "forbidden_word", "text": "الأفضل في العالم"},
+                {"kind": "must_do", "text": "اذكر أن البيانات محفوظة داخل السعودية عند الحديث عن الأمان"}]
+    },
+    "restaurant": {
+      "brand": {"name": "مطعم المذاق", "description": "مطعم عائلي في الرياض للمشويات والأطباق الشعبية مع توصيل",
+                "tone": "ودية ودافئة", "language": "ar", "dialect": "khaleeji", "website": "almathaq.sa",
+                "primary_color": "#B91C1C", "secondary_color": "#FACC15"},
+      "audience": {"demographics": "عائلات الرياض 25-45", "pain_points": ["تأخر التوصيل", "وجبات غير مشبعة"],
+                   "goals": ["وجبة عائلية سهلة", "سعر مناسب"], "interests": ["المشويات", "العزائم"]},
+      "products": [{"name": "صحن العائلة", "description": "مشويات مشكلة مع أرز وسلطات لـ 5 أشخاص", "price": "149 ريال",
+                    "features": ["يكفي 5", "توصيل خلال 45 دقيقة"]},
+                   {"name": "وجبة الغداء", "description": "طبق يومي مع مشروب", "price": "35 ريال", "features": []}],
+      "rules": [{"kind": "forbidden_word", "text": "مجاني"}, {"kind": "must_not", "text": "لا تذكر الكحول أو المنافسين بالاسم"}]
+    }
+  },
+  "briefs": [
+    {"id": "moeen-awareness", "brand": "moeen", "objective": "awareness", "post_count": 5, "platforms": ["instagram", "linkedin"], "brief": "تعريف مدراء المدارس بمعين قبل بداية الفصل الدراسي"},
+    {"id": "moeen-leads", "brand": "moeen", "objective": "leads", "post_count": 5, "platforms": ["linkedin", "facebook"], "brief": "طلب عرض توضيحي لمدارس الرياض وجدة"},
+    {"id": "moeen-fees", "brand": "moeen", "objective": "leads", "post_count": 4, "platforms": ["instagram", "facebook"], "brief": "مشكلة تأخر تحصيل الرسوم وكيف يحلها معين"},
+    {"id": "moeen-parents", "brand": "moeen", "objective": "engagement", "post_count": 4, "platforms": ["instagram"], "brief": "تجربة ولي الأمر مع تطبيق معين: الإشعارات والرسائل"},
+    {"id": "moeen-trial", "brand": "moeen", "objective": "conversions", "post_count": 3, "platforms": ["instagram", "x"], "brief": "عرض التجربة 14 يومًا لنهاية الشهر"},
+    {"id": "moeen-security", "brand": "moeen", "objective": "awareness", "post_count": 3, "platforms": ["linkedin"], "brief": "أمان البيانات والخصوصية في معين"},
+    {"id": "moeen-attendance", "brand": "moeen", "objective": "engagement", "post_count": 4, "platforms": ["instagram", "tiktok"], "brief": "الحضور بالبصمة بدل الكشوف الورقية", "video_count": 1},
+    {"id": "moeen-reports", "brand": "moeen", "objective": "awareness", "post_count": 3, "platforms": ["linkedin", "x"], "brief": "التقارير الفورية لمالك المدرسة"},
+    {"id": "moeen-steps", "brand": "moeen", "objective": "leads", "post_count": 3, "platforms": ["instagram"], "brief": "خطوات بدء استخدام معين في 3 أيام"},
+    {"id": "moeen-backtoschool", "brand": "moeen", "objective": "conversions", "post_count": 6, "platforms": ["instagram", "facebook", "linkedin"], "brief": "حملة العودة للمدارس"},
+    {"id": "rest-weekend", "brand": "restaurant", "objective": "increase_orders", "post_count": 4, "platforms": ["instagram", "tiktok"], "brief": "عرض نهاية الأسبوع على صحن العائلة"},
+    {"id": "rest-lunch", "brand": "restaurant", "objective": "increase_orders", "post_count": 5, "platforms": ["instagram", "facebook"], "brief": "وجبة الغداء اليومية للموظفين"},
+    {"id": "rest-ramadan", "brand": "restaurant", "objective": "awareness", "post_count": 5, "platforms": ["instagram", "x"], "brief": "قائمة إفطار رمضان للعائلات"},
+    {"id": "rest-delivery", "brand": "restaurant", "objective": "increase_orders", "post_count": 3, "platforms": ["instagram"], "brief": "توصيل خلال 45 دقيقة أو أقل"},
+    {"id": "rest-reviews", "brand": "restaurant", "objective": "engagement", "post_count": 3, "platforms": ["instagram", "facebook"], "brief": "قصص زبائن وصور الأطباق", "video_count": 1},
+    {"id": "rest-opening", "brand": "restaurant", "objective": "awareness", "post_count": 4, "platforms": ["instagram", "tiktok", "x"], "brief": "افتتاح فرع جديد شمال الرياض"}
+  ]
+}

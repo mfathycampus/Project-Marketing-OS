@@ -47,6 +47,35 @@ def _mix(c1: str, c2: str, k: float) -> str:
     return "#" + "".join(f"{round(x + (y - x) * k):02x}" for x, y in zip(a, b))
 
 
+def luminance(c: str) -> float:
+    """WCAG relative luminance of #rrggbb."""
+    out = []
+    for i in (1, 3, 5):
+        v = int(c[i:i + 2], 16) / 255
+        out.append(v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def ink_on(bg: str, light: str = "#ffffff", dark: str = "#1a1a1a") -> str:
+    """The text color (light or dark) that reads best on `bg`."""
+    return light if contrast(light, bg) >= contrast(dark, bg) else dark
+
+
+def readable(c: str, on: str, target: float = 4.5) -> str:
+    """`c` darkened (or lightened) step by step until it reaches `target` contrast on `on` — keeps the brand hue."""
+    toward = "#000000" if luminance(on) > 0.3 else "#ffffff"
+    k, out = 0.0, c
+    while contrast(out, on) < target and k < 1:
+        k = round(k + 0.08, 2)
+        out = _mix(c, toward, min(k, 1))
+    return out
+
+
 CSS = """
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:var(--W);height:var(--H);overflow:hidden}
@@ -62,6 +91,7 @@ body{font-family:"Tajawal","Noto Sans Arabic",sans-serif;color:var(--fg);backgro
  background-size:calc(var(--u)*34) calc(var(--u)*34);
  -webkit-mask-image:linear-gradient(160deg,#000 0%,transparent 55%)}
 .page{position:relative;z-index:1;width:100%;height:100%;padding:calc(var(--u)*var(--pad));display:flex;
+ padding-top:max(calc(var(--u)*var(--pad)),var(--safe-top,0px));padding-bottom:max(calc(var(--u)*var(--pad)),var(--safe-bottom,0px));
  flex-direction:column;gap:calc(var(--u)*28*var(--k))}
 .head{display:flex;align-items:center;justify-content:space-between;gap:calc(var(--u)*20);flex:none;min-height:calc(var(--u)*64)}
 .logo{height:calc(var(--u)*72);max-width:calc(var(--u)*260);object-fit:contain;display:block}
@@ -132,11 +162,14 @@ h1 .hl{color:var(--hl);background:linear-gradient(transparent 62%,var(--hl-bg) 6
 
 FIT_JS = """
 <script>
-(function(){
+window.__fit=(function(){
   var r=document.documentElement, k=1, H=window.innerHeight;
   function over(){
     var p=document.querySelector('.page');
     if(p.scrollHeight>H+1) return true;
+    var b=document.querySelector('.body'); if(b && b.scrollHeight>b.clientHeight+14) return true;
+    var f=document.querySelector('.foot'), tx=document.querySelector('.text');  // text running under the CTA
+    if(f && tx && tx.getBoundingClientRect().bottom>f.getBoundingClientRect().top+2) return true;
     var els=document.querySelectorAll('.text,.cards,.steps,.foot,.head');
     for(var i=0;i<els.length;i++){ if(els[i].scrollWidth>els[i].clientWidth+2) return true; }
     var t=document.querySelector('.text'); if(t && t.scrollHeight>t.clientHeight+14) return true;  // the tilted price badge pokes out a few px
@@ -150,7 +183,46 @@ FIT_JS = """
     var dw=Math.min(bw, bh*ar), dh=dw/ar;
     d.style.width=dw+'px'; d.style.height=dh+'px';
   }
-})();
+});
+</script>
+"""
+
+
+# Instagram / TikTok / Facebook stories draw the profile bar over the top ~12% and the reply box / caption over the
+# bottom ~18% of a 9:16 frame: no text or logo may sit there.
+SAFE_TOP, SAFE_BOTTOM = 0.12, 0.18
+
+# Run after FIT_JS: what a reviewer would catch by eye, measured. Read back by the renderer as window.__qa.
+QA_JS = """
+<script>
+window.__qaRun=(function(){
+  var W=window.innerWidth, H=window.innerHeight, issues=[];
+  var k=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k'))||1;
+  var p=document.querySelector('.page');
+  if(p && p.scrollHeight>H+1) issues.push({code:'text_overflow', severity:'error'});
+  var b=document.querySelector('.body'), f=document.querySelector('.foot');
+  if(b && b.scrollHeight>b.clientHeight+14) issues.push({code:'text_overflow', severity:'error'});
+  if(b && f){ var tb=document.querySelector('.text'); if(tb && tb.getBoundingClientRect().bottom>f.getBoundingClientRect().top+2)
+    issues.push({code:'text_overlap', severity:'error'}); }
+  var els=document.querySelectorAll('.head,.text,.cards,.steps,.foot,.cta,h1,.desc');
+  var outside=false, unsafe=false, top=parseFloat(SAFE_T)*H, bottom=H-parseFloat(SAFE_B)*H;
+  for(var i=0;i<els.length;i++){
+    var r=els[i].getBoundingClientRect(); if(!r.width||!r.height) continue;
+    if(els[i].scrollWidth>els[i].clientWidth+2 && els[i].tagName!=='H1') outside=true;
+    if(r.left<-1||r.top<-1||r.right>W+1||r.bottom>H+1) outside=true;
+    if(SAFE_ON && (r.top<top-1||r.bottom>bottom+1)) unsafe=true;
+  }
+  if(outside) issues.push({code:'text_outside', severity:'error'});
+  if(unsafe) issues.push({code:'unsafe_zone', severity:'warning'});
+  if(k<=0.5) issues.push({code:'text_overflow', severity:'error'});
+  else if(k<0.7) issues.push({code:'text_shrunk', severity:'warning', value:Math.round(k*100)});
+  var t=document.querySelector('h1'); if(t){ var fs=parseFloat(getComputedStyle(t).fontSize);
+    if(fs<Math.min(W,H)*0.035) issues.push({code:'headline_small', severity:'warning', value:Math.round(fs)}); }
+  window.__qa={k:k, issues:issues};
+});
+// measure only once the embedded fonts are in: a fallback font has other widths and would fool both steps
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(function(){
+  window.__fit(); window.__qaRun(); window.__done=true; });
 </script>
 """
 
@@ -166,29 +238,34 @@ def layout_for(w: int, h: int, has_media: bool) -> str:
 def _theme(key: str, primary: str, secondary: str) -> dict:
     dark = "#0b1f1d"
     if key in DARK_TEMPLATES:
+        # white text sits on the whole gradient: a light brand color (yellow, sky blue) is deepened until it reads
+        primary = readable(primary, "#ffffff", 4.5)
         deep = _mix(primary, "#000000", .62)
+        cta_fg = ink_on(secondary)
         return {
             "bg": f"linear-gradient(155deg,{primary} 0%,{_mix(primary, dark, .55)} 48%,{deep} 100%)",
             "fg": "#ffffff", "muted": "rgba(255,255,255,.82)", "glow1": "rgba(255,255,255,.16)",
             "glow2": f"{secondary}55", "dots": ".18", "dotc": "rgba(255,255,255,.9)",
             "chip-bg": "rgba(255,255,255,.12)", "chip-fg": "#fff", "chip-line": "rgba(255,255,255,.22)",
-            "accent-text": "#fff", "hl": secondary, "hl-bg": "transparent",
+            "accent-text": "#fff", "hl": readable(secondary, primary, 3.0), "hl-bg": "transparent",
             "step-bg": "rgba(255,255,255,.10)", "step-line": "rgba(255,255,255,.18)",
-            "cta-bg": secondary, "cta-fg": "#1a1a1a", "cta-shadow": "rgba(0,0,0,.30)",
-            "cta-arr-bg": "#1a1a1a", "cta-arr-fg": secondary,
+            "cta-bg": secondary, "cta-fg": cta_fg, "cta-shadow": "rgba(0,0,0,.30)",
+            "cta-arr-bg": cta_fg, "cta-arr-fg": secondary,
             "before-bg": "rgba(255,255,255,.08)", "before-fg": "rgba(255,255,255,.88)",
             "before-line": "rgba(255,255,255,.18)", "before-ic": "rgba(255,255,255,.14)",
             "after-shadow": "rgba(0,0,0,.3)", "dark": True,
         }
     paper = "#f7f4ee" if key == "quote_square" else "#f5f7f6"
+    ink = readable(primary, paper, 4.5)  # brand-colored text on the light paper
+    cta_fg = ink_on(primary)
     return {
         "bg": f"linear-gradient(170deg,#ffffff 0%,{paper} 60%,{_mix(paper, primary, .10)} 100%)",
         "fg": "#14211f", "muted": "#56645f", "glow1": f"{primary}22", "glow2": f"{secondary}2e",
         "dots": ".35", "dotc": f"{primary}55",
-        "chip-bg": f"{primary}14", "chip-fg": primary, "chip-line": f"{primary}2e",
-        "accent-text": primary, "hl": primary, "hl-bg": f"{secondary}55",
+        "chip-bg": f"{primary}14", "chip-fg": ink, "chip-line": f"{primary}2e",
+        "accent-text": ink, "hl": ink, "hl-bg": f"{secondary}55",
         "step-bg": "#ffffff", "step-line": f"{primary}22",
-        "cta-bg": primary, "cta-fg": "#ffffff", "cta-shadow": f"{primary}55",
+        "cta-bg": primary, "cta-fg": cta_fg, "cta-shadow": f"{primary}55",
         "cta-arr-bg": secondary, "cta-arr-fg": "#1a1a1a",
         "before-bg": "#ffffff", "before-fg": "#4e5d58", "before-line": "#dfe5e2", "before-ic": "#eef1ef",
         "after-shadow": f"{primary}44", "dark": False,
@@ -275,9 +352,17 @@ def build_html(req, w: int, h: int) -> str:
     root = (f"--W:{w}px;--H:{h}px;--u:{u:.5f}px;--k:1;--pad:{pad};--h1:{h1};--p:{p};--card:{card};--ctaf:{ctaf};"
             f"--primary:{primary};--secondary:{secondary};--dev-ar:{dev_ar};"
             f"--focus:{focus[0] * 100:.1f}% {focus[1] * 100:.1f}%;{style_vars}")
+    if h >= w * 1.7:  # 9:16 story / reel: the platform's own bars cover the top and bottom
+        root += f";--safe-top:{round(h * SAFE_TOP)}px;--safe-bottom:{round(h * SAFE_BOTTOM)}px"
     from app.designs.html_renderer import font_face_css
 
     return (f'<!doctype html><html dir="{"rtl" if req.rtl else "ltr"}" lang="ar" style="{root}"><head><meta charset="utf-8">'
             f"<style>{font_face_css()}{CSS}</style></head>"
             f'<body class="t-{key} layout-{layout}"><div class="bg"><div class="g1"></div><div class="g2"></div><div class="dots"></div></div>'
-            f'<div class="page">{head}{body}{foot}</div>{FIT_JS}</body></html>')
+            f'<div class="page">{head}{body}{foot}</div>{FIT_JS}{_qa_js(w, h)}</body></html>')
+
+
+def _qa_js(w: int, h: int) -> str:
+    story = h >= w * 1.7
+    return (QA_JS.replace("SAFE_T", str(SAFE_TOP)).replace("SAFE_B", str(SAFE_BOTTOM))
+            .replace("SAFE_ON", "true" if story else "false"))

@@ -312,8 +312,20 @@ def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depe
             k: ([x.strip()[:160] for x in (v or [])] if k in ("video_media", "video_stats", "video_compare")  # positional: keep empty slots
                 else [x.strip()[:90] for x in (v or []) if x.strip()])
             for k, v in design_keys.items()}}
+    if {"headline", "caption", "cta"} & set(changes):  # re-check the copy at once; layout is re-measured on re-render
+        from app.content.quality import check_item
+        item.design = {**(item.design or {}), "qa": check_item(session, item)}
     session.commit()
     return item
+
+
+@router.get("/projects/{project_id}/campaigns/{campaign_id}/quality")
+def campaign_quality(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session)):
+    c = session.get(Campaign, campaign_id)
+    if c is None or c.project_id != project_id:
+        raise HTTPException(404, "campaign not found")
+    from app.content.quality import campaign_report
+    return campaign_report(session, campaign_id)
 
 
 @router.get("/content-items/{item_id}/history")

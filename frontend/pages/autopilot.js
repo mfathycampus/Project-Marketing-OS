@@ -3,6 +3,7 @@
 import { h } from "preact";
 import { useState, useEffect } from "preact/hooks";
 import htm from "htm";
+import { Quality } from "./quality.js";
 
 const html = htm.bind(h);
 const LOC = "ar-SA-u-ca-gregory-nu-latn";
@@ -75,6 +76,7 @@ export function Autopilot({ pid, ui }) {
         <p>${it.caption}</p>
         <p class="muted" style="max-height:none">${arDate(it.date)} · ${it.time || ""} · ${TPL[it.template_key] || ""}</p>
         <div class="actions" style="margin-bottom:8px">${it.platforms.map((p) => html`<span class="badge">${PLATFORMS[p] || p}</span>`)}</div>
+        <${Quality} qa=${it.qa} />
         <${Preflight} id=${it.id} useFetch=${useFetch} PLATFORMS=${PLATFORMS} />
         <div class="actions">
           ${canApprove ? html`<button class="primary" disabled=${!!busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد وجدولة</button>

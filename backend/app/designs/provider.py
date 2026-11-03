@@ -31,6 +31,7 @@ class DesignResult:
     height: int
     external_job_id: str | None = None
     external_url: str | None = None
+    qa: dict | None = None  # measured layout checks (HTML renderer only): {"issues": [{code, severity, value?}]}
 
 
 class DesignProvider(Protocol):
