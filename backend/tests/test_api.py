@@ -40,7 +40,8 @@ def test_project_lifecycle(client):
     assert client.patch(f"/api/v1/projects/{pid}", json={"name": "X"}).json()["name"] == "X"
     assert client.post(f"/api/v1/projects/{pid}/archive").json()["status"] == "archived"
     assert client.get("/api/v1/projects").json() == []
-    assert client.delete(f"/api/v1/projects/{pid}").status_code == 204
+    assert client.delete(f"/api/v1/projects/{pid}").status_code == 422  # the name must be typed to confirm
+    assert client.request("DELETE", f"/api/v1/projects/{pid}", json={"confirm_name": "X"}).status_code == 204
     assert client.get(f"/api/v1/projects/{pid}").status_code == 404
 
 

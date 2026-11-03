@@ -93,3 +93,4 @@ button.linkish{border:0;background:none;color:var(--brand);padding:0;font-size:1
 .light.ok{background:var(--ok)}.light.warn{background:var(--warn)}.light.bad{background:var(--bad)}b.bad{color:var(--bad)}
 .tbl tr.clickable{cursor:pointer}.tbl tr.clickable:hover{background:var(--bg)}.tbl td.msg{max-width:420px;overflow:hidden;text-overflow:ellipsis}
 pre.trace{direction:ltr;text-align:left;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;max-height:50vh;overflow:auto;white-space:pre-wrap}
+.project-admin{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}.card.archived{opacity:.85;border-style:dashed}button.primary-danger{background:var(--bad);color:#fff;border-color:var(--bad)}
