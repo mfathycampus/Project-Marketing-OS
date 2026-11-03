@@ -3,6 +3,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -61,18 +62,45 @@ def update_project(project_id: uuid.UUID, body: s.ProjectPatch, session: Session
     return p
 
 
-@router.post("/projects/{project_id}/archive", response_model=s.ProjectOut)
+@router.post("/projects/{project_id}/archive")
 def archive_project(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    """Pause the project: hidden, autopilot stops, future scheduled posts are cancelled. Can be restored."""
+    from app import projects
+
+    return projects.archive(session, _project(session, project_id))
+
+
+@router.post("/projects/{project_id}/restore")
+def restore_project(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    from app import projects
+
+    return projects.restore(session, _project(session, project_id))
+
+
+@router.get("/projects/{project_id}/delete-summary")
+def project_delete_summary(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    from app import projects
+
     p = _project(session, project_id)
-    p.status = "archived"
-    session.commit()
-    return p
+    return {"name": p.name, **projects.summary(session, p.id)}
+
+
+class DeleteProjectIn(BaseModel):
+    confirm_name: str = ""
 
 
 @router.delete("/projects/{project_id}", status_code=204)
-def delete_project(project_id: uuid.UUID, session: Session = Depends(get_session)):
-    session.delete(_project(session, project_id))
-    session.commit()
+def delete_project(project_id: uuid.UUID, body: DeleteProjectIn | None = None, session: Session = Depends(get_session)):
+    """Permanent: the project and everything it owns (database and files). The name must be typed to confirm."""
+    from app import projects
+
+    p = _project(session, project_id)
+    if body is None or body.confirm_name.strip() != p.name.strip():
+        raise HTTPException(422, "اكتب اسم المشروع كما هو لتأكيد الحذف النهائي")
+    try:
+        projects.delete_everything(session, p)
+    except projects.ProjectError as exc:
+        raise HTTPException(409, str(exc)) from exc
     return Response(status_code=204)
 
 

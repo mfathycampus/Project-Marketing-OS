@@ -86,3 +86,4 @@ header button{padding:4px 10px}
 .role-note{background:var(--card);border:1px dashed var(--line);border-inline-start:4px solid var(--brand);border-radius:10px;padding:8px 12px;font-size:14px;color:var(--muted);margin:0 0 12px}
 .check{margin:0 0 8px}.check p{margin:2px 0;font-size:13px;max-height:none}.check .bad,.check.bad{color:var(--bad)}.check .warn{color:var(--warn)}.check.ok{color:var(--ok);font-size:13px;margin:0 0 8px}
 button.linkish{border:0;background:none;color:var(--brand);padding:0;font-size:13px}.ap-item.unsched{border-color:var(--warn);color:var(--warn)}
+.project-admin{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}.card.archived{opacity:.85;border-style:dashed}button.primary-danger{background:var(--bad);color:#fff;border-color:var(--bad)}
