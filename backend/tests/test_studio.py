@@ -113,8 +113,8 @@ def studio(client, tmp_path, monkeypatch):
     from app.main import app
 
     s = st.Studio(LocalStorage(str(tmp_path)))
-    s._pool.submit = lambda fn, *a: fn(*a)  # render inline so the test sees the result
     app.dependency_overrides[st.get_studio] = lambda: s
+    monkeypatch.setattr(st, "get_studio", lambda: s)  # the studio worker uses the same one
     return s
 
 
@@ -126,7 +126,9 @@ def test_studio_api_renders_and_exports_formats(client, studio, fake_llm):
     assert "16:9" in opts["aspects"] and set(opts["formats"]) == {"mp4", "webm", "mov", "gif", "mp3", "srt"}
 
     r = client.post("/api/v1/studio/videos", json={**script, "aspect": "16:9", "voice": ""})
-    assert r.status_code == 201
+    assert r.status_code == 201 and r.json()["status"] == "queued"  # the request only queues it
+    from app.studio.worker import StudioWorker
+    assert StudioWorker().process_one() is True and StudioWorker().process_one() is False
     v = client.get(f"/api/v1/studio/videos/{r.json()['id']}").json()
     assert v["status"] == "ready" and (v["width"], v["height"]) == (1920, 1080)
     assert [x["id"] for x in client.get("/api/v1/studio/videos").json()] == [v["id"]]
@@ -159,5 +161,24 @@ def test_studio_validates_input_and_reports_render_failure(client, studio, monke
 
     monkeypatch.setattr(renderer.VideoRenderer, "render", boom)
     v = client.post("/api/v1/studio/videos", json={"scenes": ["أ"], "voice": ""}).json()
+    from app.studio.worker import StudioWorker
+    StudioWorker().process_one()
+    v = client.get(f"/api/v1/studio/videos/{v['id']}").json()
     assert v["status"] == "failed" and "فشل الترميز" in v["error"]
     assert client.get(f"/api/v1/studio/videos/{v['id']}/export?format=mp4").status_code == 422
+
+
+def test_queue_survives_a_restart(studio):
+    """A video interrupted mid-render goes back to the queue once; the second time it fails."""
+    meta = studio.create(st.VideoSpec(scenes=["أ"]))
+    assert studio.get(meta["id"])["status"] == "queued"  # nothing renders inside the request
+    meta["status"] = "rendering"
+    studio._save(meta)
+    assert studio.recover() == 1 and studio.get(meta["id"])["status"] == "queued"
+    m = studio.get(meta["id"])
+    m["status"] = "rendering"
+    studio._save(m)
+    studio.recover()
+    assert studio.get(meta["id"])["status"] == "failed"
+    with pytest.raises(st.StudioError):
+        m = studio.get(meta["id"]); m["status"] = "rendering"; studio._save(m); studio.delete(meta["id"])

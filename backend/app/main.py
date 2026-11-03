@@ -62,7 +62,9 @@ async def lifespan(_: object):
     _bootstrap_admin()
     _assign_existing_media()
     logging.getLogger("uvicorn.error").info("Python: %s | design provider: %s", sys.executable, settings.design_provider)
-    workers = [DesignWorker(), PublishingWorker(), InsightsWorker(), CampaignWorker(), AutopilotWorker()] if settings.worker_enabled else []
+    from app.worker import build_workers
+
+    workers = build_workers() if settings.worker_enabled else []
     for w in workers:
         w.start()
     yield
@@ -93,6 +95,11 @@ def health():
 @app.get("/health/ready")
 def ready():
     """503 when a background worker died or stopped beating, so a stalled scheduler is visible."""
+    if settings.workers_external:  # the workers live in their own process: read their database heartbeats
+        workers = heartbeat.snapshot_db()
+        ok = all(w["ok"] for w in workers.values())
+        body = {"status": "ok" if ok else "degraded", "workers": workers, "mode": "external"}
+        return body if ok else JSONResponse(status_code=503, content=body)
     workers = heartbeat.snapshot()
     expected = settings.worker_enabled
     ok = all(w["ok"] for w in workers.values()) and (bool(workers) or not expected)
