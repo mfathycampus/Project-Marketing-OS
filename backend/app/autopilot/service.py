@@ -219,6 +219,12 @@ def _fill_gap(session: Session, project: Project, cfg: AutopilotSettings, cov: l
     if sum(1 for j in jobs if _aware(j.created_at) > since) >= MAX_JOBS_PER_DAY:
         cfg.last_status = "وصل الحد اليومي لتوليد الحملات؛ يُستأنف غدًا"
         return None
+    from app.ai.costs import BudgetExceeded, check_budget
+    try:
+        check_budget(session, project.id)
+    except BudgetExceeded:
+        cfg.last_status = "وصلت تكلفة الذكاء الاصطناعي للسقف الشهري؛ التوليد متوقف حتى ترفع السقف أو يبدأ شهر جديد"
+        return None
     plan = planner.plan_campaign(session, project, cfg, slots, today)
     key = f"{KEY_PREFIX}{project.id}:{slots[0].isoformat()}:{len(slots)}:{len(jobs)}"
     job = CampaignJob(project_id=project.id, idempotency_key=key,

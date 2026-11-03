@@ -22,7 +22,10 @@ def build_workers() -> list:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stdout)
+    from app import observability
+
+    logging.basicConfig(level=logging.INFO, format=observability.LOG_FORMAT, stream=sys.stdout)
+    observability.install()
     log = logging.getLogger("worker")
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())

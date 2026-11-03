@@ -56,6 +56,9 @@ def _bootstrap_admin() -> None:
 
 @asynccontextmanager
 async def lifespan(_: object):
+    from app import observability
+
+    observability.install()
     if settings.public_base_url and not settings.app_password:
         raise RuntimeError("APP_PASSWORD is required when PUBLIC_BASE_URL is configured")
     auto_migrate_if_sqlite()
@@ -74,6 +77,9 @@ async def lifespan(_: object):
 
 app = FastAPI(title="Project Marketing OS", lifespan=lifespan)
 app.middleware("http")(auth_middleware)
+from app.observability import request_id_middleware  # noqa: E402 - added last = outermost: every request gets an id
+
+app.middleware("http")(request_id_middleware)
 app.include_router(router, prefix="/api/v1")
 app.include_router(design_router, prefix="/api/v1")
 app.include_router(publishing_router, prefix="/api/v1")
@@ -84,6 +90,9 @@ app.include_router(media_router, prefix="/api/v1")
 app.include_router(insights_router, prefix="/api/v1")
 app.include_router(autopilot_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
+from app.api.system_routes import router as system_router  # noqa: E402
+
+app.include_router(system_router, prefix="/api/v1")
 
 
 _VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
