@@ -48,7 +48,15 @@ if ($dirty) { Write-Host "Note: uncommitted changes are NOT uploaded - commit th
 $branch = git -C $Root rev-parse --abbrev-ref HEAD
 $commit = git -C $Root log -1 --format="%h %s"
 Write-Host "Branch: $branch  |  $commit"
-git -C $Root archive --format=tar.gz -o $CodeTar HEAD
+$hash = git -C $Root rev-parse --short HEAD
+# VERSION lets the server report which commit it runs (/health), so an update can be confirmed
+$gitVer = [version](((git --version) -replace '^git version (\d+\.\d+).*$', '$1'))
+if ($gitVer -ge [version]"2.40") {
+  git -C $Root archive --format=tar.gz "--add-virtual-file=VERSION:$hash" -o $CodeTar HEAD
+} else {
+  Write-Host "Note: git $gitVer is older than 2.40, so the server will not know its version (update git to fix)" -ForegroundColor Yellow
+  git -C $Root archive --format=tar.gz -o $CodeTar HEAD
+}
 if ($LASTEXITCODE -ne 0) { Fail "git archive failed" }
 
 $files = @($CodeTar)

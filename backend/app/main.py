@@ -84,10 +84,15 @@ app.include_router(autopilot_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 
 
+_VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
+_VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "dev"
+
+
 @app.get("/health")
 def health():
-    """Liveness only (used by the public-URL check). Worker state is in /health/ready."""
-    return {"status": "ok"}
+    """Liveness only (used by the public-URL check). Worker state is in /health/ready.
+    `version` is the commit the server runs (the VERSION file the deploy adds), so an update can be confirmed."""
+    return {"status": "ok", "version": _VERSION}
 
 
 @app.get("/health/ready")
