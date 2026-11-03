@@ -35,7 +35,7 @@ def test_ready_reports_each_worker_and_flags_a_dead_one(client):
         assert body["status"] == "degraded"
         assert body["workers"]["t-alive"]["ok"] is True
         assert body["workers"]["t-dead"]["ok"] is False
-        assert client.get("/health").json() == {"status": "ok"}  # liveness stays simple (public URL check)
+        assert client.get("/health").json() == {"status": "ok", "version": "dev"}  # liveness + the running version
     finally:
         heartbeat.unregister("t-alive"); heartbeat.unregister("t-dead"); stop.set()
 
