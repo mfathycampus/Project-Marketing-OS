@@ -43,40 +43,47 @@ def zoom_crop(im: Image.Image, focus: tuple[float, float] | None, zoom: float = 
     return im.crop(crop_box(im.size, f, zoom, aspect))
 
 
-_CLIP_CACHE: dict[tuple[str, float, float], tuple[float, tuple[float, float]]] = {}
+_MOTION_CACHE: dict[tuple[str, float], tuple[float, list[tuple[float, float, float]], bytes | None]] = {}
+_W, _H, _STEP = 96, 54, 0.5  # 2 samples a second, tiny frames: fast even for a minute-long recording
+
+
+def _motion(path: str, ffmpeg: str):
+    """(step, [(amount, x, y) of change between consecutive samples], a middle sample) for a recording."""
+    import os
+    import subprocess
+
+    key = (path, os.path.getmtime(path) if os.path.exists(path) else 0.0)
+    if key in _MOTION_CACHE:
+        return _MOTION_CACHE[key]
+    try:
+        raw = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-vf", f"fps={1 / _STEP},scale={_W}:{_H},format=gray",
+                              "-f", "rawvideo", "-"], capture_output=True, timeout=90).stdout
+    except (OSError, subprocess.SubprocessError):
+        raw = b""
+    n = _W * _H
+    frames = [raw[i:i + n] for i in range(0, len(raw) - n + 1, n)]
+    diffs = []
+    for a, b in zip(frames, frames[1:]):
+        tot = sx = sy = 0
+        for j in range(0, n, 2):
+            d = abs(a[j] - b[j])
+            if d > 12:
+                tot += d
+                sx += d * (j % _W)
+                sy += d * (j // _W)
+        diffs.append((tot, sx / tot / _W if tot else 0.5, sy / tot / _H if tot else 0.5))
+    out = (_STEP, diffs, frames[len(frames) // 2] if frames else None)
+    _MOTION_CACHE[key] = out
+    return out
 
 
 def clip_plan(path: str, seconds: float, ffmpeg: str = "ffmpeg") -> tuple[float, tuple[float, float]]:
     """(start second, focus point) for showing `seconds` of a screen recording: the stretch where the most happens
     on screen, framed on where it happens. A recording usually starts on an idle screen and the action is in one
     corner; playing it from 0 with a centre crop shows an empty middle."""
-    import os
-    import subprocess
-
-    key = (path, os.path.getmtime(path) if os.path.exists(path) else 0.0, round(seconds, 1))
-    if key in _CLIP_CACHE:
-        return _CLIP_CACHE[key]
-    W, H, step = 96, 54, 0.5  # 2 samples a second, tiny frames: fast even for a minute-long recording
-    try:
-        raw = subprocess.run([ffmpeg, "-v", "error", "-i", path, "-vf", f"fps={1 / step},scale={W}:{H},format=gray",
-                              "-f", "rawvideo", "-"], capture_output=True, timeout=90).stdout
-    except (OSError, subprocess.SubprocessError):
-        raw = b""
-    frames = [raw[i:i + W * H] for i in range(0, len(raw) - W * H + 1, W * H)]
-    if len(frames) < 3:
-        out = (0.0, (0.5, 0.5))
-        _CLIP_CACHE[key] = out
-        return out
-    diffs = []  # per sample: amount of change and where
-    for a, b in zip(frames, frames[1:]):
-        tot = sx = sy = 0
-        for j in range(0, W * H, 2):
-            d = abs(a[j] - b[j])
-            if d > 12:
-                tot += d
-                sx += d * (j % W)
-                sy += d * (j // W)
-        diffs.append((tot, sx, sy))
+    step, diffs, mid = _motion(path, ffmpeg)
+    if len(diffs) < 2:
+        return 0.0, (0.5, 0.5)
     span = max(1, int(seconds / step))
     best_i, best = 0, -1
     for i in range(0, max(1, len(diffs) - span + 1)):
@@ -86,9 +93,34 @@ def clip_plan(path: str, seconds: float, ffmpeg: str = "ffmpeg") -> tuple[float,
     win = diffs[best_i:best_i + span]
     tot = sum(d[0] for d in win)
     if tot <= 0:
-        focus = auto_focus(Image.frombytes("L", (W, H), frames[len(frames) // 2]))
+        focus = auto_focus(Image.frombytes("L", (_W, _H), mid)) if mid else (0.5, 0.5)
     else:
-        focus = (sum(d[1] for d in win) / tot / W, sum(d[2] for d in win) / tot / H)
-    out = (round(best_i * step, 2), (min(max(focus[0], 0.0), 1.0), min(max(focus[1], 0.0), 1.0)))
-    _CLIP_CACHE[key] = out
-    return out
+        focus = (sum(d[0] * d[1] for d in win) / tot, sum(d[0] * d[2] for d in win) / tot)
+    return round(best_i * step, 2), (min(max(focus[0], 0.0), 1.0), min(max(focus[1], 0.0), 1.0))
+
+
+def camera_path(path: str, start: float, seconds: float, base: tuple[float, float],
+                ffmpeg: str = "ffmpeg") -> list[tuple[float, float, float]]:
+    """[(t, x, y)] where the camera looks during the scene: it follows the pointer / what changes, smoothed so it
+    glides instead of jumping, and holds still when nothing moves. t is on the scene's clock."""
+    step, diffs, _ = _motion(path, ffmpeg)
+    pts, (x, y) = [], base
+    k0 = int(start / step)
+    for j in range(int(seconds / step) + 2):
+        d = diffs[k0 + j] if 0 <= k0 + j < len(diffs) else (0, 0, 0)
+        if d[0] > 0:
+            x, y = x + (d[1] - x) * 0.45, y + (d[2] - y) * 0.45  # ease toward where it moves
+        pts.append((j * step, x, y))
+    return pts
+
+
+def at(path_pts: list[tuple[float, float, float]], t: float) -> tuple[float, float]:
+    """Camera point at scene time t (linear between samples, eased)."""
+    if not path_pts:
+        return 0.5, 0.5
+    for (t0, x0, y0), (t1, x1, y1) in zip(path_pts, path_pts[1:]):
+        if t0 <= t <= t1:
+            k = (t - t0) / max(t1 - t0, 1e-6)
+            k = k * k * (3 - 2 * k)
+            return x0 + (x1 - x0) * k, y0 + (y1 - y0) * k
+    return path_pts[-1][1], path_pts[-1][2]

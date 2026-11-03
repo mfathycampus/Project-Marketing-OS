@@ -133,3 +133,23 @@ def test_recent_posts_reach_the_prompt(client, fake_llm, session):
     client.post(f"/api/v1/projects/{pid}/campaigns", json=REQ)
     second = fake_llm.calls[-1].user_message
     assert "<recent_posts>" in second and "عرض نهاية الأسبوع" in second and "offer_square×2" in second
+
+
+def test_sound_effects_track():
+    import io
+    import wave
+
+    from app.video import sfx
+
+    ev = sfx.events_for([0.0, 3.0, 6.0], cta_index=2)
+    assert ("whoosh" in {n for _, n in ev}) and (6.18, "chime") in [(round(a, 2), n) for a, n in ev]
+    data = sfx.track(ev, 8.0)
+    with wave.open(io.BytesIO(data)) as w:
+        assert w.getnchannels() == 2 and abs(w.getnframes() / w.getframerate() - 8.0) < 0.01
+
+
+def test_camera_follows_the_action():
+    from app.media.focus import at
+
+    pts = [(0.0, 0.2, 0.5), (0.5, 0.6, 0.5), (1.0, 0.8, 0.5)]
+    assert at(pts, 0.0) == (0.2, 0.5) and 0.2 < at(pts, 0.25)[0] < 0.6 and at(pts, 5.0) == (0.8, 0.5)

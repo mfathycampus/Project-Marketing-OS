@@ -54,7 +54,9 @@ def test_music_choices(tmp_path, monkeypatch):
     monkeypatch.setattr(renderer, "MUSIC_DIR", tmp_path / "empty")
     used = []
     monkeypatch.setattr(music_gen, "generate", lambda sec, style="modern", seed=0: used.append(style) or tone.read_bytes())
-    assert has_audio(renderer.VideoRenderer().render(renderer.VideoRequest(["أ"], music="none")).mp4) < -80
+    assert has_audio(renderer.VideoRenderer().render(renderer.VideoRequest(["أ"], music="none", sfx=False)).mp4) < -80
+    # sound effects alone (pop when the text lands) are heard even with no music
+    assert has_audio(renderer.VideoRenderer().render(renderer.VideoRequest(["أ", "ب"], music="none")).mp4) > -40
     renderer.VideoRenderer().render(renderer.VideoRequest(["أ"], style="calm"))  # auto, no tracks -> generated
     assert used == ["calm"]
     loud = has_audio(renderer.VideoRenderer().render(renderer.VideoRequest(["أ"], music=str(tone))).mp4)
