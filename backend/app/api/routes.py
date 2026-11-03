@@ -281,8 +281,16 @@ def submit_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
 
 
 @router.post("/content-items/{item_id}/approve", response_model=s.ContentItemApi)
-def approve_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
-    item = _apply(session, content_service.approve, _item(session, item_id))
+def approve_item(item_id: uuid.UUID, force: bool = False, session: Session = Depends(get_session)):
+    from app.content.quality import blocking
+
+    item = _item(session, item_id)
+    problems = blocking(item)
+    if problems and not force:  # a known error is not approved by one click: the reviewer confirms it on purpose
+        raise HTTPException(409, "فحص الجودة وجد مشكلة: " + "؛ ".join(problems[:3]) +
+                            ". عدّل المنشور أو اعتمده رغم الملاحظة.")
+    note = ("approved despite quality check: " + "; ".join(problems[:3]))[:290] if problems else ""
+    item = _apply(session, lambda ss, it: content_service.approve(ss, it, note), item)
     if settings.auto_schedule_on_approval or autopilot_enabled(session, item.project_id):
         schedule_item(session, item)
         session.commit()
@@ -345,10 +353,14 @@ def list_campaigns(project_id: uuid.UUID, session: Session = Depends(get_session
 
 @router.post("/projects/{project_id}/campaigns/{campaign_id}/approve-all")
 def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session)):
+    from app.content.quality import blocking
+
     c = session.get(Campaign, campaign_id)
     if c is None or c.project_id != project_id:
         raise HTTPException(404, "campaign not found")
-    result = content_service.approve_all(session, c.items)
+    held = [it for it in c.items if blocking(it)]  # each of these needs its own, deliberate approval
+    result = content_service.approve_all(session, [it for it in c.items if it not in held])
+    result["skipped"] += [{"id": it.id, "status": it.status, "reason": "quality"} for it in held]
     if settings.auto_schedule_on_approval or autopilot_enabled(session, project_id):
         result["auto_scheduled"], result["schedule_skipped"] = 0, []
         for item_id in result["approved"]:

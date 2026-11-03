@@ -4,7 +4,7 @@ import htm from "htm";
 import { Autopilot } from "./pages/autopilot.js";
 import { Login, Users, Audit, Account } from "./pages/account.js";
 import { SystemStatus } from "./pages/system.js";
-import { Quality } from "./pages/quality.js";
+import { Quality, approvePath } from "./pages/quality.js";
 
 const html = htm.bind(h);
 const API = "/api/v1";
@@ -313,7 +313,7 @@ function ItemCard({ it, pubs, reload, onEdit }) {
       ${["ai_generated", "draft"].includes(it.status) && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>توليد التصميم</button>`}
       ${it.status === "design_ready" && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/submit`)}>إرسال للموافقة</button>
         <button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>إعادة التصميم</button>`}
-      ${it.status === "pending_approval" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد</button>
+      ${it.status === "pending_approval" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => { const p = approvePath(it.id, it.design?.qa); if (p) act(p); }}>اعتماد</button>
         <button class="danger" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/reject`, { method: "POST", body: { reason: "" } })}>رفض</button>`}
       ${it.status === "rejected" && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/transition?to=draft`)}>إعادة لمسودة</button>`}
       ${it.status === "approved" && unscheduled.length > 0 && can("approve") && html`<button class="primary" disabled=${busy} onClick=${scheduleAllPlatforms}>جدولة${unscheduled.length > 1 ? ` (${unscheduled.length} منصات)` : ""}</button>`}
@@ -409,7 +409,7 @@ function CampaignPage({ pid, cid }) {
   if (!c) return html`<${Busy} text="تحميل..." />`;
   const counts = c.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
   const run = async (path) => { setBusy(true); try { await api(path, { method: "POST" }); reload(); } catch {} finally { setBusy(false); } };
-  const approveAll = async () => { setBusy(true); try { const r = await api(`/projects/${pid}/campaigns/${cid}/approve-all`, { method: "POST" }); toastSetter(`تم اعتماد ${r.approved} وجدولة ${r.auto_scheduled || 0} منشور تلقائيًا`, true); reload(); } catch {} finally { setBusy(false); } };
+  const approveAll = async () => { setBusy(true); try { const r = await api(`/projects/${pid}/campaigns/${cid}/approve-all`, { method: "POST" }); const held = (r.skipped || []).filter((x) => x.reason === "quality").length; toastSetter(`تم اعتماد ${r.approved} وجدولة ${r.auto_scheduled || 0} منشور تلقائيًا${held ? ` · ${held} فيه مشكلة جودة: اعتمده وحده بعد المراجعة` : ""}`, true); reload(); } catch {} finally { setBusy(false); } };
   const needDesign = c.items.filter((i) => ["ai_generated", "draft"].includes(i.status)).length;
   const redesignable = c.items.filter((i) => ["ai_generated", "draft", "design_ready"].includes(i.status)).length;
   const pubsOf = (id) => (pubs || []).filter((p) => p.content_item_id === id && p.status !== "cancelled");
@@ -610,8 +610,12 @@ function BrandBrain({ pid }) {
           <option value="top_right">أعلى اليمين</option><option value="top_left">أعلى اليسار</option><option value="bottom_right">أسفل اليمين</option><option value="bottom_left">أسفل اليسار</option></select></div>
         <div class="field" style="flex:0 0 180px"><label>الموقع (للبطاقة الختامية)</label><input dir="ltr" value=${brand.website || ""} onInput=${(e) => B("website", e.target.value)} placeholder="maeen.app" /></div>
         <div class="field" style="flex:0 0 200px"><label>العرض (اختياري)</label><input value=${brand.offer || ""} onInput=${(e) => B("offer", e.target.value)} placeholder="جرّب مجانًا 7 أيام" /></div>
-        <div class="field" style="flex:0 0 180px"><label>قالب الفيديو</label><select value=${brand.video_style || "modern"} onChange=${(e) => B("video_style", e.target.value)}>
-          <option value="modern">عصري (الافتراضي)</option><option value="calm">هادئ</option><option value="energetic">حماسي</option><option value="corporate">رسمي (خلفية فاتحة)</option></select></div>
+        <div class="field" style="flex:0 0 200px"><label>شكل الفيديو</label><select value=${brand.video_style || "auto"} onChange=${(e) => B("video_style", e.target.value)}>
+          <option value="auto">متنوّع فاتح (موصى به)</option><option value="clean">أبيض نظيف</option><option value="cream">كريمي دافئ</option>
+          <option value="tint">لون العلامة الفاتح</option><option value="sun">اللون الثانوي</option><option value="corporate">رسمي</option>
+          <option value="modern">داكن متدرّج (القديم)</option><option value="calm">داكن هادئ</option><option value="energetic">داكن حماسي</option></select></div>
+        <div class="field" style="flex:0 0 200px"><label>صوت الفيديو</label><select value=${brand.video_voice || "auto"} onChange=${(e) => B("video_voice", e.target.value)}>
+          <option value="auto">تعليق صوتي + موسيقى</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
       </div>
       <p><label>وصف النشاط</label><textarea value=${brand.description} onInput=${(e) => B("description", e.target.value)}></textarea></p>
       <p><label>الرسالة</label><input value=${brand.mission} onInput=${(e) => B("mission", e.target.value)} /></p>
@@ -773,7 +777,7 @@ function Studio() {
   const [footage, setFootage] = useState(true);
   const [colors, setColors] = useState({ primary_color: "#0F766E", secondary_color: "#F59E0B" });
   const [logo, setLogo] = useState(null);
-  const [style, setStyle] = useState("modern");
+  const [style, setStyle] = useState("auto");
   const [music, setMusic] = useState("auto");
   const [varyBg, setVaryBg] = useState(true);
   const [abTest, setAbTest] = useState(true);
@@ -930,7 +934,7 @@ function UgcBox({ opt, media, reload, pid }) {
   const [talk, setTalk] = useState(null);
   const [file, setFile] = useState(null);
   const remembered = (() => { try { return JSON.parse(localStorage.getItem("studio-end") || "{}"); } catch { return {}; } })();
-  const [o, setO] = useState({ notes: "", cta: "", brand_name: "", style: "modern", music: "auto", logo: "", end_url: remembered.url || "",
+  const [o, setO] = useState({ notes: "", cta: "", brand_name: "", style: "auto", music: "auto", logo: "", end_url: remembered.url || "",
     end_offer: remembered.offer || "", captions: true, jump_cuts: true, punch_zoom: true, smart_edit: true, aspect: "9:16", language: "ar",
     primary_color: "#0F766E", secondary_color: "#F59E0B" });
   const [busy, setBusy] = useState("");

@@ -11,6 +11,7 @@ wide ones), content cards and a call-to-action footer. The layout switches betwe
 A tiny script shrinks the type until nothing overflows, so long Arabic headlines never get clipped.
 """
 import base64
+import io
 import mimetypes
 import os
 from html import escape
@@ -90,6 +91,24 @@ body{font-family:"Tajawal","Noto Sans Arabic",sans-serif;color:var(--fg);backgro
  background-image:radial-gradient(var(--dotc) calc(var(--u)*1.6),transparent calc(var(--u)*1.8));
  background-size:calc(var(--u)*34) calc(var(--u)*34);
  -webkit-mask-image:linear-gradient(160deg,#000 0%,transparent 55%)}
+.deco{display:none;position:absolute;pointer-events:none}
+.look-paper .d1{display:block;width:calc(var(--u)*620);height:calc(var(--u)*620);border-radius:50%;background:var(--deco1);
+ top:calc(var(--u)*-300);inset-inline-start:calc(var(--u)*-240)}
+.look-paper .d2{display:block;width:calc(var(--u)*130);height:calc(var(--u)*130);border-radius:50%;
+ border:calc(var(--u)*12) solid var(--deco2);top:calc(var(--u)*150);inset-inline-start:calc(var(--u)*-50)}
+.look-cream .d1{display:block;width:150%;height:calc(var(--u)*260);background:var(--deco2);opacity:.45;
+ transform:rotate(-8deg);bottom:calc(var(--u)*-120);left:-25%}
+.look-cream .d2{display:block;width:calc(var(--u)*90);height:calc(var(--u)*90);background:var(--deco1);
+ border-radius:calc(var(--u)*22);transform:rotate(18deg);top:calc(var(--u)*70);inset-inline-start:calc(var(--u)*60)}
+.look-tint .d1{display:block;width:calc(var(--u)*520);height:calc(var(--u)*520);border-radius:50%;background:#ffffff;
+ opacity:.55;bottom:calc(var(--u)*-220);inset-inline-start:calc(var(--u)*-160)}
+.look-sun .d1{display:block;width:calc(var(--u)*760);height:calc(var(--u)*760);border-radius:50%;background:#ffffff;opacity:.22;
+ bottom:calc(var(--u)*-360);inset-inline-start:calc(var(--u)*-260)}
+.look-sun .d2{display:block;width:calc(var(--u)*240);height:calc(var(--u)*240);border-radius:50%;
+ border:calc(var(--u)*3) solid rgba(0,0,0,.12);top:calc(var(--u)*-80);inset-inline-start:calc(var(--u)*120)}
+.look-frame .d1{display:block;inset:calc(var(--u)*22);border:calc(var(--u)*10) solid var(--primary);border-radius:calc(var(--u)*40)}
+.look-frame .d2{display:block;width:calc(var(--u)*200);height:calc(var(--u)*30);background:var(--secondary);
+ border-radius:999px;bottom:calc(var(--u)*8);inset-inline-start:calc(var(--u)*90)}
 .page{position:relative;z-index:1;width:100%;height:100%;padding:calc(var(--u)*var(--pad));display:flex;
  padding-top:max(calc(var(--u)*var(--pad)),var(--safe-top,0px));padding-bottom:max(calc(var(--u)*var(--pad)),var(--safe-bottom,0px));
  flex-direction:column;gap:calc(var(--u)*28*var(--k))}
@@ -145,7 +164,7 @@ h1 .hl{color:var(--hl);background:linear-gradient(transparent 62%,var(--hl-bg) 6
  color:var(--fg)}
 .step b{flex:none;width:calc(var(--u)*54*var(--k));height:calc(var(--u)*54*var(--k));border-radius:50%;background:var(--secondary);color:#1a1a1a;
  display:flex;align-items:center;justify-content:center;font-size:calc(var(--u)*28*var(--k));font-weight:800}
-.price{align-self:flex-start;background:var(--secondary);color:#1a1a1a;font-weight:800;border-radius:calc(var(--u)*22);
+.price{align-self:flex-start;background:var(--price-bg);color:var(--price-fg);font-weight:800;border-radius:calc(var(--u)*22);
  padding:calc(var(--u)*10) calc(var(--u)*28);font-size:calc(var(--u)*64*var(--k));line-height:1.2;transform:rotate(-2deg);
  box-shadow:0 calc(var(--u)*14) calc(var(--u)*28) rgba(0,0,0,.22)}
 .label{align-self:flex-start;font-weight:700;font-size:calc(var(--u)*24*var(--k));color:var(--secondary)}
@@ -191,6 +210,7 @@ window.__fit=(function(){
 # Instagram / TikTok / Facebook stories draw the profile bar over the top ~12% and the reply box / caption over the
 # bottom ~18% of a 9:16 frame: no text or logo may sit there.
 SAFE_TOP, SAFE_BOTTOM = 0.12, 0.18
+COVER_SAFE = 0.14  # a 9:16 reel cover cropped to 3:4 in the profile grid loses 12.5% at the top and the bottom
 
 # Run after FIT_JS: what a reviewer would catch by eye, measured. Read back by the renderer as window.__qa.
 QA_JS = """
@@ -227,15 +247,52 @@ window.__qaRun=(function(){
 """
 
 
-def layout_for(w: int, h: int, has_media: bool) -> str:
+def layout_for(w: int, h: int, has_media: bool, media_ar: float = 1.0) -> str:
     if w > h * 1.35:
         return "wide"
     if h >= w * 1.2:
         return "tall"
-    return "square" if has_media else "stack"
+    # a wide app window beside the text gets 40% of the width and can't be read: put it under the text, full width
+    return "square" if has_media and media_ar < 1.15 else "stack"
 
 
-def _theme(key: str, primary: str, secondary: str) -> dict:
+# Looks: the same post in different clothes, rotated so a feed never looks like one template repeated.
+# All are light and flat (no dark gradient, no blurred blobs); each has its own background and decoration.
+LOOKS = ("paper", "cream", "tint", "sun", "frame")
+LOOK_AR = {"paper": "أبيض نظيف", "cream": "كريمي دافئ", "tint": "لون العلامة الفاتح", "sun": "اللون الثانوي",
+           "frame": "إطار بلون العلامة"}
+
+
+def _look_theme(look: str, primary: str, secondary: str) -> dict:
+    ink = "#14211f"
+    base = {"paper": "#ffffff", "cream": "#fbf5ea", "tint": _mix(primary, "#ffffff", .90), "sun": secondary,
+            "frame": "#ffffff"}[look]
+    if contrast(ink, base) < 7:
+        ink = "#111111"
+    accent = readable(primary, base, 4.5)
+    cta_bg = primary if contrast(primary, base) >= 1.6 else readable(primary, base, 4.5)
+    cta_fg = ink_on(cta_bg)
+    on_sun = look == "sun"
+    t = {
+        "bg": base, "fg": ink, "muted": _mix(ink, base, .32), "glow1": "transparent", "glow2": "transparent",
+        "dots": ".55" if look == "tint" else "0", "dotc": f"{primary}40",
+        "chip-bg": "#ffffff" if on_sun else f"{primary}14", "chip-fg": accent, "chip-line": f"{primary}2e",
+        "accent-text": accent, "hl": accent, "hl-bg": "#ffffff99" if on_sun else f"{secondary}66",
+        "step-bg": "#ffffff", "step-line": f"{primary}22",
+        "cta-bg": cta_bg, "cta-fg": cta_fg, "cta-shadow": f"{primary}40",
+        "cta-arr-bg": "#ffffff" if on_sun else secondary, "cta-arr-fg": "#1a1a1a",
+        "before-bg": "#ffffff", "before-fg": "#4e5d58", "before-line": "#dfe5e2", "before-ic": "#eef1ef",
+        "after-shadow": f"{primary}44",
+        "price-bg": primary if on_sun else secondary, "price-fg": ink_on(primary) if on_sun else ink_on(secondary),
+        "deco1": _mix(primary, base, .86), "deco2": _mix(secondary, base, .55) if not on_sun else "#ffffff55",
+        "dark": False,
+    }
+    return t
+
+
+def _theme(key: str, primary: str, secondary: str, look: str = "") -> dict:
+    if look in LOOKS:
+        return _look_theme(look, primary, secondary)
     dark = "#0b1f1d"
     if key in DARK_TEMPLATES:
         # white text sits on the whole gradient: a light brand color (yellow, sky blue) is deepened until it reads
@@ -253,7 +310,7 @@ def _theme(key: str, primary: str, secondary: str) -> dict:
             "cta-arr-bg": cta_fg, "cta-arr-fg": secondary,
             "before-bg": "rgba(255,255,255,.08)", "before-fg": "rgba(255,255,255,.88)",
             "before-line": "rgba(255,255,255,.18)", "before-ic": "rgba(255,255,255,.14)",
-            "after-shadow": "rgba(0,0,0,.3)", "dark": True,
+            "after-shadow": "rgba(0,0,0,.3)", "price-bg": secondary, "price-fg": "#1a1a1a", "dark": True,
         }
     paper = "#f7f4ee" if key == "quote_square" else "#f5f7f6"
     ink = readable(primary, paper, 4.5)  # brand-colored text on the light paper
@@ -268,7 +325,7 @@ def _theme(key: str, primary: str, secondary: str) -> dict:
         "cta-bg": primary, "cta-fg": cta_fg, "cta-shadow": f"{primary}55",
         "cta-arr-bg": secondary, "cta-arr-fg": "#1a1a1a",
         "before-bg": "#ffffff", "before-fg": "#4e5d58", "before-line": "#dfe5e2", "before-ic": "#eef1ef",
-        "after-shadow": f"{primary}44", "dark": False,
+        "after-shadow": f"{primary}44", "price-bg": secondary, "price-fg": "#1a1a1a", "dark": False,
     }
 
 
@@ -278,6 +335,19 @@ def _media_html(image: str, focus: tuple[float, float] | None) -> tuple[str, str
     if not uri:
         return "", "1"
     ar = _ratio(image) or 1.0
+    if ar >= 1.15:  # a whole desktop screen shrunk into a post is unreadable: show the part that matters, larger
+        try:
+            from app.media.focus import zoom_crop
+
+            with Image.open(image) as im:
+                part = zoom_crop(im.convert("RGB"), focus)
+                if part.size != im.size:
+                    buf = io.BytesIO()
+                    part.save(buf, "JPEG", quality=90)
+                    uri = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+                    ar = part.width / part.height
+        except (OSError, ValueError):
+            pass
     img = f'<img src="{uri}" alt="">'
     if ar <= 0.72:  # phone screenshot
         return f'<div class="device phone" data-ar="0.49"><div class="notch"></div><div class="screen">{img}</div></div>', "0.49"
@@ -295,11 +365,12 @@ def build_html(req, w: int, h: int) -> str:
         "eyebrow", "headline", "description", "price", "label", "cta", "footer", "before", "after",
         "step_1", "step_2", "step_3")}
     primary, secondary = _hex(req.primary_color, "#0F766E"), _hex(req.secondary_color, "#F59E0B")
-    t = _theme(key, primary, secondary)
+    look = req.look if getattr(req, "look", "") in LOOKS else ""
+    t = _theme(key, primary, secondary, look)
     logo = req.logo_light if t["dark"] and req.logo_light and os.path.isfile(req.logo_light) else req.logo
     logo_uri = _data_uri(logo)
     media, dev_ar = _media_html(req.image_path, req.image_focus) if key != "quote_square" else ("", "1")
-    layout = layout_for(w, h, bool(media))
+    layout = layout_for(w, h, bool(media), float(dev_ar))
     u = min(w, h) / 1080
     sizes = {"wide": (70, 28, 30, 32, 56), "square": (74, 30, 28, 32, 60), "tall": (88, 34, 32, 36, 64),
              "stack": (92, 34, 32, 36, 64)}[layout]
@@ -352,17 +423,22 @@ def build_html(req, w: int, h: int) -> str:
     root = (f"--W:{w}px;--H:{h}px;--u:{u:.5f}px;--k:1;--pad:{pad};--h1:{h1};--p:{p};--card:{card};--ctaf:{ctaf};"
             f"--primary:{primary};--secondary:{secondary};--dev-ar:{dev_ar};"
             f"--focus:{focus[0] * 100:.1f}% {focus[1] * 100:.1f}%;{style_vars}")
-    if h >= w * 1.7:  # 9:16 story / reel: the platform's own bars cover the top and bottom
+    cover = getattr(req, "platform", "") == "reel_cover"
+    if cover:  # the profile grid shows only the middle 3:4 of a reel cover
+        root += f";--safe-top:{round(h * COVER_SAFE)}px;--safe-bottom:{round(h * COVER_SAFE)}px"
+    elif h >= w * 1.7:  # 9:16 story / reel: the platform's own bars cover the top and bottom
         root += f";--safe-top:{round(h * SAFE_TOP)}px;--safe-bottom:{round(h * SAFE_BOTTOM)}px"
     from app.designs.html_renderer import font_face_css
 
     return (f'<!doctype html><html dir="{"rtl" if req.rtl else "ltr"}" lang="ar" style="{root}"><head><meta charset="utf-8">'
             f"<style>{font_face_css()}{CSS}</style></head>"
-            f'<body class="t-{key} layout-{layout}"><div class="bg"><div class="g1"></div><div class="g2"></div><div class="dots"></div></div>'
-            f'<div class="page">{head}{body}{foot}</div>{FIT_JS}{_qa_js(w, h)}</body></html>')
+            f'<body class="t-{key} layout-{layout}{" look-" + look if look else ""}"><div class="bg"><div class="g1"></div><div class="g2"></div><div class="dots"></div>'
+            f'<div class="deco d1"></div><div class="deco d2"></div></div>'
+            f'<div class="page">{head}{body}{foot}</div>{FIT_JS}{_qa_js(w, h, cover)}</body></html>')
 
 
-def _qa_js(w: int, h: int) -> str:
+def _qa_js(w: int, h: int, cover: bool = False) -> str:
     story = h >= w * 1.7
-    return (QA_JS.replace("SAFE_T", str(SAFE_TOP)).replace("SAFE_B", str(SAFE_BOTTOM))
+    top, bottom = (COVER_SAFE, COVER_SAFE) if cover else (SAFE_TOP, SAFE_BOTTOM)
+    return (QA_JS.replace("SAFE_T", str(top)).replace("SAFE_B", str(bottom))
             .replace("SAFE_ON", "true" if story else "false"))

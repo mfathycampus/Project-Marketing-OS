@@ -14,7 +14,8 @@ class DesignRequest:
     logo: str = ""  # path of the brand logo (used by videos)
     logo_light: str = ""  # white logo for dark backgrounds (falls back to `logo`)
     logo_position: str = "top_right"  # top_left | top_right | bottom_left | bottom_right
-    video_style: str = "modern"  # brand's ready-made video look
+    video_style: str = "auto"  # brand's ready-made video look (auto = light looks rotated with the design look)
+    video_voice: str = "auto"  # auto = the configured voice-over | off = music and on-screen text only
     website: str = ""  # brand link for the video end card
     offer: str = ""
     image_path: str = ""  # optional media-library image used by social templates
@@ -22,6 +23,7 @@ class DesignRequest:
     platform: str = ""  # target social platform for responsive layout
     output_size: tuple[int, int] | None = None  # concrete platform canvas size
     with_cta: bool = False  # draw the CTA button inside the image (main design, not platform variants)
+    look: str = ""  # visual look (pro_templates.LOOKS); "" = the template's classic look
 
 
 @dataclass

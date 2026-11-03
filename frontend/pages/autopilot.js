@@ -3,7 +3,7 @@
 import { h } from "preact";
 import { useState, useEffect } from "preact/hooks";
 import htm from "htm";
-import { Quality } from "./quality.js";
+import { Quality, approvePath } from "./quality.js";
 
 const html = htm.bind(h);
 const LOC = "ar-SA-u-ca-gregory-nu-latn";
@@ -31,7 +31,12 @@ export function Autopilot({ pid, ui }) {
   const toggle = () => save({ enabled: !s.enabled });
   const pending = data.coverage.flatMap((d) => d.items.filter((i) => i.status === "pending_approval").map((i) => ({ ...i, date: d.date })));
   const act = async (path, body) => { setBusy(path); try { await api(path, { method: "POST", ...(body ? { body } : {}) }); reload(); } catch {} finally { setBusy(""); } };
-  const approveAll = async () => { setBusy("all"); let n = 0; try { for (const it of pending) { await api(`/content-items/${it.id}/approve`, { method: "POST" }); n++; } toast(`اعتُمد ${n} منشور وجُدول تلقائيًا`, true); } catch {} finally { setBusy(""); reload(); } };
+  const approveAll = async () => {  // posts with a quality problem are left for their own, deliberate approval
+    setBusy("all"); let n = 0;
+    const held = pending.filter((it) => (it.qa?.issues || []).some((i) => i.severity === "error"));
+    try { for (const it of pending) { if (held.includes(it)) continue; await api(`/content-items/${it.id}/approve`, { method: "POST" }); n++; }
+      toast(`اعتُمد ${n} منشور وجُدول تلقائيًا${held.length ? ` · ${held.length} فيه مشكلة جودة: راجعه واعتمده وحده` : ""}`, true); }
+    catch {} finally { setBusy(""); reload(); } };
   const sum = data.summary;
   return html`
     <div class="card ap-head">
@@ -79,7 +84,7 @@ export function Autopilot({ pid, ui }) {
         <${Quality} qa=${it.qa} />
         <${Preflight} id=${it.id} useFetch=${useFetch} PLATFORMS=${PLATFORMS} />
         <div class="actions">
-          ${canApprove ? html`<button class="primary" disabled=${!!busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد وجدولة</button>
+          ${canApprove ? html`<button class="primary" disabled=${!!busy} onClick=${() => { const p = approvePath(it.id, it.qa); if (p) act(p); }}>اعتماد وجدولة</button>
           <button class="danger" disabled=${!!busy} onClick=${() => { const r = prompt("سبب الرفض (يساعد في التحسين)؟", ""); if (r !== null) act(`/content-items/${it.id}/reject`, { reason: r }); }}>رفض</button>` : html`<span class="muted">الاعتماد للمراجع أو المدير</span>`}
           <a href=${`#/p/${pid}/c/${it.campaign_id}`}><button>تعديل</button></a>
         </div>

@@ -67,7 +67,7 @@ def score_campaign(session, campaign) -> dict:
     }
 
 
-def run(llm=None, prompt: str = "campaign.v7", only: str = "", briefs_file: Path = BRIEFS) -> dict:
+def run(llm=None, prompt: str = "campaign.v8", only: str = "", briefs_file: Path = BRIEFS) -> dict:
     from app import db
     from app.ai.costs import run_cost
     from app.ai.orchestrator import AIOrchestrator
@@ -134,7 +134,7 @@ def _print(report: dict) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--prompt", default="campaign.v7")
+    ap.add_argument("--prompt", default="campaign.v8")
     ap.add_argument("--only", default="", help="run briefs whose id contains this text")
     ap.add_argument("--out", default="", help="write the full JSON report here")
     args = ap.parse_args(argv)

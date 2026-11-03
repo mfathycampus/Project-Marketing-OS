@@ -164,3 +164,44 @@ def test_briefs_file_is_well_formed():
     for b in data["briefs"]:
         assert b["brand"] in data["brands"]
         CampaignRequest(objective=b["objective"], post_count=b["post_count"], platforms=b["platforms"], brief=b["brief"])
+
+
+# ---------- report follow-ups: approval gate, unchecked designs, numbers nobody stated ----------
+
+def test_made_up_prices_and_numbers_are_caught():
+    from app.content.quality import fact_issues
+
+    facts = "وجبة عائلية 49 ريال تكفي 5 أشخاص، توصيل خلال 45 دقيقة"
+    assert fact_issues(["اطلب الوجبة بـ ٤٩ ريال", "3 خطوات بسيطة", "توصيل خلال 45 دقيقة"], facts) == []
+    out = {i["value"]: i["severity"] for i in fact_issues(["خصم 30% اليوم", "وفّر 120 ساعة", "بـ 39 ريال"], facts)}
+    assert out == {"30": "error", "120": "warning", "39": "error"}
+
+
+def test_a_known_problem_needs_a_deliberate_approval(client, fake_llm, session):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload())
+    camp = client.post(f"/api/v1/projects/{pid}/campaigns", json=REQ).json()
+    bad_id, good_id = camp["items"][0]["id"], camp["items"][1]["id"]
+    # a reviewer's edit adds a price the brand never gave
+    client.patch(f"/api/v1/content-items/{bad_id}", json={"caption": "عرض اليوم: الوجبة العائلية بـ 39 ريال فقط، اطلبها الآن"})
+    for iid in (bad_id, good_id):
+        it = session.get(ContentItem, uuid.UUID(iid))
+        session.refresh(it)
+        it.status = "pending_approval"
+    session.commit()
+    r = client.post(f"/api/v1/content-items/{bad_id}/approve")
+    assert r.status_code == 409 and "39" in r.json()["detail"]
+    res = client.post(f"/api/v1/projects/{pid}/campaigns/{camp['id']}/approve-all").json()
+    assert res["approved"] == 1 and any(x["reason"] == "quality" for x in res["skipped"])
+    assert client.post(f"/api/v1/content-items/{bad_id}/approve?force=true").json()["status"] == "approved"
+    hist = client.get(f"/api/v1/content-items/{bad_id}/history").json()
+    assert "approved despite quality check" in hist[-1]["note"]
+
+
+def test_design_drawn_without_measuring_says_so(client, fake_llm, session):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload())
+    camp = client.post(f"/api/v1/projects/{pid}/campaigns", json=REQ).json()
+    item = session.get(ContentItem, uuid.UUID(camp["items"][0]["id"]))
+    assert check_item(session, item, {"base": None, "instagram": None})["visual_checked"] is False
+    assert check_item(session, item, {"base": {"issues": []}})["visual_checked"] is True

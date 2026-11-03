@@ -20,7 +20,8 @@ from typing import Callable
 from PIL import Image, ImageDraw, ImageFilter
 
 from app.designs.pillow_renderer import DARK, INK, Block, _Canvas, _font, _gradient, _rgb, _shape
-from app.video import backgrounds, broll, themes, voice
+from app.media.focus import auto_focus as _auto_focus
+from app.video import backgrounds, broll, sfx, themes, voice
 
 log = logging.getLogger(__name__)
 FPS = 30
@@ -66,6 +67,7 @@ class VideoRequest:
     end_offer: str = ""  # optional offer line on the final card (e.g. "جرّب مجانًا 7 أيام")
     vary_backgrounds: bool = True  # a different on-brand background per scene (False = the theme's single look)
     music: str = "auto"  # auto (your tracks, else generated) | none | generated | path of an audio file
+    sfx: bool = True  # whoosh / pop / chime / click sound effects under the music (app/video/sfx.py)
 
 
 @dataclass
@@ -328,7 +330,10 @@ class _Phone:
         self.island = (pad + bezel + (self.sw - iw) // 2, pad + bezel + int(self.sh * 0.018), iw, int(self.sw * 0.075))
         self.reader, self.still = None, None
         if Path(path).suffix.lower() in (".mp4", ".mov", ".m4v", ".webm", ".mkv"):
-            self.reader = _ClipReader(Path(path), self.sw, self.sh, seconds)
+            from app.media.focus import clip_plan
+
+            start, moving = clip_plan(path, seconds, ffmpeg_exe())
+            self.reader = _ClipReader(Path(path), self.sw, self.sh, seconds, start, moving)
         else:
             with Image.open(path) as im:
                 im = im.convert("RGB")
@@ -427,23 +432,6 @@ def _media_size(path: str) -> tuple[int, int] | None:
         return None
 
 
-def _auto_focus(im: Image.Image) -> tuple[float, float]:
-    """Best guess of the interesting part of a screenshot: the window-sized area with the most detail (edges),
-    leaving out a thin border where toolbars and sidebars usually sit."""
-    small = im.convert("L").resize((96, max(8, int(96 * im.height / im.width))), Image.BILINEAR)
-    edges = small.filter(ImageFilter.FIND_EDGES)
-    W, H = edges.size
-    px = edges.load()
-    bw, bh = max(4, W // 3), max(4, H // 3)
-    best, at = -1, (0.5, 0.5)
-    for y in range(int(H * 0.08), H - bh - int(H * 0.04) + 1, 2):
-        for x in range(int(W * 0.05), W - bw - int(W * 0.05) + 1, 2):
-            score = sum(px[i, j] for j in range(y, y + bh, 2) for i in range(x, x + bw, 2))
-            if score > best:
-                best, at = score, ((x + bw / 2) / W, (y + bh / 2) / H)
-    return at
-
-
 def _browser_layout(w: int, h: int, margin: int, ar: float) -> dict:
     """Desktop window for wide screenshots/recordings: text above, the window large below. In tall frames the window
     is nearly square and almost full width, showing a readable part of the screen (the camera moves inside it)."""
@@ -497,7 +485,14 @@ class _Browser:
         self.explicit = self.focus is not None  # user-set point: pointer, click and highlight; auto point: zoom only
         self.reader, self.still = None, None
         if Path(path).suffix.lower() in VIDEO_EXT:
-            self.reader = _ClipReader(Path(path), self.sw, self.sh, seconds)
+            # play the stretch where something happens, framed on where it happens (not an idle centre)
+            from app.media.focus import clip_plan
+
+            from app.media.focus import camera_path
+
+            start, moving = clip_plan(path, seconds, ffmpeg_exe())
+            cam = camera_path(path, start, seconds, self.focus or moving, ffmpeg_exe()) if not self.focus else None
+            self.reader = _ClipReader(Path(path), self.sw, self.sh, seconds, start, self.focus or moving, cam)
         else:
             from app.video.themes import cursor
 
@@ -595,14 +590,32 @@ def parse_compare(spec: str):
 
 
 class _ClipReader:
-    """Decodes a footage file into frames of exactly w x h at FPS (cover-crop, looped if too short)."""
+    """Decodes a footage file into frames of exactly w x h at FPS (cover-crop, looped if too short).
+    With `camera` (see media.focus.camera_path) the crop window moves over the frame, following the action."""
 
-    def __init__(self, path: Path, w: int, h: int, seconds: float):
+    def __init__(self, path: Path, w: int, h: int, seconds: float, start: float = 0.0,
+                 focus: tuple[float, float] | None = None, camera: list | None = None):
         self.size = (w, h)
+        self.camera, self.frame_no = camera, 0
+        if camera:
+            src = _media_size(str(path)) or (w, h)
+            k = max(w / src[0], h / src[1])
+            self.full = (max(w, round(src[0] * k / 2) * 2), max(h, round(src[1] * k / 2) * 2))
+            self.nbytes = self.full[0] * self.full[1] * 3
+            self.proc = subprocess.Popen(
+                [ffmpeg_exe(), "-v", "error", "-stream_loop", "-1", "-ss", f"{start:.2f}", "-i", str(path),
+                 "-t", f"{seconds + 0.5:.3f}", "-an", "-vf", f"scale={self.full[0]}:{self.full[1]},fps={FPS}",
+                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.last = None
+            return
         self.nbytes = w * h * 3
+        fx, fy = focus or (0.5, 0.5)
+        crop = (f"crop={w}:{h}:x='min(max(iw*{fx:.3f}-ow/2,0),iw-ow)':y='min(max(ih*{fy:.3f}-oh/2,0),ih-oh)'"
+                if focus else f"crop={w}:{h}")
         self.proc = subprocess.Popen(
-            [ffmpeg_exe(), "-v", "error", "-stream_loop", "-1", "-i", str(path), "-t", f"{seconds + 0.5:.3f}", "-an",
-             "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={FPS}",
+            [ffmpeg_exe(), "-v", "error", "-stream_loop", "-1", "-ss", f"{start:.2f}", "-i", str(path),
+             "-t", f"{seconds + 0.5:.3f}", "-an",
+             "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,{crop},fps={FPS}",
              "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.last: Image.Image | None = None
@@ -610,7 +623,18 @@ class _ClipReader:
     def next(self) -> Image.Image | None:
         data = self.proc.stdout.read(self.nbytes)
         if len(data) == self.nbytes:
-            self.last = Image.frombytes("RGB", self.size, data)
+            if self.camera:
+                from app.media.focus import at
+
+                big = Image.frombytes("RGB", self.full, data)
+                fx, fy = at(self.camera, self.frame_no / FPS)
+                w, h = self.size
+                x0 = int(min(max(fx * big.width - w / 2, 0), big.width - w))
+                y0 = int(min(max(fy * big.height - h / 2, 0), big.height - h))
+                self.last = big.crop((x0, y0, x0 + w, y0 + h))
+            else:
+                self.last = Image.frombytes("RGB", self.size, data)
+        self.frame_no += 1
         return self.last  # clip ended early: hold the last frame (None if it never produced one)
 
     def close(self) -> None:
@@ -643,7 +667,7 @@ class VideoRenderer:
         logo_small = load_logo(logo_path, int(w * 0.32), int(min(w, h) * 0.085)) if logo_path else None
         logo_big = load_logo(logo_path, int(w * 0.5), int(min(w, h) * 0.2)) if logo_path else None
         self.look = look
-        brand = logo_small or (self._layer(w, Block(req.brand_name, 44, look["fg"], alpha=0.85), req.rtl, margin)
+        brand = logo_small or (self._layer(w, Block(req.brand_name, 44, True, look["fg"], alpha=0.85), req.rtl, margin)
                                if req.brand_name else None)
 
         durs, narration, scene_words = self._timeline(req)
@@ -652,7 +676,9 @@ class VideoRenderer:
         media = [((req.media[i] if i < len(req.media) else "") or "") if not (stats[i] or compare[i]) else ""
                  for i in range(n)]  # a stat / comparison scene is about the number or the contrast, not the app
         focus = [(req.media_focus[i] if i < len(req.media_focus) else None) for i in range(n)]
-        footage = [self._footage(req, i, w, h, durs[i]) for i in range(n)]
+        # stock footage only behind text-only scenes of the dark looks: the light looks stay clean and product-first
+        footage = [self._footage(req, i, w, h, durs[i]) if not media[i] and look["fg"] == themes.WHITE else None
+                   for i in range(n)]
         looks = [themes.on_footage(look) if footage[i] else look for i in range(n)]
         # device per scene: wide media -> browser window, tall -> phone; its layout decides where the text goes
         devices, geos = [], []
@@ -727,6 +753,16 @@ class VideoRenderer:
             else:
                 cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
                 graph = "[1:a]anull[a]"
+            if req.sfx:  # whoosh on cuts, pop when text lands, chime on the end card, clicks: mixed under the rest
+                starts = [sum(d for _, d, _ in layers[:i]) for i in range(len(layers))]
+                cta_i = next((i for i, (_, _, c) in enumerate(layers) if c), None)
+                clicks = [starts[i] + TAP_AT for i, m in enumerate(media)
+                          if m and Path(m).suffix.lower() not in VIDEO_EXT and i < len(focus) and focus[i]]
+                fx_path = Path(tmp) / "sfx.wav"
+                fx_path.write_bytes(sfx.track(sfx.events_for(starts, cta_i, clicks), total))
+                n_in = 1 + int(bool(music)) + int(bool(narration)) + int(not music and not narration)
+                cmd += ["-i", str(fx_path)]
+                graph = graph.replace("[a]", "[pre]") + f";[{n_in}:a]volume=0.55[fx];[pre][fx]amix=inputs=2:duration=first:normalize=0[a]"
             cmd += ["-filter_complex", graph, "-map", "0:v", "-map", "[a]", "-t", f"{total:.3f}",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-movflags", "+faststart", str(out)]
@@ -739,7 +775,8 @@ class VideoRenderer:
                 kind, tr = look["transition"]
                 bg_plan = backgrounds.plan(look["name"], len(layers), req.vary_backgrounds)
                 seed = int(hashlib.sha256((req.music_seed or "|".join(req.scenes)).encode()).hexdigest(), 16) % 1000
-                bg_big = {k: backgrounds.build(k, w, h, primary, secondary, dark, seed) for k in set(bg_plan)}
+                bg_big = {k: backgrounds.build(k, w, h, primary, secondary, dark, seed, look.get("base"))
+                          for k in set(bg_plan)}
                 for idx, (layer, dur, is_cta) in enumerate(layers):
                     path = footage[idx]
                     reader = _ClipReader(path, w, h, dur) if path else None
@@ -760,7 +797,7 @@ class VideoRenderer:
                             t = f / FPS
                             bk = bg_plan[idx]
                             base = backgrounds.frame_at(bg_big[bk], start + t, w, h, lk["glow_speed"],
-                                                        vertical=not bk.startswith("light"))
+                                                        vertical=not bk.startswith(("light", "soft")))
                             if reader is not None:
                                 shot = reader.next()
                                 if shot is not None:
@@ -842,7 +879,10 @@ class VideoRenderer:
         intonation flows across scenes and each scene cut follows the moment its first word is spoken.
         Otherwise each scene gets its own clip and lasts as long as it (+ lead-in and a breath)."""
         n = len(req.scenes)
-        silent = [_scene_seconds(t) for t in req.scenes], [], [None] * n
+        # a scene that shows the product stays long enough to watch it work (recordings: up to 6 s)
+        shows = [i < len(req.media) and bool(req.media[i]) for i in range(n)]
+        silent = [min(6.0, max(4.5, _scene_seconds(t))) if shows[i] else _scene_seconds(t)
+                  for i, t in enumerate(req.scenes)], [], [None] * n
         if not req.voice:
             return silent
         try:

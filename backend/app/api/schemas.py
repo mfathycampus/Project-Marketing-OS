@@ -21,7 +21,8 @@ class BrandProfileIn(BaseModel):
     logo_media_id: str | None = Field(default=None, max_length=40)  # image from the media library
     logo_light_media_id: str | None = Field(default=None, max_length=40)  # white logo for dark backgrounds
     logo_position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
-    video_style: Literal["modern", "calm", "energetic", "corporate"] = "modern"
+    video_style: Literal["auto", "clean", "cream", "tint", "sun", "modern", "calm", "energetic", "corporate"] = "auto"
+    video_voice: Literal["auto", "off"] = "auto"  # off = music and on-screen text only
     website: str = Field(default="", max_length=120)
     offer: str = Field(default="", max_length=120)
 

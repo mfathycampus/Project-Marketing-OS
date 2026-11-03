@@ -138,6 +138,12 @@ def claim_due(session: Session, now: datetime | None = None) -> uuid.UUID | None
     return pid if claimed else None
 
 
+# Which rendered size each platform's feed gets. Instagram and Facebook show 4:5 biggest on phones (and Instagram's
+# profile grid crops squares to 3:4); a 9:16 story design posted to a feed would be letterboxed.
+FEED_ASSET = {"instagram": "instagram_feed", "facebook": "instagram_feed", "linkedin": "linkedin", "x": "x",
+              "tiktok": "tiktok"}
+
+
 def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage | None = None) -> Publication:
     pub = session.get(Publication, pub_id)
     item = session.get(ContentItem, pub.content_item_id)
@@ -145,11 +151,13 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
     asset = session.scalar(select(DesignAsset).where(DesignAsset.content_item_id == item.id)
                            .order_by(DesignAsset.created_at.desc()))
     image = None
-    if asset is not None:
-        try:
-            image = storage.get(asset.storage_key)
+    shaped = (item.design or {}).get("platform_assets", {}).get(FEED_ASSET.get(pub.platform, pub.platform))
+    for key in ([shaped["storage_key"]] if shaped else []) + ([asset.storage_key] if asset is not None else []):
+        try:  # the layout drawn for this platform's feed shape; the base design only when there is none
+            image = storage.get(key)
+            break
         except OSError:
-            image = None
+            continue
     video = None
     if item.media_type == "video":
         vasset = session.scalar(select(VideoAsset).where(VideoAsset.content_item_id == item.id)
@@ -171,7 +179,8 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
         pub.provider = provider.name
         result = provider.publish(PublishPayload(
             platform=pub.platform, headline=item.headline, caption=caption_for(item, pub.platform), cta=item.cta, image=image,
-            item_id=item.id, project_id=pub.project_id, video=video))
+            item_id=item.id, project_id=pub.project_id, video=video,
+            has_cover=bool((item.design or {}).get("platform_assets", {}).get("reel_cover"))))
     except Exception as exc:  # noqa: BLE001 - recorded, retried with backoff
         pub.last_error = str(exc)[:1000]
         attempt.status, attempt.error, attempt.finished_at = "failed", pub.last_error, utcnow()

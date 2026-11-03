@@ -84,6 +84,13 @@ def design_image(item_id: uuid.UUID, format: str | None = None, platform: str | 
     selected = (item.design or {}).get("platform_assets", {}).get(platform or "")
     if selected and LocalStorage()._path(selected["storage_key"]).is_file():
         data = LocalStorage().get(selected["storage_key"])
+        if format == "jpeg" and platform == "reel_cover":  # a 9:16 cover is used as it is, never re-shaped
+            import io
+
+            from PIL import Image
+            buf = io.BytesIO()
+            Image.open(io.BytesIO(data)).convert("RGB").save(buf, "JPEG", quality=92)
+            return Response(buf.getvalue(), media_type="image/jpeg", headers=NO_CACHE)
         if format == "jpeg":
             from app.social.images import instagram_jpeg
             return Response(instagram_jpeg(data), media_type="image/jpeg", headers=NO_CACHE)
