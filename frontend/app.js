@@ -124,6 +124,7 @@ function Project({ id, tab: rawTab }) {
   const cur = tab || "autopilot";
   const readAlert = async (alert) => { await api(`/projects/${id}/alerts/${alert.id}/read`, { method: "POST" }); reloadAlerts(); };
   return html`<h1>${project ? project.name : "..."}</h1>
+    ${currentUser && currentUser.role !== "admin" && html`<${RoleNotice} role=${currentUser.role} />`}
     ${alerts?.length ? html`<div class="global-alert-strip">${alerts.slice(0, 3).map((a) => html`<div><strong>${a.title}</strong><span>${a.reason}</span><button onClick=${() => readAlert(a)}>تمت القراءة</button></div>`)}</div>` : null}
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${cur === k ? "on" : ""} onClick=${() => (location.hash = `#/p/${id}/${k}`)}>${l}</button>`)}</div>
     ${cur === "autopilot" && html`<${Autopilot} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), PLATFORMS, arDate, can }} />`}
@@ -132,6 +133,14 @@ function Project({ id, tab: rawTab }) {
     ${cur === "publish" && html`<${Publishing} pid=${id} query=${query} />`}
     ${cur === "results" && html`<${Results} pid=${id} />`}
     ${cur === "brand" && html`<${BrandBrain} pid=${id} />`}`;
+}
+
+function RoleNotice({ role }) {
+  const text = {
+    editor: "دورك «كاتب»: تكتب وتعدّل وتولّد التصاميم وترسل للاعتماد. الاعتماد والجدولة والنشر للمراجع أو المدير.",
+    reviewer: "دورك «مراجع»: تعدّل وتعتمد وترفض وتجدول وتدير النشر والطيار الآلي. ربط الحسابات والمستخدمون للمدير.",
+  }[role];
+  return text ? html`<p class="role-note">${text}</p>` : null;
 }
 
 /* ---------- Campaigns ---------- */
@@ -262,11 +271,11 @@ function ItemCard({ it, pubs, reload, onEdit }) {
       ${it.status === "pending_approval" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد</button>
         <button class="danger" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/reject`, { method: "POST", body: { reason: "" } })}>رفض</button>`}
       ${it.status === "rejected" && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/transition?to=draft`)}>إعادة لمسودة</button>`}
-      ${it.status === "approved" && unscheduled.length > 0 && html`<button class="primary" disabled=${busy} onClick=${scheduleAllPlatforms}>جدولة${unscheduled.length > 1 ? ` (${unscheduled.length} منصات)` : ""}</button>`}
+      ${it.status === "approved" && unscheduled.length > 0 && can("approve") && html`<button class="primary" disabled=${busy} onClick=${scheduleAllPlatforms}>جدولة${unscheduled.length > 1 ? ` (${unscheduled.length} منصات)` : ""}</button>`}
       ${!["approved", "archived"].includes(it.status) && html`<button disabled=${busy} onClick=${() => onEdit(it)}>تعديل</button>`}
     </div>
     ${pubs.map((pub) => html`<div style="margin-top:8px"><span class=${"badge p-" + pub.status}>${PLATFORMS[pub.platform]}: ${PSTATUS[pub.status]} · ${fmtTime(pub.scheduled_at)}</span>
-      ${["scheduled", "failed"].includes(pub.status) && html`<${ScheduleEditor} pub=${pub} onDone=${reload} />`}</div>`)}
+      ${can("approve") && ["scheduled", "failed"].includes(pub.status) && html`<${ScheduleEditor} pub=${pub} onDone=${reload} />`}</div>`)}
     ${platOpen && html`<${PlatformsModal} it=${it} locked=${pubs} onClose=${() => setPlatOpen(false)} onChanged=${reload} />`}
     ${previewOpen && html`<${MultiPlatformPreview} it=${it} onClose=${() => setPreviewOpen(false)} />`}
   </div>`;
@@ -371,7 +380,7 @@ function CampaignPage({ pid, cid }) {
       <div class="actions">
         <button disabled=${busy || !needDesign} onClick=${() => run(`/projects/${pid}/campaigns/${cid}/designs`)}>توليد كل التصاميم (${needDesign})</button>
         <button disabled=${busy || !redesignable} onClick=${redesignAll}>إعادة توليد كل المنصات (${redesignable})</button>
-        <button class="primary" disabled=${busy || !reviewable} onClick=${approveAll}>اعتماد وجدولة الكل (${reviewable})</button>
+        ${can("approve") && html`<button class="primary" disabled=${busy || !reviewable} onClick=${approveAll}>اعتماد وجدولة الكل (${reviewable})</button>`}
         <span class="row" style="gap:6px;align-items:center"><input type="time" style="width:auto" value=${time} onInput=${(e) => setTime(e.target.value)} />
           <button class="primary" disabled=${busy || !toSchedule} onClick=${scheduleAll}>جدولة المعتمد (${toSchedule})</button></span>
         <button onClick=${() => (location.hash = `#/p/${pid}/calendar`)}>عرض في التقويم</button>
@@ -485,18 +494,18 @@ function PubCard({ p, reload }) {
     <h3>${p.headline}</h3><p style="max-height:none;color:var(--ink)">${p.caption}</p>
     ${p.last_error && html`<p style="color:var(--bad);max-height:none">${p.last_error}</p>`}
     <div class="actions">
-      ${p.status === "needs_check" && html`<button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/confirm-retry`)}>تحققت: أعد النشر</button>
+      ${p.status === "needs_check" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/confirm-retry`)}>تحققت: أعد النشر</button>
         <button class="danger" disabled=${busy} onClick=${() => act(`/publications/${p.id}/cancel`)}>إلغاء آمن</button>`}
       ${p.status === "awaiting_manual" && html`<button onClick=${copy}>نسخ النص</button>
         ${p.media_type === "video" ? html`<a href=${`${API}/content-items/${p.content_item_id}/video`} download=${`reel-${p.id.slice(0, 8)}.mp4`}><button type="button">تنزيل الفيديو</button></a>`
           : html`<a href=${`${API}/content-items/${p.content_item_id}/design/image`} download=${`post-${p.id.slice(0, 8)}.png`}><button type="button">تنزيل الصورة</button></a>`}
         <input style="flex:1;min-width:140px" placeholder="رابط المنشور (اختياري)" value=${url} onInput=${(e) => setUrl(e.target.value)} />
-        <button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/mark-published`, { url: url || null })}>تم النشر</button>`}
+        ${can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/mark-published`, { url: url || null })}>تم النشر</button>`}`}
       ${p.status === "needs_check" && html`<button onClick=${copy}>نسخ النص</button>`}
       ${p.status === "published" && p.external_url && html`<a href=${p.external_url} target="_blank" rel="noopener">فتح المنشور</a>`}
-      ${["scheduled", "failed"].includes(p.status) && html`<${ScheduleEditor} pub=${p} onDone=${reload} />`}
-      ${p.status === "failed" && html`<button disabled=${busy} onClick=${() => act(`/publications/${p.id}/retry`)}>إعادة المحاولة</button>`}
-      ${["scheduled", "awaiting_manual", "failed"].includes(p.status) && html`<button class="danger" disabled=${busy} onClick=${() => act(`/publications/${p.id}/cancel`)}>إلغاء</button>`}
+      ${can("approve") && ["scheduled", "failed"].includes(p.status) && html`<${ScheduleEditor} pub=${p} onDone=${reload} />`}
+      ${p.status === "failed" && can("approve") && html`<button disabled=${busy} onClick=${() => act(`/publications/${p.id}/retry`)}>إعادة المحاولة</button>`}
+      ${["scheduled", "awaiting_manual", "failed"].includes(p.status) && can("approve") && html`<button class="danger" disabled=${busy} onClick=${() => act(`/publications/${p.id}/cancel`)}>إلغاء</button>`}
     </div></div>`;
 }
 
@@ -505,7 +514,7 @@ function Publishing({ pid, query }) {
   useEffect(() => { const t = setInterval(reload, 10000); return () => clearInterval(t); }, []);
   if (!list) return html`<${Busy} text="تحميل..." />`;
   const groups = [["needs_check", "يحتاج تحققًا قبل الإعادة"], ["awaiting_manual", "بانتظار النشر اليدوي"], ["failed", "فشل"], ["scheduled", "مجدول"], ["published", "تم النشر"]];
-  return html`<${Connections} pid=${pid} query=${query || {}} />
+  return html`${can("admin") ? html`<${Connections} pid=${pid} query=${query || {}} />` : html`<p class="muted">ربط حسابات المنصات وفصلها من صلاحيات المدير.</p>`}
     <p class="muted">المنصات المتصلة تُنشر تلقائيًا في الموعد. غيرها يُجهَّز لتنشره يدويًا بنسخ النص وتنزيل الصورة.</p>
     ${list.filter((p) => p.status !== "cancelled").length === 0 && html`<p class="muted">لا توجد منشورات مجدولة. اعتمد المنشورات في صفحة الحملة ثم اضغط "جدولة المعتمد".</p>`}
     ${groups.map(([st, label]) => { const rows = list.filter((p) => p.status === st); return rows.length ? html`<h2>${label} (${rows.length})</h2><div class="grid">${rows.map((p) => html`<${PubCard} key=${p.id} p=${p} reload=${reload} />`)}</div>` : null; })}`;
