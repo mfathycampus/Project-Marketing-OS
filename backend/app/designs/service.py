@@ -1,3 +1,4 @@
+import logging
 import hashlib
 import io
 import json
@@ -20,6 +21,8 @@ from app.config import settings
 from app.media.library import get_library
 from app.video import broll, voice
 from app.video.renderer import PLATFORM_ASPECT, VideoRenderer, VideoRequest, scenes_for
+
+log = logging.getLogger(__name__)
 
 
 PLATFORM_SIZES = {
@@ -49,6 +52,7 @@ class DesignService:
         self.session = session
         self.provider = provider
         self.storage = storage or LocalStorage()
+        self.last_qa: dict[str, dict | None] = {}  # renderer measurements of the last render, per size
 
     def _prepare(self, item_id: uuid.UUID):
         item = self.session.get(ContentItem, item_id)
@@ -165,7 +169,9 @@ class DesignService:
             from app.heavy import HEAVY
 
             with HEAVY:  # never at the same time as a studio video render
+                self.last_qa = {}
                 result = self.provider.render(req)
+                self.last_qa["base"] = getattr(result, "qa", None)
                 key = f"designs/{item.project_id}/{item.id}/{digest}.png"
                 self.storage.put(key, result.png)
                 platform_assets = self._create_platform_assets(item, digest, result.png, req)
@@ -186,6 +192,12 @@ class DesignService:
             item.design = {**(item.design or {}), "rendered_at": int(time.time())}
             if platform_assets:
                 item.design = {**item.design, "platform_assets": platform_assets}
+            # measured layout checks (Chromium) + copy checks, shown on the card; never fails a finished render
+            try:
+                from app.content.quality import check_item
+                item.design = {**item.design, "qa": check_item(self.session, item, self.last_qa)}
+            except Exception:  # noqa: BLE001
+                log.exception("quality check failed for %s", item.id)
             if video is not None:
                 self.session.add(VideoAsset(content_item_id=item.id, job_id=job.id, storage_key=vkey,
                                             width=video.width, height=video.height, duration_ms=video.duration_ms))
@@ -218,6 +230,7 @@ class DesignService:
             key = f"designs/{item.project_id}/{item.id}/{digest}-{platform}.png"
             self.storage.put(key, data)
             assets[platform] = {"storage_key": key, "width": size[0], "height": size[1], "layout": "responsive" if result else "crop_fallback"}
+            self.last_qa[platform] = getattr(result, "qa", None) if result else None
         return assets
 
     def generate(self, item_id: uuid.UUID, force: bool = False) -> DesignAsset:

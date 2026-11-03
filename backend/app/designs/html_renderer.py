@@ -106,11 +106,18 @@ class HtmlRenderer:
             try:
                 page = browser.new_page(viewport={"width": w, "height": h})
                 page.set_content(html, wait_until="load")
-                page.wait_for_timeout(50)  # let the fit script settle
+                try:  # the fit script runs once the fonts are loaded, then sets __done
+                    page.wait_for_function("window.__done === true", timeout=5000)
+                except Exception:  # noqa: BLE001 - render what is there rather than fail
+                    page.wait_for_timeout(50)
                 png = page.screenshot(type="png")
+                try:
+                    qa = page.evaluate("window.__qa || null")
+                except Exception:  # noqa: BLE001 - a check must never fail a render
+                    qa = None
             finally:
                 browser.close()
-        return DesignResult(png=png, width=w, height=h)
+        return DesignResult(png=png, width=w, height=h, qa=qa)
 
     def render_platform(self, req: DesignRequest) -> DesignResult:
         return self.render(req)

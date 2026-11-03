@@ -4,6 +4,7 @@ import htm from "htm";
 import { Autopilot } from "./pages/autopilot.js";
 import { Login, Users, Audit, Account } from "./pages/account.js";
 import { SystemStatus } from "./pages/system.js";
+import { Quality } from "./pages/quality.js";
 
 const html = htm.bind(h);
 const API = "/api/v1";
@@ -299,6 +300,7 @@ function ItemCard({ it, pubs, reload, onEdit }) {
     <h3>${it.headline}</h3>
     <p>${it.caption}</p>
     <p class="muted" style="max-height:none">${it.planned_date ? arDate(it.planned_date) : ""} · قالب: ${TEMPLATE_LABELS[it.design?.template_key] || it.design?.template_key || "افتراضي"}</p>
+    ${hasImg && !["approved", "archived"].includes(it.status) && html`<${Quality} qa=${it.design?.qa} />`}
     <div class="actions" style="margin-bottom:8px">
       ${platforms.map((pl, i) => html`<span class="badge">${PLATFORMS[pl] || pl}${i === 0 ? " ●" : ""}</span>`)}
       ${!["archived"].includes(it.status) && html`<button disabled=${busy} onClick=${() => setPlatOpen(true)}>المنصات</button>`}
