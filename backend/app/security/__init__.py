@@ -174,6 +174,7 @@ _A = r"[0-9a-fA-F-]{36}"
 RULES: list[tuple[str, re.Pattern, str]] = [  # (methods, path below /api/v1, level); first match wins
     ("*", re.compile(r"^/users(/.*)?$"), "admin"),
     ("*", re.compile(r"^/audit(/.*)?$"), "admin"),
+    ("*", re.compile(r"^/system(/.*)?$"), "admin"),
     ("GET", re.compile(r"^/(meta|linkedin|canva)/connect$"), "admin"),
     ("POST", re.compile(r"^/(meta|linkedin)/select$"), "admin"),
     ("DELETE", re.compile(rf"^/projects/{_A}/social-connections/{_A}$"), "admin"),

@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import JSON, ForeignKey, String, Text
+from sqlalchemy import JSON, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base, IdMixin, TimestampMixin
@@ -13,6 +13,7 @@ class Project(Base, IdMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), default="active")  # active | archived
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Riyadh")
+    ai_budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)  # monthly AI cap; None = the default
 
     brand_profile: Mapped["BrandProfile | None"] = relationship(
         back_populates="project", uselist=False, cascade="all, delete-orphan"

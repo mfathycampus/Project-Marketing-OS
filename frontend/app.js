@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef } from "preact/hooks";
 import htm from "htm";
 import { Autopilot } from "./pages/autopilot.js";
 import { Login, Users, Audit, Account } from "./pages/account.js";
+import { SystemStatus } from "./pages/system.js";
 
 const html = htm.bind(h);
 const API = "/api/v1";
@@ -1136,6 +1137,7 @@ function App() {
   else if (parts[0] === "studio") view = html`<${Studio} />`;
   else if (parts[0] === "users" && can("admin")) view = html`<${Users} ui=${ui} />`;
   else if (parts[0] === "audit" && can("admin")) view = html`<${Audit} ui=${ui} />`;
+  else if (parts[0] === "system" && can("admin")) view = html`<${SystemStatus} ui=${ui} />`;
   else if (parts[0] === "account" && me) view = html`<${Account} ui=${ui} me=${me} />`;
   else if ((parts[0] || "").split("?")[0] === "media") {
     const q = Object.fromEntries(new URLSearchParams((parts[0] || "").split("?")[1] || ""));
@@ -1143,7 +1145,7 @@ function App() {
   }
   else view = html`<${Projects} />`;
   return html`<header><a href="#/">Marketing OS</a><a href="#/studio">استوديو الفيديو</a><a href="#/media">مكتبة الوسائط</a><span class="sp"></span>
-    ${me && can("admin") && html`<a href="#/users">المستخدمون</a><a href="#/audit">السجل</a>`}
+    ${me && can("admin") && html`<a href="#/system">حالة النظام</a><a href="#/users">المستخدمون</a><a href="#/audit">السجل</a>`}
     ${me ? html`<a href="#/account" class="muted" style="font-weight:400">${me.name || me.username} · ${{ admin: "مدير", reviewer: "مراجع", editor: "كاتب" }[me.role]}</a><button onClick=${logout}>خروج</button>` : html`<a href="/docs" class="muted" style="font-weight:400">API</a>`}</header>
     <main>${view}</main>${toast && html`<div class=${"toast" + (toast.ok ? " ok" : "")} onClick=${() => setToast(null)}>${toast.m}</div>`}`;
 }

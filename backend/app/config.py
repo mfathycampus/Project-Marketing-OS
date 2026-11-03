@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     alert_webhook_url: str = ""  # optional Slack/Teams-compatible JSON webhook
     telegram_bot_token: str = ""  # optional: notices (approval needed, gaps, failures) to Telegram via @BotFather bot
     telegram_chat_id: str = ""  # your chat id (send /start to the bot, then see docs/autopilot-ar.md)
+    ai_monthly_budget_usd: float = 30.0  # per project, unless the project sets its own (0 = no cap)
     autopilot_interval_s: float = 600.0  # how often the autopilot checks every project (0 = off)
     auto_reschedule_on_alert: bool = False  # opt-in: move future posts after a confirmed drop
     publish_max_attempts: int = 3

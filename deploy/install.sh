@@ -59,7 +59,7 @@ say "1/9 System packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q curl ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https \
-  sqlite3 rclone gnupg ffmpeg fonts-dejavu-core fonts-noto-core tzdata iptables-persistent netfilter-persistent >/dev/null
+  sqlite3 rclone gnupg rsync ffmpeg fonts-dejavu-core fonts-noto-core tzdata iptables-persistent netfilter-persistent >/dev/null
 timedatectl set-timezone Asia/Riyadh 2>/dev/null || true
 
 if ! command -v caddy >/dev/null; then
@@ -85,6 +85,15 @@ if [[ $FIRST_RUN -eq 0 ]] && systemctl is-active --quiet "$SERVICE"; then
 fi
 
 say "3/9 Code"
+# Keep the running code: if the new version does not start, the update puts this one back by itself
+# (and deploy/rollback.sh can do it by hand later).
+PREV_DIR=${APP_DIR}-previous
+CODE_EXCLUDES=(--exclude .env --exclude backend/.env --exclude backend/.venv --exclude backend/var
+               --exclude 'backend/marketing.db*')
+if [[ $FIRST_RUN -eq 0 ]]; then
+  mkdir -p "$PREV_DIR"
+  rsync -a --delete "${CODE_EXCLUDES[@]}" "$APP_DIR/" "$PREV_DIR/"
+fi
 # The archive comes from `git archive`: it never contains .env, the database or var/storage, so those stay as they are.
 tmp=$(mktemp -d); tar -xzf "$CODE" -C "$tmp"
 for keep in .env backend/.env backend/marketing.db backend/marketing.db-wal backend/marketing.db-shm backend/var backend/.venv; do
@@ -246,7 +255,7 @@ EOF
   /usr/local/bin/marketing-os-duckdns || warn "DuckDNS update failed: check the token"
   echo "*/5 * * * * root /usr/local/bin/marketing-os-duckdns" > /etc/cron.d/marketing-os-duckdns
 fi
-chmod 755 "$APP_DIR/deploy/backup.sh" "$APP_DIR/deploy/restore.sh" "$APP_DIR/deploy/offsite-setup.sh"
+chmod 755 "$APP_DIR/deploy/backup.sh" "$APP_DIR/deploy/restore.sh" "$APP_DIR/deploy/offsite-setup.sh" "$APP_DIR/deploy/rollback.sh"
 [[ -f "$CONF_DIR/backup.env" ]] || warn "no off-site backup yet: run  sudo $APP_DIR/deploy/offsite-setup.sh"
 cat > /etc/systemd/system/$SERVICE-backup.service <<EOF
 [Unit]
@@ -284,7 +293,20 @@ for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
   sleep 2
 done
-[[ $ok -eq 1 ]] || { journalctl -u $SERVICE -n 40 --no-pager; die "the app did not start (log above)"; }
+if [[ $ok -ne 1 ]]; then
+  journalctl -u $SERVICE -n 40 --no-pager
+  if [[ $FIRST_RUN -eq 0 && -d "$PREV_DIR/backend" ]]; then
+    warn "the new version did not start: putting the previous version back"
+    systemctl stop $SERVICE-worker $SERVICE 2>/dev/null || true
+    rsync -a --delete "${CODE_EXCLUDES[@]}" "$PREV_DIR/" "$APP_DIR/"
+    chown -R "$APP_USER:$APP_USER" "$APP_DIR"
+    systemctl start $SERVICE; sleep 5; systemctl start $SERVICE-worker
+    curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 \
+      && die "UPDATE ROLLED BACK: the site runs the previous version again. Send the log above to fix the new one." \
+      || die "the new version failed AND the previous one did not start: run  sudo $APP_DIR/deploy/rollback.sh --with-db"
+  fi
+  die "the app did not start (log above)"
+fi
 
 echo
 echo "================================================================"

@@ -30,6 +30,13 @@ if [[ -f "$BACKUP_ENV" ]]; then
   . "$BACKUP_ENV"
 fi
 
+STATUS_FILE="$APP_DIR/backend/var/backup-status.json"   # read by the app's "System status" page
+write_status() {  # $1 = offsite: ok | failed | off
+  mkdir -p "$(dirname "$STATUS_FILE")"
+  printf '{"at": "%s", "kind": "%s", "offsite": "%s", "files": %s}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" \
+    "$KIND" "$1" "${#made[@]}" > "$STATUS_FILE" 2>/dev/null && chmod 644 "$STATUS_FILE" 2>/dev/null || true
+}
+
 ping_hc() {  # $1 = "" (success) or "/fail"
   [[ -n "$HEALTHCHECK_URL" ]] && curl -fsS -m 10 --retry 3 "$HEALTHCHECK_URL$1" -o /dev/null || true
 }
@@ -80,13 +87,16 @@ if [[ -n "$OFFSITE_REMOTE" ]]; then
        --timeout 60s --contimeout 15s --quiet; then
     echo "WARNING: the off-site upload failed or took longer than ${limit}s; the local copy is fine" >&2
     ping_hc /fail
+    write_status failed
     echo "backup ($KIND) done locally: $BACKUP_DIR"
     exit 0
   fi
   timeout 300 rclone delete "$OFFSITE_REMOTE" --min-age "${OFFSITE_KEEP_DAYS}d" --quiet || true
   echo "off-site copy uploaded to $OFFSITE_REMOTE (${#made[@]} files, encrypted)"
+  write_status ok
 else
   echo "WARNING: no off-site copy (OFFSITE_REMOTE not set in $BACKUP_ENV) — the backups live on this server only" >&2
+  write_status off
 fi
 
 ping_hc ""

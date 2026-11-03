@@ -132,6 +132,12 @@ class AIOrchestrator:
     def _run(self, project_id: uuid.UUID, operation: str, prompt_version: str, llm_req: LLMRequest,
              request_dump: dict, validate):
         """Call the model with one repair retry, validate, and audit the run in `ai_runs`."""
+        from app.ai.costs import BudgetExceeded, check_budget
+
+        try:
+            check_budget(self.session, project_id)
+        except BudgetExceeded as exc:
+            raise AIGenerationError(str(exc)) from exc
         run = AIRun(
             project_id=project_id, operation=operation, prompt_version=prompt_version,
             model=getattr(self.provider, "model", "unknown"), status="error", attempts=1,
