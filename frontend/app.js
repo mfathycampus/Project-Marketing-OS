@@ -2,6 +2,7 @@ import { h, render } from "preact";
 import { useState, useEffect, useCallback, useRef } from "preact/hooks";
 import htm from "htm";
 import { Autopilot } from "./pages/autopilot.js";
+import { Login, Users, Audit, Account } from "./pages/account.js";
 
 const html = htm.bind(h);
 const API = "/api/v1";
@@ -16,12 +17,18 @@ const OBJECTIVES = { increase_orders: "زيادة الطلبات", brand_awarene
 const TEMPLATE_LABELS = { offer_square: "عرض", quote_square: "معرفة", announcement_story: "ستوري", problem_solution_square: "مشكلة وحل", steps_square: "خطوات" };
 
 let toastSetter = () => {};
+let csrfToken = "";  // sent with every change; the server refuses changes without it (CSRF protection)
+let onUnauthorized = () => {};
+let currentUser = null;  // {username, role, ...} or null when the app runs without users
+const can = (level) => !currentUser || ({ editor: 1, reviewer: 2, admin: 3 }[currentUser.role] || 0) >= { edit: 1, approve: 2, admin: 3 }[level];
 async function api(path, opts = {}) {
+  const method = (opts.method || "GET").toUpperCase();
   const res = await fetch(API + path, {
     ...opts,
-    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(method !== "GET" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}), ...(opts.headers || {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
+  if (res.status === 401) { onUnauthorized(); throw new Error("سجّل الدخول أولًا"); }
   if (!res.ok) {
     let detail = res.statusText;
     try { const j = await res.json(); detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
@@ -119,7 +126,7 @@ function Project({ id, tab: rawTab }) {
   return html`<h1>${project ? project.name : "..."}</h1>
     ${alerts?.length ? html`<div class="global-alert-strip">${alerts.slice(0, 3).map((a) => html`<div><strong>${a.title}</strong><span>${a.reason}</span><button onClick=${() => readAlert(a)}>تمت القراءة</button></div>`)}</div>` : null}
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${cur === k ? "on" : ""} onClick=${() => (location.hash = `#/p/${id}/${k}`)}>${l}</button>`)}</div>
-    ${cur === "autopilot" && html`<${Autopilot} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), PLATFORMS, arDate }} />`}
+    ${cur === "autopilot" && html`<${Autopilot} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), PLATFORMS, arDate, can }} />`}
     ${cur === "campaigns" && html`<${Campaigns} pid=${id} />`}
     ${cur === "calendar" && html`<${Calendar} pid=${id} />`}
     ${cur === "publish" && html`<${Publishing} pid=${id} query=${query} />`}
@@ -252,7 +259,7 @@ function ItemCard({ it, pubs, reload, onEdit }) {
       ${["ai_generated", "draft"].includes(it.status) && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>توليد التصميم</button>`}
       ${it.status === "design_ready" && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/submit`)}>إرسال للموافقة</button>
         <button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>إعادة التصميم</button>`}
-      ${it.status === "pending_approval" && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد</button>
+      ${it.status === "pending_approval" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد</button>
         <button class="danger" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/reject`, { method: "POST", body: { reason: "" } })}>رفض</button>`}
       ${it.status === "rejected" && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/transition?to=draft`)}>إعادة لمسودة</button>`}
       ${it.status === "approved" && unscheduled.length > 0 && html`<button class="primary" disabled=${busy} onClick=${scheduleAllPlatforms}>جدولة${unscheduled.length > 1 ? ` (${unscheduled.length} منصات)` : ""}</button>`}
@@ -615,7 +622,7 @@ function MediaLibraryPage({ fromUrl }) {
         fd.append("file", f);
         fd.append("description", desc);
         if (!unassignedView) fd.append("project_id", pid);
-        const res = await fetch(`${API}/media`, { method: "POST", body: fd });
+        const res = await fetch(`${API}/media`, { method: "POST", body: fd, headers: { "X-CSRF-Token": csrfToken } });
         if (!res.ok) { let d = res.statusText; try { d = (await res.json()).detail; } catch {} toastSetter(`${f.name}: ${d}`); }
       }
       setDesc(""); e.target.reset(); reload();
@@ -871,7 +878,7 @@ function UgcBox({ opt, media, reload, pid }) {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("options", JSON.stringify({ ...o, notes: o.notes || topic, project_id: pid }));
-      const res = await fetch(`${API}/studio/ugc`, { method: "POST", body: fd });
+      const res = await fetch(`${API}/studio/ugc`, { method: "POST", body: fd, headers: { "X-CSRF-Token": csrfToken } });
       if (!res.ok) { let d = res.statusText; try { d = (await res.json()).detail; } catch {} toastSetter(typeof d === "string" ? d : JSON.stringify(d)); return; }
       toastSetter("تم الرفع — يجري تفريغ الكلام والمونتاج، يظهر التقدم بالأسفل", true);
       setFile(null);
@@ -1047,17 +1054,31 @@ function Results({ pid }) {
 function App() {
   const parts = useHash();
   const [toast, setToast] = useState(null);
+  const [auth, setAuth] = useState(null);  // /auth/me
   const timer = useRef();
   toastSetter = (m, ok = false) => { setToast({ m, ok }); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(null), 6000); };
+  const loadMe = () => fetch(API + "/auth/me").then((r) => r.json()).then((m) => { csrfToken = m.csrf || ""; currentUser = m.user; setAuth(m); }).catch(() => setAuth({ auth: false }));
+  useEffect(() => { loadMe(); }, []);
+  onUnauthorized = () => setAuth((a) => (a && a.mode === "users" ? { ...a, user: null } : a));
+  if (!auth) return html`<main><${Busy} text="تحميل..." /></main>`;
+  if (auth.mode === "users" && !auth.user) return html`<main><${Login} onDone=${(r) => { csrfToken = r.csrf; currentUser = r.user; setAuth({ ...auth, user: r.user, csrf: r.csrf }); }} /></main>`;
+  const ui = { api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), PLATFORMS, arDate };
+  const logout = async () => { try { await api("/auth/logout", { method: "POST" }); } catch {} csrfToken = ""; currentUser = null; location.hash = "#/"; loadMe(); };
+  const me = auth.user;
   let view;
   if (parts[0] === "p" && parts[1]) view = parts[2] === "c" && parts[3] ? html`<${CampaignPage} pid=${parts[1]} cid=${parts[3]} />` : html`<${Project} id=${parts[1]} tab=${parts[2]} key=${parts[1]} />`;
   else if (parts[0] === "studio") view = html`<${Studio} />`;
+  else if (parts[0] === "users" && can("admin")) view = html`<${Users} ui=${ui} />`;
+  else if (parts[0] === "audit" && can("admin")) view = html`<${Audit} ui=${ui} />`;
+  else if (parts[0] === "account" && me) view = html`<${Account} ui=${ui} me=${me} />`;
   else if ((parts[0] || "").split("?")[0] === "media") {
     const q = Object.fromEntries(new URLSearchParams((parts[0] || "").split("?")[1] || ""));
     view = html`<${MediaLibraryPage} fromUrl=${q.p || ""} />`;
   }
   else view = html`<${Projects} />`;
-  return html`<header><a href="#/">Marketing OS</a><a href="#/studio">استوديو الفيديو</a><a href="#/media">مكتبة الوسائط</a><span class="sp"></span><a href="/docs" class="muted" style="font-weight:400">API</a></header>
+  return html`<header><a href="#/">Marketing OS</a><a href="#/studio">استوديو الفيديو</a><a href="#/media">مكتبة الوسائط</a><span class="sp"></span>
+    ${me && can("admin") && html`<a href="#/users">المستخدمون</a><a href="#/audit">السجل</a>`}
+    ${me ? html`<a href="#/account" class="muted" style="font-weight:400">${me.name || me.username} · ${{ admin: "مدير", reviewer: "مراجع", editor: "كاتب" }[me.role]}</a><button onClick=${logout}>خروج</button>` : html`<a href="/docs" class="muted" style="font-weight:400">API</a>`}</header>
     <main>${view}</main>${toast && html`<div class=${"toast" + (toast.ok ? " ok" : "")} onClick=${() => setToast(null)}>${toast.m}</div>`}`;
 }
 

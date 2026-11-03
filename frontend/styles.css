@@ -76,3 +76,10 @@ input[type=color]{padding:2px;height:40px;width:56px}
 .ap-item{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-top:3px}
 .ap-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 @media (max-width:760px){.ap-days{grid-template-columns:repeat(2,minmax(0,1fr))}.ap-kpi{grid-template-columns:repeat(2,1fr)}}
+
+/* users, audit, login */
+.login{max-width:380px;margin:60px auto}.login h1{text-align:center}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}.tbl th,.tbl td{text-align:start;padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tbl th{color:var(--muted);font-weight:600}.tbl tr.off{opacity:.55}.tbl tr.warnrow td{color:var(--warn)}.tbl select{width:auto}
+header button{padding:4px 10px}
+@media (max-width:640px){.tbl{font-size:12px}.tbl td,.tbl th{padding:5px}}

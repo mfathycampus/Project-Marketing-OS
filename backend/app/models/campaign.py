@@ -63,6 +63,7 @@ class ContentStatusHistory(Base, IdMixin):
     from_status: Mapped[str] = mapped_column(String(30))
     to_status: Mapped[str] = mapped_column(String(30))
     note: Mapped[str] = mapped_column(String(300), default="")
+    actor: Mapped[str] = mapped_column(String(80), default="", server_default="")  # username, "autopilot" or ""
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

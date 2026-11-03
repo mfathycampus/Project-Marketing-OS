@@ -69,6 +69,9 @@ def tick(session: Session, project_id: uuid.UUID, llm=None, now: datetime | None
         return {"enabled": False}
     today = planner.project_today(project, now)
     report: dict = {"enabled": True}
+    from app import security
+    actor = security.current.set(security.Principal(id=None, username="autopilot", role="admin", via="system")) \
+        if security.current.get() is None else None
     try:
         report["lessons"] = _refresh_lessons(session, project, llm)
         report["designs_queued"], report["submitted"] = _advance(session, project)
@@ -85,6 +88,9 @@ def tick(session: Session, project_id: uuid.UUID, llm=None, now: datetime | None
         log.exception("autopilot tick failed for %s", project_id)
         cfg.last_error, cfg.last_status = str(exc)[:2000], "فشل التشغيل الأخير"
         report["error"] = str(exc)
+    finally:
+        if actor is not None:
+            security.current.reset(actor)
     cfg.last_run_at = now
     session.commit()
     return report

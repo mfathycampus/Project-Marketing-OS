@@ -6,9 +6,10 @@ from app.models.campaign_job import CampaignJob
 from app.models.insights import Lesson, PerformanceAlert, PostMetric
 from app.models.publication import Publication, PublicationAttempt
 from app.models.social import MetaPending, SocialConnection
+from app.models.user import AuditEvent, User, UserSession
 from app.models.project import AudienceProfile, BrandProfile, BrandRule, Product, Project
 
 __all__ = [
-    "AIRun", "AutopilotSettings", "CanvaConnection", "DesignAsset", "DesignJob", "AudienceProfile", "BrandProfile", "BrandRule",
+    "AIRun", "AuditEvent", "User", "UserSession", "AutopilotSettings", "CanvaConnection", "DesignAsset", "DesignJob", "AudienceProfile", "BrandProfile", "BrandRule",
     "Campaign", "CampaignJob", "ContentItem", "Lesson", "PerformanceAlert", "PostMetric", "ContentStatusHistory", "ContentVariant", "MetaPending", "Product", "Project", "Publication", "PublicationAttempt", "SocialConnection", "VideoAsset",
 ]

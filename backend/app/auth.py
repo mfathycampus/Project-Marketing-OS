@@ -1,28 +1,44 @@
-"""Optional HTTP Basic protection for the whole app (enable by setting APP_PASSWORD in .env).
+"""Who is calling, may they do it, and the record of what they changed.
 
-Needed when the server is exposed through a public tunnel. A few paths must stay open:
-- /health (the public-URL self check)
-- /api/v1/meta/callback (Meta redirects the browser here; the signed state protects it)
-- /api/v1/linkedin/callback and /api/v1/canva/callback (same: OAuth redirects, protected by their state)
-- GET /api/v1/content-items/<uuid>/design/image and GET .../video (Instagram downloads the picture or the
-  Reel from the internet, without our password; the ids are random UUIDs)
+Modes
+- open:   no users and no APP_PASSWORD (local quick start, tests) -> everything allowed, nothing asked.
+- legacy: APP_PASSWORD set but no users yet (before the first start-up created the admin) -> HTTP Basic.
+- users:  at least one user -> a browser session (login page, HttpOnly cookie, CSRF header on changes).
+A few paths stay public: /health, the OAuth callbacks (protected by their signed state), the read-only
+picture/video URLs Instagram downloads while publishing, the login itself and the static UI.
 """
 import base64
 import hmac
+import logging
 import re
 
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
+from app import db, security
 from app.config import settings
 
+log = logging.getLogger("auth")
+
 _PUBLIC = (
-    re.compile(r"^/health$"),
+    re.compile(r"^/health(/ready)?$"),
     re.compile(r"^/api/v1/(meta|linkedin|canva)/callback$"),
+    re.compile(r"^/api/v1/auth/(login|me)$"),
+    re.compile(r"^/ui(/.*)?$"),
+    re.compile(r"^/$"),
 )
 _PUBLIC_GET = (  # read-only media that the platforms fetch while publishing
     re.compile(r"^/api/v1/content-items/[0-9a-fA-F-]{36}/design/image$"),
     re.compile(r"^/api/v1/content-items/[0-9a-fA-F-]{36}/video$"),
 )
+_SAFE = ("GET", "HEAD", "OPTIONS")
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                                "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+                                "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
+}
 
 
 def is_public(method: str, path: str) -> bool:
@@ -34,6 +50,7 @@ def is_public(method: str, path: str) -> bool:
 
 
 def credentials_ok(header: str | None) -> bool:
+    """Legacy HTTP Basic with APP_USER / APP_PASSWORD (only before any user exists)."""
     if not header or not header.lower().startswith("basic "):
         return False
     try:
@@ -44,10 +61,81 @@ def credentials_ok(header: str | None) -> bool:
         hmac.compare_digest(pwd.encode(), settings.app_password.encode())
 
 
-async def basic_auth_middleware(request, call_next):
-    if not settings.app_password or is_public(request.method, request.url.path):
-        return await call_next(request)
-    if credentials_ok(request.headers.get("authorization")):
-        return await call_next(request)
-    return Response("Authentication required", status_code=401,
-                    headers={"WWW-Authenticate": 'Basic realm="Marketing OS", charset="UTF-8"'})
+def client_ip(request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _deny(status: int, msg: str) -> Response:
+    return JSONResponse({"detail": msg}, status_code=status)
+
+
+def _identify(request) -> tuple[security.Principal | None, Response | None]:
+    with db.SessionLocal() as s:
+        has_users = security.users_exist(s)
+        if not has_users and not settings.app_password:
+            return security.Principal(id=None, username="", role="admin", via="open"), None
+        if not has_users:  # legacy single password
+            if credentials_ok(request.headers.get("authorization")):
+                return security.Principal(id=None, username=settings.app_user, role="admin", via="basic"), None
+            return None, _deny(401, "سجّل الدخول أولًا")
+        token = request.cookies.get(security.SESSION_COOKIE)
+        p = security.principal_from_token(s, token) if token else None
+        if p is None:
+            return None, _deny(401, "سجّل الدخول أولًا")
+        return p, None
+
+
+def _audit(request, response_status: int, p: security.Principal | None) -> None:
+    import uuid
+
+    from app.models import AuditEvent
+
+    route = request.scope.get("route")
+    params = {k: str(v) for k, v in (request.scope.get("path_params") or {}).items()}
+    action = f"{request.method} {getattr(route, 'path', request.url.path)}"
+    if action.startswith(f"{request.method} /api/v1"):
+        action = request.method + " " + action.split("/api/v1", 1)[1]
+    try:
+        with db.SessionLocal() as s:
+            s.add(AuditEvent(user_id=uuid.UUID(p.id) if p and p.id else None, username=p.username if p else "",
+                             action=action[:200], method=request.method, path=request.url.path[:500], params=params,
+                             project_id=params.get("project_id"), status=response_status, ip=client_ip(request)))
+            s.commit()
+    except Exception:  # noqa: BLE001 - the audit must never break the request
+        log.exception("audit write failed")
+
+
+async def auth_middleware(request, call_next):
+    path, method = request.url.path, request.method
+    if is_public(method, path):
+        response = await call_next(request)
+    else:
+        p, denied = _identify(request)
+        if denied is not None:
+            response = denied
+        else:
+            level = security.required_level(method, path)
+            if p.via == "session" and method not in _SAFE and \
+                    not hmac.compare_digest(request.headers.get("x-csrf-token", ""), p.csrf):
+                response = _deny(403, "انتهت صلاحية الصفحة؛ أعد تحميلها")
+            elif not security.allowed(p.role, level):
+                response = _deny(403, f"هذا الإجراء ليس من صلاحيات دور «{security.ROLE_AR.get(p.role, p.role)}»")
+                if p.via != "open":
+                    _audit(request, 403, p)  # refused attempts are worth knowing about too
+            else:
+                token = security.current.set(p)
+                try:
+                    response = await call_next(request)
+                finally:
+                    security.current.reset(token)
+                if method not in _SAFE and path.startswith("/api/v1/") and p.via != "open":
+                    _audit(request, response.status_code, p)
+    for k, v in SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+    if request.headers.get("x-forwarded-proto") == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
+# kept for imports elsewhere
+basic_auth_middleware = auth_middleware

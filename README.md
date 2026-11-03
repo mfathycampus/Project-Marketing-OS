@@ -20,4 +20,4 @@ alembic upgrade head
 uvicorn app.main:app --reload
 pytest
 ```
-See `docs/decisions.md`. Autopilot (daily content from results, approve-only): `docs/autopilot-ar.md`.
+See `docs/decisions.md`. Autopilot (daily content from results, approve-only): `docs/autopilot-ar.md`. Users, roles, audit: `docs/users-ar.md`.

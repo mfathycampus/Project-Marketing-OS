@@ -118,6 +118,7 @@ def test_existing_media_is_assigned_only_where_the_owner_is_certain(client, fake
     from app.models import BrandProfile, Project
 
     session.get(Project, uuid.UUID(a)).brand_profile.logo_media_id = logo_a["id"]
+    session.commit()  # before the API calls below: in tests every session shares one connection
     for pid, mids in ((b, [used_by_b["id"], shared["id"]]), (a, [shared["id"]])):
         fake_llm.responses.append(campaign_payload(n=1))
         item = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()["items"][0]
