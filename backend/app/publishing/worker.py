@@ -93,8 +93,26 @@ class InsightsWorker:
     def _loop(self) -> None:
         next_metrics = time.monotonic() + 120  # first results fetch shortly after start-up
         next_alerts = time.monotonic() + min(settings.alert_poll_interval_s, 10)
+        next_accounts = time.monotonic() + 60  # connected accounts: once a day
+        next_due = time.monotonic() + 30  # posts due in the next 2 hours: every 10 minutes
         while not self._stop.is_set():
             heartbeat.beat(self.name)
+            if time.monotonic() >= next_accounts:
+                next_accounts = time.monotonic() + 24 * 3600
+                try:
+                    with heartbeat.busy(self.name), SessionLocal() as s:
+                        from app.publishing.monitor import check_accounts
+                        log.info("accounts checked: %s", check_accounts(s))
+                except Exception:  # noqa: BLE001
+                    log.exception("account check error")
+            if time.monotonic() >= next_due:
+                next_due = time.monotonic() + 600
+                try:
+                    with SessionLocal() as s:
+                        from app.publishing.monitor import check_due_soon
+                        check_due_soon(s)
+                except Exception:  # noqa: BLE001
+                    log.exception("due-soon check error")
             if settings.metrics_refresh_hours > 0 and time.monotonic() >= next_metrics:
                 next_metrics = time.monotonic() + settings.metrics_refresh_hours * 3600
                 try:

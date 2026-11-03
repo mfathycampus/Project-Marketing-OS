@@ -61,7 +61,7 @@ export function Autopilot({ pid, ui }) {
       <div class="ap-days">${data.coverage.map((d) => html`<div class=${`ap-day st-${STATE[d.state][1]}${d.at_risk ? " risk" : ""}${d.date === data.today ? " today" : ""}`}>
         <div class="ap-date"><b>${dayName(d.date)}</b> ${dayNum(d.date)}</div>
         <div class="ap-state">${d.date === data.today && d.state === "missing" ? "بلا منشور اليوم" : STATE[d.state][0]}${d.at_risk ? " ⚠" : ""}</div>
-        ${d.items.map((i) => html`<div class="ap-item" title=${i.headline}>${i.time || ""} ${i.media_type === "video" ? "🎬" : ""} ${i.headline}</div>`)}
+        ${d.items.map((i) => html`<div class=${"ap-item" + (i.status === "approved" && !i.publications.length ? " unsched" : "")} title=${i.status === "approved" && !i.publications.length ? "معتمد لكنه لم يُجدول: افتح صفحة النشر" : i.headline}>${i.status === "approved" && !i.publications.length ? "⚠ " : ""}${i.time || ""} ${i.media_type === "video" ? "🎬" : ""} ${i.headline}</div>`)}
       </div>`)}</div>
       <p class="muted" style="margin:10px 0 0;font-size:13px">اليوم الحالي لا يُولَّد له محتوى (لا وقت للتصميم والاعتماد)؛ المحتوى غير المعتمد عند فوات يومه ينتقل تلقائيًا لأقرب يوم فارغ.</p>
     </div>
@@ -75,6 +75,7 @@ export function Autopilot({ pid, ui }) {
         <p>${it.caption}</p>
         <p class="muted" style="max-height:none">${arDate(it.date)} · ${it.time || ""} · ${TPL[it.template_key] || ""}</p>
         <div class="actions" style="margin-bottom:8px">${it.platforms.map((p) => html`<span class="badge">${PLATFORMS[p] || p}</span>`)}</div>
+        <${Preflight} id=${it.id} useFetch=${useFetch} PLATFORMS=${PLATFORMS} />
         <div class="actions">
           ${canApprove ? html`<button class="primary" disabled=${!!busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد وجدولة</button>
           <button class="danger" disabled=${!!busy} onClick=${() => { const r = prompt("سبب الرفض (يساعد في التحسين)؟", ""); if (r !== null) act(`/content-items/${it.id}/reject`, { reason: r }); }}>رفض</button>` : html`<span class="muted">الاعتماد للمراجع أو المدير</span>`}
@@ -83,6 +84,16 @@ export function Autopilot({ pid, ui }) {
       </div>`)}</div>`}
     </div>
     ${data.last_campaign && html`<${Why} c=${data.last_campaign} pid=${pid} />`}`;
+}
+
+/* Before approving: will it publish on each platform? (approval schedules it at once) */
+function Preflight({ id, useFetch, PLATFORMS }) {
+  const [rows] = useFetch(`/content-items/${id}/preflight`);
+  if (!rows) return null;
+  const bad = rows.filter((r) => r.errors.length), manual = rows.filter((r) => !r.errors.length && r.mode === "manual");
+  if (!bad.length && !manual.length) return html`<p class="check ok">✓ سيُنشر تلقائيًا على ${rows.map((r) => PLATFORMS[r.platform] || r.platform).join(" و")}</p>`;
+  return html`<div class="check">${bad.map((r) => html`<p class="bad">✗ ${PLATFORMS[r.platform] || r.platform}: ${r.errors.join("؛ ")}</p>`)}
+    ${manual.map((r) => html`<p class="warn">⚠ ${r.warnings[0] || `${PLATFORMS[r.platform] || r.platform}: نشر يدوي`}</p>`)}</div>`;
 }
 
 function Why({ c, pid }) {

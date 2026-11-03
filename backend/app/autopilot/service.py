@@ -153,7 +153,35 @@ def _advance(session: Session, project: Project) -> tuple[int, int]:
         except InvalidTransition:
             continue  # a video item whose video is not ready yet
     session.commit()
+    _schedule_approved(session, project)
     return queued, submitted
+
+
+def _schedule_approved(session: Session, project: Project) -> int:
+    """Approved posts from today on with no publication yet (scheduling was refused, e.g. an expired account,
+    and the cause was fixed since) are scheduled again; a refusal is reported once per item."""
+    from app.models import Publication
+    from app.publishing.monitor import raise_alert
+    from app.publishing.service import schedule_item
+
+    today = planner.project_today(project, utcnow())
+    done = 0
+    items = session.scalars(select(ContentItem).where(
+        ContentItem.project_id == project.id, ContentItem.status == S.APPROVED.value,
+        ContentItem.planned_date >= today)).all()
+    for item in items:
+        if session.scalar(select(Publication.id).where(Publication.content_item_id == item.id,
+                                                       Publication.status != "cancelled").limit(1)):
+            continue
+        result = schedule_item(session, item)
+        session.commit()
+        done += len(result["created"])
+        if result["skipped"] and not result["created"]:
+            raise_alert(session, project.id, f"schedule-blocked:{item.id}", "high", "schedule_blocked",
+                        f"منشور معتمد لم يُجدول: «{item.headline[:40]}»",
+                        "؛ ".join(x["reason"] for x in result["skipped"]),
+                        "أصلح السبب (مثل إعادة ربط الحساب)؛ سيُجدول تلقائيًا في الفحص التالي.", link="autopilot")
+    return done
 
 
 def _roll_forward(session: Session, project: Project, cfg: AutopilotSettings, today: date) -> int:

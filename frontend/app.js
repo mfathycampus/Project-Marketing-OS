@@ -493,6 +493,8 @@ function PubCard({ p, reload }) {
       : html`<img src=${`${API}/content-items/${p.content_item_id}/design/image?platform=${p.platform}`} alt="" loading="lazy" onError=${(e) => (e.target.style.display = "none")} />`)}
     <h3>${p.headline}</h3><p style="max-height:none;color:var(--ink)">${p.caption}</p>
     ${p.last_error && html`<p style="color:var(--bad);max-height:none">${p.last_error}</p>`}
+    ${p.checks && html`<${Checks} c=${p.checks} />`}
+    ${p.attempts > 0 && html`<${Attempts} pid=${p.id} />`}
     <div class="actions">
       ${p.status === "needs_check" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/confirm-retry`)}>تحققت: أعد النشر</button>
         <button class="danger" disabled=${busy} onClick=${() => act(`/publications/${p.id}/cancel`)}>إلغاء آمن</button>`}
@@ -518,6 +520,19 @@ function Publishing({ pid, query }) {
     <p class="muted">المنصات المتصلة تُنشر تلقائيًا في الموعد. غيرها يُجهَّز لتنشره يدويًا بنسخ النص وتنزيل الصورة.</p>
     ${list.filter((p) => p.status !== "cancelled").length === 0 && html`<p class="muted">لا توجد منشورات مجدولة. اعتمد المنشورات في صفحة الحملة ثم اضغط "جدولة المعتمد".</p>`}
     ${groups.map(([st, label]) => { const rows = list.filter((p) => p.status === st); return rows.length ? html`<h2>${label} (${rows.length})</h2><div class="grid">${rows.map((p) => html`<${PubCard} key=${p.id} p=${p} reload=${reload} />`)}</div>` : null; })}`;
+}
+
+/* Pre-flight result of one platform: will it publish? */
+function Checks({ c }) {
+  if (!c.errors.length && !c.warnings.length) return html`<p class="check ok">✓ جاهز للنشر ${c.mode === "auto" ? "تلقائيًا" : ""}</p>`;
+  return html`<div class="check">${c.errors.map((e) => html`<p class="bad">✗ ${e}</p>`)}${c.warnings.map((w) => html`<p class="warn">⚠ ${w}</p>`)}</div>`;
+}
+
+function Attempts({ pid }) {
+  const [open, setOpen] = useState(false);
+  const [rows] = useFetch(open ? `/publications/${pid}/attempts` : null);
+  return html`<div><button type="button" class="linkish" onClick=${() => setOpen(!open)}>${open ? "إخفاء" : "سجل المحاولات"}</button>
+    ${open && rows && html`<ul class="list" style="font-size:13px">${rows.map((a) => html`<li><span>#${a.attempt} · ${fmtTime(a.started_at)} · ${{ published: "نُشر", failed: "فشل", awaiting_manual: "للنشر اليدوي", started: "بدأ" }[a.status] || a.status}</span><span class="muted" style="max-width:60%">${a.error || ""}</span></li>`)}</ul>`}</div>`;
 }
 
 /* ---------- Brand Brain ---------- */

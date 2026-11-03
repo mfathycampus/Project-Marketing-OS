@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.models import Campaign, ContentItem, Project, Publication
-from app.publishing import service
+from app.publishing import preflight, service
 
 router = APIRouter()
 
@@ -42,7 +42,29 @@ def _out(session: Session, p: Publication) -> dict:
         "published_at": service._aware(p.published_at) if p.published_at else None,
         "external_url": p.external_url, "attempts": p.attempts, "last_error": p.last_error,
         "headline": item.headline, "caption": service.caption_for(item, p.platform), "cta": item.cta, "campaign_name": campaign.name, "media_type": item.media_type, "has_video": item.has_video,
+        "checks": preflight.check(session, item, p.platform, p.scheduled_at) if p.status == "scheduled" else None,
     }
+
+
+@router.get("/content-items/{item_id}/preflight")
+def item_preflight(item_id: uuid.UUID, session: Session = Depends(get_session)):
+    """Will this post publish on each of its platforms? errors = it would fail; warnings = it goes out manually etc."""
+    item = session.get(ContentItem, item_id)
+    if item is None:
+        raise HTTPException(404, "content item not found")
+    return preflight.check_item(session, item)
+
+
+@router.get("/publications/{pub_id}/attempts")
+def publication_attempts(pub_id: uuid.UUID, session: Session = Depends(get_session)):
+    from app.models import PublicationAttempt
+
+    _pub(session, pub_id)
+    rows = session.scalars(select(PublicationAttempt).where(PublicationAttempt.publication_id == pub_id)
+                           .order_by(PublicationAttempt.attempt_no)).all()
+    return [{"attempt": a.attempt_no, "status": a.status, "error": a.error,
+             "started_at": service._aware(a.started_at), "finished_at": service._aware(a.finished_at) if a.finished_at else None,
+             "external_url": a.external_url} for a in rows]
 
 
 def _guard(fn, *args):
