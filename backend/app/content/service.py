@@ -31,9 +31,9 @@ def submit_for_approval(session: Session, item: ContentItem) -> ContentItem:
     return move(session, item, S.PENDING_APPROVAL, "submitted")
 
 
-def approve(session: Session, item: ContentItem) -> ContentItem:
+def approve(session: Session, item: ContentItem, note: str = "") -> ContentItem:
     _require_video(session, item)
-    return move(session, item, S.APPROVED, "approved")
+    return move(session, item, S.APPROVED, note or "approved")
 
 
 def reject(session: Session, item: ContentItem, reason: str = "") -> ContentItem:

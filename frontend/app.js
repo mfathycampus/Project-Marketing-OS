@@ -4,7 +4,7 @@ import htm from "htm";
 import { Autopilot } from "./pages/autopilot.js";
 import { Login, Users, Audit, Account } from "./pages/account.js";
 import { SystemStatus } from "./pages/system.js";
-import { Quality } from "./pages/quality.js";
+import { Quality, approvePath } from "./pages/quality.js";
 
 const html = htm.bind(h);
 const API = "/api/v1";
@@ -313,7 +313,7 @@ function ItemCard({ it, pubs, reload, onEdit }) {
       ${["ai_generated", "draft"].includes(it.status) && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>توليد التصميم</button>`}
       ${it.status === "design_ready" && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/submit`)}>إرسال للموافقة</button>
         <button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/design`)}>إعادة التصميم</button>`}
-      ${it.status === "pending_approval" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/approve`)}>اعتماد</button>
+      ${it.status === "pending_approval" && can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => { const p = approvePath(it.id, it.design?.qa); if (p) act(p); }}>اعتماد</button>
         <button class="danger" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/reject`, { method: "POST", body: { reason: "" } })}>رفض</button>`}
       ${it.status === "rejected" && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/transition?to=draft`)}>إعادة لمسودة</button>`}
       ${it.status === "approved" && unscheduled.length > 0 && can("approve") && html`<button class="primary" disabled=${busy} onClick=${scheduleAllPlatforms}>جدولة${unscheduled.length > 1 ? ` (${unscheduled.length} منصات)` : ""}</button>`}
@@ -409,7 +409,7 @@ function CampaignPage({ pid, cid }) {
   if (!c) return html`<${Busy} text="تحميل..." />`;
   const counts = c.items.reduce((m, i) => ((m[i.status] = (m[i.status] || 0) + 1), m), {});
   const run = async (path) => { setBusy(true); try { await api(path, { method: "POST" }); reload(); } catch {} finally { setBusy(false); } };
-  const approveAll = async () => { setBusy(true); try { const r = await api(`/projects/${pid}/campaigns/${cid}/approve-all`, { method: "POST" }); toastSetter(`تم اعتماد ${r.approved} وجدولة ${r.auto_scheduled || 0} منشور تلقائيًا`, true); reload(); } catch {} finally { setBusy(false); } };
+  const approveAll = async () => { setBusy(true); try { const r = await api(`/projects/${pid}/campaigns/${cid}/approve-all`, { method: "POST" }); const held = (r.skipped || []).filter((x) => x.reason === "quality").length; toastSetter(`تم اعتماد ${r.approved} وجدولة ${r.auto_scheduled || 0} منشور تلقائيًا${held ? ` · ${held} فيه مشكلة جودة: اعتمده وحده بعد المراجعة` : ""}`, true); reload(); } catch {} finally { setBusy(false); } };
   const needDesign = c.items.filter((i) => ["ai_generated", "draft"].includes(i.status)).length;
   const redesignable = c.items.filter((i) => ["ai_generated", "draft", "design_ready"].includes(i.status)).length;
   const pubsOf = (id) => (pubs || []).filter((p) => p.content_item_id === id && p.status !== "cancelled");
