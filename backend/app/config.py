@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     canva_api_base: str = "https://api.canva.com/rest/v1"
     canva_template_map: dict = {}  # {"offer_square": {"brand_template_id": "...", "fields": {"headline": "HEADLINE"}}}
     canva_poll_timeout_s: int = 60
-    worker_enabled: bool = True
+    worker_enabled: bool = True  # run the background workers inside this process (local / single process)
+    workers_external: bool = False  # the workers run in `python -m app.worker`; /health/ready reads their heartbeats
     meta_app_id: str = ""
     meta_app_secret: str = ""
     meta_redirect_uri: str = "http://localhost:8000/api/v1/meta/callback"

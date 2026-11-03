@@ -162,15 +162,18 @@ class DesignService:
         try:
             # Render everything first, with no pending database writes: rendering takes seconds to minutes and a
             # pending write holds SQLite's lock the whole time ("database is locked" for every other writer).
-            result = self.provider.render(req)
-            key = f"designs/{item.project_id}/{item.id}/{digest}.png"
-            self.storage.put(key, result.png)
-            platform_assets = self._create_platform_assets(item, digest, result.png, req)
-            video = None
-            if item.media_type == "video":
-                video = VideoRenderer().render(self._video_request(item, req.values, req))
-                vkey = f"videos/{item.project_id}/{item.id}/{digest}.mp4"
-                self.storage.put(vkey, video.mp4)
+            from app.heavy import HEAVY
+
+            with HEAVY:  # never at the same time as a studio video render
+                result = self.provider.render(req)
+                key = f"designs/{item.project_id}/{item.id}/{digest}.png"
+                self.storage.put(key, result.png)
+                platform_assets = self._create_platform_assets(item, digest, result.png, req)
+                video = None
+                if item.media_type == "video":
+                    video = VideoRenderer().render(self._video_request(item, req.values, req))
+                    vkey = f"videos/{item.project_id}/{item.id}/{digest}.mp4"
+                    self.storage.put(vkey, video.mp4)
             # then write it all in one short transaction
             job.external_job_id = result.external_job_id
             asset = DesignAsset(
