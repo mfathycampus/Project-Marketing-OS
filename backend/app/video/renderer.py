@@ -68,6 +68,7 @@ class VideoRequest:
     vary_backgrounds: bool = True  # a different on-brand background per scene (False = the theme's single look)
     music: str = "auto"  # auto (your tracks, else generated) | none | generated | path of an audio file
     sfx: bool = True  # whoosh / pop / chime / click sound effects under the music (app/video/sfx.py)
+    takes: list[str] = field(default_factory=list)  # per scene: the owner's own recording (WAV) of that line, or ""
 
 
 @dataclass
@@ -883,6 +884,8 @@ class VideoRenderer:
         shows = [i < len(req.media) and bool(req.media[i]) for i in range(n)]
         silent = [min(6.0, max(4.5, _scene_seconds(t))) if shows[i] else _scene_seconds(t)
                   for i, t in enumerate(req.scenes)], [], [None] * n
+        if any(req.takes):
+            return VideoRenderer._own_voice(req, silent[0], shows)
         if not req.voice:
             return silent
         try:
@@ -892,6 +895,33 @@ class VideoRenderer:
                 raise  # a configured paid/official provider failing must be visible
             log.warning("free edge-tts voice unavailable, video rendered without narration: %s", exc)
             return silent
+
+    @staticmethod
+    def _own_voice(req: VideoRequest, silent_durs: list[float], shows: list[bool]):
+        """The owner's recordings as the voice-over: each scene lasts as long as he speaks its line (a product
+        scene at least 4 s so the screen can be seen); a line he did not record stays silent."""
+        durs, clips, words, at = [], [], [], 0.0
+        for i, text in enumerate(req.scenes):
+            path = req.takes[i] if i < len(req.takes) else ""
+            wav = Path(path).read_bytes() if path and Path(path).is_file() else None
+            if wav is None:
+                durs.append(silent_durs[i])
+                words.append(None)
+                at += silent_durs[i]
+                continue
+            secs = voice.wav_seconds(wav)
+            dur = max(VOICE_LEAD + secs + 0.35, 4.0 if shows[i] else 1.3)
+            clips.append((at + VOICE_LEAD, wav))
+            toks = text.split()
+            weights = [len(t) + 2 for t in toks] or [1]
+            total, a, ws = sum(weights), 0.0, []
+            for tok, wgt in zip(toks, weights):  # spread the spoken time over the words (no timings for a person)
+                ws.append((VOICE_LEAD + a, VOICE_LEAD + a + secs * wgt / total, tok))
+                a += secs * wgt / total
+            words.append(ws)
+            durs.append(dur)
+            at += dur
+        return durs, clips, words
 
     @staticmethod
     def _narrated(req: VideoRequest):

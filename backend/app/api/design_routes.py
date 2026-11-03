@@ -33,6 +33,13 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 @router.post("/content-items/{item_id}/design")
 def generate_design(item_id: uuid.UUID, session: Session = Depends(get_session),
                     provider: DesignProvider = Depends(get_designer)):
+    from app import voice_studio
+
+    item = session.get(ContentItem, item_id)
+    if item is not None and voice_studio.needs_voice(session, item):
+        n = len(voice_studio.missing(item))
+        raise HTTPException(409, f"الفيديو ده بصوتك: باقي {n} {'سطر' if n == 1 else 'سطور'} تسجّلها من صفحة «صوتي» "
+                                 "وبعدها يتصمم لوحده")
     try:
         asset = DesignService(session, provider).generate(item_id, force=True)
     except LookupError:

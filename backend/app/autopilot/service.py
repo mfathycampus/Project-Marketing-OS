@@ -135,7 +135,15 @@ def _advance(session: Session, project: Project) -> tuple[int, int]:
     todo = _auto_items(session, project, (S.AI_GENERATED.value,))
     if todo:
         svc = DesignService(session, get_design_provider(session))
+        from app import voice_studio
+
         for item in todo:
+            if voice_studio.needs_voice(session, item):  # waits for the owner's recordings (voice studio)
+                _alert(session, project, f"voice:{item.id}", "info", "voice_needed",
+                       f"فيديو بانتظار صوتك: «{item.headline[:60]}»",
+                       f"{len(voice_studio.missing(item))} سطور قصيرة تسجّلها، وبعدها يتصمم الفيديو ويروح للاعتماد.",
+                       "افتح صفحة «صوتي» في المشروع وسجّل السطور.")
+                continue
             failures = session.scalar(select(func.count()).select_from(DesignJob).where(
                 DesignJob.content_item_id == item.id, DesignJob.status == "failed")) or 0
             if failures >= MAX_DESIGN_ATTEMPTS:

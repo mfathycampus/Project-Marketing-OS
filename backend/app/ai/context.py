@@ -61,6 +61,11 @@ def build_campaign_context(session: Session, project: Project, brief: str) -> Co
             f"- {p.name} | price: {p.price} | {p.description} | features: {', '.join(p.features)}"
             for p in products
         ) + "\n</products>"
+    from app.voice_studio import notes_text
+
+    spoken = notes_text(session, project.id)  # the owner's own answers in the voice studio
+    if spoken:
+        volatile = f"{volatile}\n\n{spoken}".strip()
     recent = recent_posts_text(session, project.id)
     if recent:
         volatile = f"{volatile}\n\n{recent}".strip()

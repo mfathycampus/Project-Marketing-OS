@@ -96,3 +96,8 @@ pre.trace{direction:ltr;text-align:left;font-size:12px;background:var(--bg);bord
 .project-admin{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}.card.archived{opacity:.85;border-style:dashed}button.primary-danger{background:var(--bad);color:#fff;border-color:var(--bad)}
 .qa-list{margin:2px 0 0;padding-inline-start:18px;font-size:13px}.qa-list li{margin:1px 0}.qa-list .bad{color:var(--bad)}.qa-list .warn{color:var(--warn)}
 .check.warn-line{color:var(--warn);font-size:13px;margin:0 0 6px}
+.voice-lines{margin:8px 0 0;padding-inline-start:22px}.voice-lines li{margin:0 0 12px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.voice-lines li.done{border-color:var(--ok)}.voice-lines .line,.card .line{font-size:18px;font-weight:700;margin:0 0 8px;max-height:none}
+.voice-lines audio,.voice-note audio{height:34px;max-width:100%}.rec-on{animation:recpulse 1s infinite}
+@keyframes recpulse{50%{opacity:.6}}.voice-note{border-top:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}
+.voice-note textarea{min-height:70px}
