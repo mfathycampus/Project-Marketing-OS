@@ -137,6 +137,10 @@ class MetaClient:
             pass
         return out
 
+    def check_token(self, token: str) -> None:
+        """Raises MetaError (with its code) when the token no longer works."""
+        self._call("GET", _graph("/me"), params={"fields": "id", "access_token": token})
+
     def post_photo(self, page_id: str, token: str, image: bytes, caption: str) -> dict:
         return self._call("POST", _graph(f"/{page_id}/photos"), data={"caption": caption, "access_token": token},
                           files={"source": ("post.png", image, "image/png")})

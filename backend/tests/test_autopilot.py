@@ -249,3 +249,23 @@ def test_preview_endpoint(client, ap):
     pid, _ = ap
     body = client.get(f"/api/v1/projects/{pid}/autopilot/preview").json()
     assert len(body["slots"]) == 6 and body["plan"]["request"]["post_count"] == 6
+
+
+def test_approved_but_unscheduled_post_is_scheduled_on_the_next_check(client, ap, fake_llm):
+    """Approval scheduling was refused (e.g. an expired account); once fixed, the next check schedules it."""
+    pid, maker = ap
+    client.post(f"/api/v1/projects/{pid}/autopilot/run")
+    run_campaign_job(fake_llm, 6)
+    client.post(f"/api/v1/projects/{pid}/autopilot/run")
+    drain_designs()
+    state = client.post(f"/api/v1/projects/{pid}/autopilot/run").json()
+    iid = next(r for r in state["coverage"] if r["items"])["items"][0]["id"]
+    client.post(f"/api/v1/content-items/{iid}/approve")
+    with maker() as s:  # as if scheduling had been refused at approval time
+        for p in s.scalars(select(Publication).where(Publication.content_item_id == uuid.UUID(iid))):
+            s.delete(p)
+        s.commit()
+    client.post(f"/api/v1/projects/{pid}/autopilot/run")
+    with maker() as s:
+        pubs = s.scalars(select(Publication).where(Publication.content_item_id == uuid.UUID(iid))).all()
+        assert {p.platform for p in pubs} == {"instagram", "facebook"}

@@ -48,6 +48,11 @@ def schedule(session: Session, item: ContentItem, when: datetime, platform: str 
         Publication.status.in_(ACTIVE)))
     if exists:
         raise PublishingError("this content is already scheduled or published on this platform")
+    from app.publishing.preflight import check
+
+    result = check(session, item, platform, _aware(when))
+    if result["errors"]:
+        raise PublishingError("؛ ".join(result["errors"]))
     provider = get_social_provider(platform, session, item.project_id)
     pub = Publication(content_item_id=item.id, project_id=item.project_id, platform=platform,
                       provider=provider.name, status="scheduled", scheduled_at=_aware(when))
