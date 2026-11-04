@@ -153,3 +153,36 @@ def test_journey_today_to_approval_on_a_phone(server):
         page.click("text=حملة تجربة")
         page.wait_for_selector(".card.item:has-text('سجّل مرة ومعين يكتب الدليل') >> text=معتمد", timeout=8000)
         b.close()
+
+
+@pytest.mark.chromium
+def test_editor_previews_a_new_look_before_saving(server):
+    from playwright.sync_api import sync_playwright
+
+    from app.designs.html_renderer import _launch
+
+    base, pid = server
+    with sync_playwright() as pw:
+        b = _launch(pw)
+        for vp in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+            page = b.new_page(viewport=vp)
+            page.goto(f"{base}/ui/")
+            page.fill("input >> nth=0", "admin")
+            page.fill("input[type=password]", "ui-test-pass-123")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("text=اليوم")
+            page.goto(f"{base}/ui/#/p/{pid}/approvals")
+            page.click(".card.item >> text=تعديل >> nth=0")
+            page.wait_for_selector(".shot img", timeout=30000)  # the preview is drawn on open
+            first = page.get_attribute(".shot img", "src")
+            page.click(".look >> text=كريمي")
+            for _ in range(120):  # the new look is drawn (a new picture replaces the first one)
+                if page.get_attribute(".shot img", "src") != first:
+                    break
+                page.wait_for_timeout(250)
+            assert page.get_attribute(".shot img", "src") != first
+            if os.environ.get("UI_SHOTS"):
+                page.wait_for_timeout(300)
+                page.screenshot(path=f"{os.environ['UI_SHOTS']}/editor-{vp['width']}.png")
+            page.close()
+        b.close()

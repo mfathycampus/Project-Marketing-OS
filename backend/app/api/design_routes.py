@@ -15,6 +15,7 @@ from app.designs.canva.client import CanvaError
 from app.designs.provider import DesignProvider
 from app.designs.registry import REGISTRY, DesignSpecError
 from app.designs.service import DesignService
+from app.api.schemas import PreviewIn
 from app.models import ContentItem
 from app.storage.local import LocalStorage
 
@@ -215,3 +216,28 @@ def queue_campaign_redesigns(project_id: uuid.UUID, campaign_id: uuid.UUID,
         except Exception as exc:
             errors.append({"id": str(item.id), "error": str(exc)})
     return {"queued": queued, "skipped": skipped, "errors": errors}
+
+
+@router.post("/content-items/{item_id}/preview")
+def preview_design(item_id: uuid.UUID, body: PreviewIn, session: Session = Depends(get_session),
+                   provider: DesignProvider = Depends(get_designer)):
+    """The post as it would look with these (unsaved) edits, in one platform size: nothing is stored."""
+    from dataclasses import replace
+
+    from app.api.routes import apply_edit
+    from app.designs.service import PLATFORM_SIZES
+
+    item = session.get(ContentItem, item_id)
+    if item is None:
+        raise HTTPException(404, "content item not found")
+    size = PLATFORM_SIZES.get(body.platform) or PLATFORM_SIZES["instagram_feed"]
+    try:
+        apply_edit(item, body.model_dump(exclude_unset=True, exclude={"platform"}))
+        _, req, _ = DesignService(session, provider)._prepare(item.id)
+    except DesignSpecError as exc:
+        raise HTTPException(422, f"القالب ده محتاج حقول ناقصة: {exc}")
+    finally:
+        session.rollback()  # a preview never changes the post
+    render = getattr(provider, "render_platform", None) or provider.render
+    result = render(replace(req, platform=body.platform, output_size=size))
+    return Response(result.png, media_type="image/png", headers=NO_CACHE)

@@ -135,6 +135,14 @@ class ContentPatch(BaseModel):
     video_media: list[str] | None = Field(default=None, max_length=6)  # media-library id per scene ('' = none)
     video_stats: list[str] | None = Field(default=None, max_length=6)  # "value|label" per scene ('' = none)
     video_compare: list[str] | None = Field(default=None, max_length=6)  # "before|after" per scene ('' = none)
+    look: Literal["paper", "cream", "tint", "sun", "frame", "classic"] | None = None  # the post's visual look
+    fields: dict[str, str] | None = None  # words on the design: description, price, label, before/after, steps
+    template_key: Literal["offer_square", "quote_square", "announcement_story", "problem_solution_square",
+                          "steps_square"] | None = None
+
+
+class PreviewIn(ContentPatch):
+    platform: str = "instagram_feed"  # which size to draw (designs.service.PLATFORM_SIZES)
 
 
 class RejectIn(BaseModel):
