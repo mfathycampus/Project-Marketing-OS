@@ -32,11 +32,23 @@ MESSAGES = {
     "too_many_hashtags": "وسوم كثيرة ({value}) لهذه المنصة",
     "not_arabic": "أغلب النص ليس بالعربية ولغة العلامة عربية",
     "headline_long": "العنوان طويل ({value} كلمة): العناوين القصيرة تُقرأ أسرع",
+    "video_unreadable": "ملف الفيديو مش بيتقري: أعد التصميم",
+    "video_too_short": "الفيديو قصير جدًا ({value} ث): المنصات بترفض أقل من 3 ثواني",
+    "video_too_long": "الفيديو أطول من حد المنصات ({value} ث)",
+    "video_long": "الفيديو طويل ({value} ث): الريلز الأقصر من 90 ثانية بتنتشر أكتر",
+    "video_low_res": "دقة الفيديو قليلة ({value}): أقل من 720",
+    "video_not_vertical": "الفيديو مش طولي 9:16 ({value}): هيظهر بحواف في الريلز",
+    "video_wrong_shape": "مقاس الفيديو ({value}) غير المقاس المطلوب للمنصة",
+    "video_choppy": "الفيديو متقطع ({value} إطار/ث)",
+    "video_no_audio": "الفيديو من غير صوت خالص (لا موسيقى ولا كلام)",
+    "video_silent": "صوت الفيديو واطي جدًا لدرجة إنه مش مسموع",
+    "video_big": "ملف الفيديو كبير ({value} ميجا): ممكن الرفع يفشل",
+    "video_voice_missing": "{value} مشهد من غير صوتك: سجّلهم من «صوتي» أو أعد التصميم",
     "unknown_price": "سعر أو نسبة غير موجودة في بيانات المنتجات أو العلامة: «{value}»",
     "unknown_number": "رقم غير موجود في بيانات المنتجات أو العلامة أو موجز الحملة: «{value}» (تأكد إنه صحيح)",
 }
 PLATFORM_AR = {"instagram": "إنستغرام", "instagram_feed": "إنستغرام 4:5", "instagram_story": "ستوري",
-               "facebook": "فيسبوك", "tiktok": "تيك توك", "linkedin": "لينكدإن", "x": "X"}
+               "facebook": "فيسبوك", "tiktok": "تيك توك", "linkedin": "لينكدإن", "x": "X", "video": "الفيديو"}
 HASHTAG_LIMIT = {"instagram": 10, "linkedin": 4, "facebook": 4, "x": 3, "tiktok": 6}
 _AR = re.compile(r"[؀-ۿ]")
 _LATIN = re.compile(r"[A-Za-z]")
@@ -164,7 +176,7 @@ def check_item(session: Session, item, per_platform: dict[str, dict | None] | No
     if per_platform is not None:
         visual = visual_issues(per_platform)
         # measured only when the HTML renderer ran; the fallback (Pillow) draws without measuring
-        visual_checked = any(v for v in per_platform.values())
+        visual_checked = any(v for k, v in per_platform.items() if k != "video")  # the video file is not a layout
     else:
         visual = [i for i in old.get("issues", []) if i.get("kind") == "visual"]
         visual_checked = bool(old.get("visual_checked"))
