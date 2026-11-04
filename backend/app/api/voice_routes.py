@@ -153,8 +153,10 @@ async def record_training(project_id: uuid.UUID, index: int, file: UploadFile = 
 
 @router.get("/projects/{project_id}/voice/training/{index}/audio")
 def training_audio(project_id: uuid.UUID, index: int, session: Session = Depends(get_session)):
+    sentences = vs.training_sentences(session, project_id)
+    key = sentences[index][0] if 0 <= index < len(sentences) else ""
     n = session.query(vs.VoiceNote).filter(vs.VoiceNote.project_id == project_id,
-                                           vs.VoiceNote.question_key == f"{vs.TRAIN}{index}").one_or_none()
+                                           vs.VoiceNote.question_key == key).one_or_none()
     if n is None:
         raise HTTPException(404, "not recorded")
     return Response(LocalStorage().get(n.storage_key), media_type="audio/wav", headers={"Cache-Control": "no-store"})
