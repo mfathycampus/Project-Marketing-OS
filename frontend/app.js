@@ -277,41 +277,105 @@ function VariantRow({ v, locked, onSave, onDelete }) {
     ${locked ? html`<span class="muted">مجدولة أو منشورة، ألغِ النشر أولًا لتعديلها.</span>` : html`<div class="actions"><button disabled=${text === v.caption} onClick=${() => onSave(v, text)}>حفظ النص</button><button class="danger" onClick=${() => onDelete(v)}>حذف</button></div>`}</div>`;
 }
 
+const LOOKS = [["paper", "أبيض", "#ffffff"], ["cream", "كريمي", "#fbf5ea"], ["tint", "فاتح بلون العلامة", "#e7f1ef"],
+  ["sun", "اللون الثانوي", "#f2b84b"], ["frame", "إطار", "#ffffff"], ["classic", "داكن (القديم)", "#0b3b36"]];
+const SIZES = [["instagram_feed", "إنستغرام 4:5"], ["instagram", "مربع"], ["instagram_story", "ستوري 9:16"], ["linkedin", "لينكدإن"]];
+const TEXTS = { description: "وصف قصير", eyebrow: "كلمة فوق العنوان", price: "السعر", label: "شارة صغيرة", before: "قبل", after: "بعد",
+  step_1: "الخطوة 1", step_2: "الخطوة 2", step_3: "الخطوة 3" };
+const TEXTS_OF = { offer_square: ["eyebrow", "description", "price", "label"], quote_square: ["eyebrow", "description", "label"],
+  announcement_story: ["eyebrow", "description", "label"], problem_solution_square: ["eyebrow", "before", "after"],
+  steps_square: ["eyebrow", "description", "step_1", "step_2", "step_3"] };
+
+/* Why the post looks the way it does: what was picked automatically and what the reviewer chose. */
+function whyText(d) {
+  const look = LOOKS.find((l) => l[0] === d.look);
+  const why = [`القالب: ${TEMPLATE_LABELS[d.template_key] || d.template_key || "—"}`];
+  if (look) why.push(`الشكل: ${look[1]}${d.look_chosen ? "" : " (اتختار تلقائيًا علشان ما يتكررش مع المنشورات اللي قبله)"}`);
+  if (d.fields?.image_media_id) why.push(d.image_selection === "automatic" ? "الصورة اتختارت تلقائيًا من مكتبتك لأنها أقرب لكلام المنشور" : "الصورة: اختيارك");
+  return why.join(" · ");
+}
+
 function EditModal({ it, pid, onClose, onSaved }) {
   const isVideo = it.media_type === "video";
-  const lines = (k) => ((it.design || {})[k] || []).join("\n");
-  const [f, setF] = useState({ headline: it.headline, caption: it.caption, cta: it.cta, planned_date: it.planned_date || "", image_media_id: it.design?.fields?.image_media_id || "",
-    video_scenes: lines("video_scenes"), video_broll: lines("video_broll"), video_media: [...((it.design || {}).video_media || [])],
-    video_stats: [...((it.design || {}).video_stats || [])], video_compare: [...((it.design || {}).video_compare || [])] });
+  const d = it.design || {};
+  const lines = (k) => (d[k] || []).join("\n");
+  const [f, setF] = useState({ headline: it.headline, caption: it.caption, cta: it.cta, planned_date: it.planned_date || "", image_media_id: d.fields?.image_media_id || "",
+    look: d.look || "", template_key: d.template_key || "offer_square", fields: { ...(d.fields || {}) },
+    video_scenes: lines("video_scenes"), video_broll: lines("video_broll"), video_media: [...(d.video_media || [])],
+    video_stats: [...(d.video_stats || [])], video_compare: [...(d.video_compare || [])] });
   const [media] = useFetch(mediaPath(pid));
-  const save = async (e) => {
-    e.preventDefault();
-    const split = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 6);
-    const body = { ...f, planned_date: f.planned_date || null, image_media_id: f.image_media_id || null, video_scenes: split(f.video_scenes), video_broll: split(f.video_broll) };
-    body.video_media = body.video_scenes.map((_, i) => f.video_media[i] || "");
-    body.video_stats = body.video_scenes.map((_, i) => f.video_stats[i] || "");
-    body.video_compare = body.video_scenes.map((_, i) => f.video_compare[i] || "");
-    if (!isVideo) { delete body.video_scenes; delete body.video_broll; delete body.video_media; delete body.video_stats; delete body.video_compare; }
-    await api(`/content-items/${it.id}`, { method: "PATCH", body });
-    onSaved();
+  const [size, setSize] = useState("instagram_feed");
+  const [shot, setShot] = useState("");
+  const [busy, setBusy] = useState("");
+  const split = (t) => t.split("\n").map((x) => x.trim()).filter(Boolean).slice(0, 6);
+  const body = () => {
+    const b = { headline: f.headline, caption: f.caption, cta: f.cta, planned_date: f.planned_date || null, image_media_id: f.image_media_id || null,
+      template_key: f.template_key, fields: Object.fromEntries((TEXTS_OF[f.template_key] || []).map((k) => [k, f.fields[k] || ""])) };
+    if (f.look) b.look = f.look;
+    if (isVideo) {
+      Object.assign(b, { video_scenes: split(f.video_scenes), video_broll: split(f.video_broll) });
+      b.video_media = b.video_scenes.map((_, i) => f.video_media[i] || "");
+      b.video_stats = b.video_scenes.map((_, i) => f.video_stats[i] || "");
+      b.video_compare = b.video_scenes.map((_, i) => f.video_compare[i] || "");
+    }
+    return b;
   };
-  return html`<div class="modal" onClick=${(e) => e.target === e.currentTarget && onClose()}><form class="box" onSubmit=${save}>
-    <h2>تعديل المنشور</h2>
-    <p><label>العنوان (حتى 60 حرفًا)</label><input maxlength="60" required value=${f.headline} onInput=${(e) => setF({ ...f, headline: e.target.value })} /></p>
-    <p><label>النص</label><textarea value=${f.caption} onInput=${(e) => setF({ ...f, caption: e.target.value })}></textarea></p>
-    <p><label>زر الدعوة</label><input maxlength="100" value=${f.cta} onInput=${(e) => setF({ ...f, cta: e.target.value })} /></p>
-    <p><label>تاريخ النشر</label><input type="date" value=${f.planned_date} onInput=${(e) => setF({ ...f, planned_date: e.target.value })} /></p>
-    ${!isVideo && html`<p><label>الصورة داخل القالب</label><select value=${f.image_media_id} onChange=${(e) => setF({ ...f, image_media_id: e.target.value })}><option value="">بدون صورة</option>${(media || []).filter((m) => m.kind === "image").map((m) => html`<option value=${m.id}>${(m.description || m.filename).slice(0, 60)} · ${m.width}×${m.height}</option>`)}</select><span class="muted">تُستخدم نقطة التركيز المسجلة للصورة عند القص. بعد الحفظ أعد توليد التصميم.</span></p>`}
-    ${isVideo && html`<p><label>مشاهد الفيديو (سطر لكل مشهد، حتى 6). ضع *نجمتين* حول الكلمة المهمة</label><textarea rows="4" value=${f.video_scenes} onInput=${(e) => setF({ ...f, video_scenes: e.target.value })}></textarea></p>
-      <p><label>لكل مشهد (اختياري): رقم متحرك مثل 5|ساعات توفرها، ومقارنة مثل يدوي|تلقائي${media && media.length ? " ولقطة تطبيق داخل هاتف" : ""}</label>
+  const preview = async (next = f, sz = size) => {
+    setBusy("preview");
+    try { const blob = await postBlob(`/content-items/${it.id}/preview`, { ...body(), ...(next.look ? { look: next.look } : {}), platform: sz }); setShot(URL.createObjectURL(blob)); }
+    catch {} finally { setBusy(""); }
+  };
+  useEffect(() => { preview(); }, []);
+  const pickLook = (k) => { const n = { ...f, look: k }; setF(n); preview(n); };
+  const save = async (e, redesign) => {
+    e && e.preventDefault();
+    setBusy("save");
+    try {
+      await api(`/content-items/${it.id}`, { method: "PATCH", body: body() });
+      if (redesign && !isVideo) { await api(`/content-items/${it.id}/design`, { method: "POST" }); toastSetter("اتحفظ واتعمل التصميم الجديد ✓", true); }
+      else toastSetter(isVideo && redesign ? "اتحفظ ✓ اضغط «إعادة التصميم» على البطاقة علشان الفيديو يتعمل من جديد" : "اتحفظ ✓", true);
+      onSaved();
+    } catch {} finally { setBusy(""); }
+  };
+  const setText = (k, v) => setF({ ...f, fields: { ...f.fields, [k]: v } });
+  return html`<div class="modal" onClick=${(e) => e.target === e.currentTarget && onClose()}><form class="box editor" onSubmit=${(e) => save(e, true)}>
+    <div class="ap-row"><h2>تعديل المنشور</h2><button type="button" onClick=${onClose}>✕</button></div>
+    <p class="muted why">${whyText(d)}</p>
+    <div class="editor-grid">
+      <div class="editor-preview">
+        <div class="actions" style="margin-bottom:6px">${SIZES.map(([k, l]) => html`<button type="button" class=${size === k ? "on chip-btn" : "chip-btn"} onClick=${() => { setSize(k); preview(f, k); }}>${l}</button>`)}</div>
+        <div class="shot">${shot ? html`<img src=${shot} alt="معاينة" />` : ""}${busy === "preview" && html`<div class="shot-busy"><${Busy} text="بيرسم المعاينة..." /></div>`}</div>
+        <button type="button" disabled=${!!busy} onClick=${() => preview()}>↻ حدّث المعاينة</button>
+        <span class="muted" style="font-size:13px"> المعاينة ما بتحفظش حاجة.</span>
+      </div>
+      <div>
+        <label>الشكل</label>
+        <div class="looks">${LOOKS.map(([k, l, c]) => html`<button type="button" class=${"look" + ((f.look || d.look) === k ? " on" : "")} onClick=${() => pickLook(k)}>
+          <i style=${`background:${c}${k === "frame" ? ";outline:3px solid var(--brand);outline-offset:-6px" : ""}`}></i>${l}</button>`)}</div>
+        <p><label>القالب</label><select value=${f.template_key} onChange=${(e) => setF({ ...f, template_key: e.target.value })}>
+          ${Object.entries(TEMPLATE_LABELS).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></p>
+        <p><label>العنوان (حتى 60 حرفًا)</label><input maxlength="60" required value=${f.headline} onInput=${(e) => setF({ ...f, headline: e.target.value })} /></p>
+        ${(TEXTS_OF[f.template_key] || []).map((k) => html`<p><label>${TEXTS[k]}</label><input maxlength="140" value=${f.fields[k] || ""} onInput=${(e) => setText(k, e.target.value)} /></p>`)}
+        <p><label>زر الدعوة</label><input maxlength="100" value=${f.cta} onInput=${(e) => setF({ ...f, cta: e.target.value })} /></p>
+        ${!isVideo && html`<p><label>الصورة داخل التصميم</label><select value=${f.image_media_id} onChange=${(e) => setF({ ...f, image_media_id: e.target.value })}><option value="">بدون صورة</option>${(media || []).filter((m) => m.kind === "image").map((m) => html`<option value=${m.id}>${(m.description || m.filename).slice(0, 60)} · ${m.width}×${m.height}</option>`)}</select></p>`}
+        <p><label>نص المنشور</label><textarea value=${f.caption} onInput=${(e) => setF({ ...f, caption: e.target.value })}></textarea></p>
+        <p><label>تاريخ النشر</label><input type="date" value=${f.planned_date} onInput=${(e) => setF({ ...f, planned_date: e.target.value })} /></p>
+      </div>
+    </div>
+    ${isVideo && html`<details class="card" open><summary><b>مشاهد الفيديو</b></summary>
+      <p><label>مشهد في كل سطر (حتى 6). حط *نجمتين* حوالين الكلمة المهمة</label><textarea rows="4" value=${f.video_scenes} onInput=${(e) => setF({ ...f, video_scenes: e.target.value })}></textarea></p>
+      <p><label>لكل مشهد (اختياري): رقم متحرك زي 5|ساعات توفرها، ومقارنة زي يدوي|تلقائي، وتسجيل من مكتبتك</label>
         ${f.video_scenes.split("\n").filter((x) => x.trim()).slice(0, 6).map((sc, i) => html`<div class="row" style="align-items:center;margin-bottom:6px">
           <span class="muted" style="flex:1;min-width:120px">${i + 1}. ${sc.slice(0, 40)}</span>
           <input style="flex:0 0 170px" value=${f.video_stats[i] || ""} placeholder="رقم|وصف" onInput=${(e) => { const vs = [...f.video_stats]; vs[i] = e.target.value; setF({ ...f, video_stats: vs }); }} />
           <input style="flex:0 0 190px" value=${f.video_compare[i] || ""} placeholder="قبل|بعد" onInput=${(e) => { const vc = [...f.video_compare]; vc[i] = e.target.value; setF({ ...f, video_compare: vc }); }} />
           <${MediaPicker} value=${f.video_media[i]} media=${media} onChange=${(v) => { const vm = [...f.video_media]; vm[i] = v; setF({ ...f, video_media: vm }); }} /></div>`)}</p>
-      <p><label>لقطات الخلفية: كلمات بحث إنجليزية (سطر لكل مشهد، مثل: woman typing laptop office)</label><textarea rows="4" dir="ltr" value=${f.video_broll} onInput=${(e) => setF({ ...f, video_broll: e.target.value })}></textarea></p>`}
-    <p class="muted">بعد التعديل أعد توليد التصميم ليظهر النص الجديد عليه.</p>
-    <div class="actions"><button class="primary">حفظ</button><button type="button" onClick=${onClose}>إلغاء</button></div>
+      <p><label>لقطات خلفية (للأشكال الداكنة): كلمات بحث إنجليزية، سطر لكل مشهد</label><textarea rows="3" dir="ltr" value=${f.video_broll} onInput=${(e) => setF({ ...f, video_broll: e.target.value })}></textarea></p>
+    </details>`}
+    <div class="actions sticky-actions">
+      <button class="primary" disabled=${!!busy}>${busy === "save" ? html`<${Busy} text="بيحفظ ويصمم..." />` : isVideo ? "حفظ" : "حفظ وإعادة التصميم"}</button>
+      <button type="button" disabled=${!!busy} onClick=${(e) => save(e, false)}>حفظ بس</button>
+      <button type="button" onClick=${onClose}>إلغاء</button></div>
   </form></div>`;
 }
 

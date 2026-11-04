@@ -308,6 +308,28 @@ def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depe
     if item.status in (ContentStatus.APPROVED.value, ContentStatus.ARCHIVED.value):
         raise HTTPException(409, "approved or archived content cannot be edited")
     changes = body.model_dump(exclude_unset=True)
+    apply_edit(item, changes)
+    if {"headline", "caption", "cta"} & set(changes):  # re-check the copy at once; layout is re-measured on re-render
+        from app.content.quality import check_item
+        item.design = {**(item.design or {}), "qa": check_item(session, item)}
+    session.commit()
+    return item
+
+
+def apply_edit(item: ContentItem, changes: dict) -> None:
+    """Put an edit on the item (not committed): plain columns, and the design keys inside item.design."""
+    changes = dict(changes)
+    for k in ("look", "template_key"):  # the post's look / layout, chosen by the reviewer
+        if changes.get(k):
+            extra = {"look_chosen": True} if k == "look" and changes[k] != (item.design or {}).get("look") else {}
+            item.design = {**(item.design or {}), k: changes.pop(k), **extra}
+        changes.pop(k, None)
+    texts = changes.pop("fields", None)
+    if texts:
+        allowed = ("eyebrow", "description", "price", "label", "footer", "before", "after", "step_1", "step_2", "step_3")
+        fields = {**(item.design or {}).get("fields", {})}
+        fields.update({k: (v or "").strip()[:140] for k, v in texts.items() if k in allowed})
+        item.design = {**(item.design or {}), "fields": fields}
     design_keys = {k: changes.pop(k) for k in ("image_media_id", "video_scenes", "video_broll", "video_media", "video_stats", "video_compare") if k in changes}
     for k, v in changes.items():
         if v is not None:
@@ -320,11 +342,6 @@ def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depe
             k: ([x.strip()[:160] for x in (v or [])] if k in ("video_media", "video_stats", "video_compare")  # positional: keep empty slots
                 else [x.strip()[:90] for x in (v or []) if x.strip()])
             for k, v in design_keys.items()}}
-    if {"headline", "caption", "cta"} & set(changes):  # re-check the copy at once; layout is re-measured on re-render
-        from app.content.quality import check_item
-        item.design = {**(item.design or {}), "qa": check_item(session, item)}
-    session.commit()
-    return item
 
 
 @router.get("/projects/{project_id}/campaigns/{campaign_id}/quality")

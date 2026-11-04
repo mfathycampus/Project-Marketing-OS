@@ -182,8 +182,14 @@ def test_bad_videos_are_caught():
     assert codes(mp4=_mp4(2)) == {"video_too_short": "error"}
     assert codes(mp4=_mp4(4, size="640x360")) == {"video_low_res": "error", "video_not_vertical": "warning"}
     assert codes(mp4=_mp4(4, audio=None)) == {"video_no_audio": "warning"}
-    assert codes(mp4=_mp4(4, audio="anullsrc=r=44100:cl=stereo")) == {"video_silent": "warning"}
-    assert "video_voice_missing" in codes(mp4=_mp4(4), expect_voice=True, voiced_scenes=1, scenes=4)
+    assert codes(mp4=_mp4(4, audio="anullsrc=r=44100:cl=stereo")) == {"video_silent": "warning"}  # "-inf dB"
+    good = _mp4(4)
+    assert "video_voice_missing" in codes(mp4=good, expect_voice=True, voiced=[False, True, True, False], closing=3)
+    assert "video_voice_missing" not in codes(mp4=good, expect_voice=True, voiced=[True, True, False], closing=2)
+    assert "video_voice_missing" in codes(mp4=good, expect_voice=True, voiced=[True, True, False], closing=None)
+    assert codes(mp4=_mp4(4, size="1080x1080"), aspect="1:1") == {}  # LinkedIn's square video is right
+    truncated = good[: len(good) // 2]  # a damaged file: readable header, broken frames
+    assert codes(mp4=truncated) == {"video_unreadable": "error"} or "video_unreadable" in codes(mp4=truncated)
     assert codes(mp4=b"not a video") == {"video_unreadable": "error"}
 
 
@@ -210,3 +216,69 @@ def test_video_problems_reach_the_card_and_block_approval(client, fake_llm, sess
     assert issue["platforms"] == ["video"] and "الفيديو" in issue["message"] and qa["ok"] is False
     from app.content.quality import blocking
     assert blocking(item)
+
+# ---------- post editor ----------
+
+def test_editor_changes_look_template_and_design_words(client, fake_llm, session):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=1))
+    iid = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()["items"][0]["id"]
+    r = client.patch(f"/api/v1/content-items/{iid}", json={"look": "sun", "template_key": "steps_square",
+                                                           "fields": {"step_1": "سجّل", "step_2": "اكتب", "step_3": "انشر", "evil": "x"}})
+    d = r.json()["design"]
+    assert d["look"] == "sun" and d["look_chosen"] and d["template_key"] == "steps_square"
+    assert d["fields"]["step_3"] == "انشر" and "evil" not in d["fields"]
+
+
+def test_preview_draws_unsaved_edits_without_saving(client, fake_llm, session, monkeypatch):
+    from app.api import design_routes
+    from app.designs.provider import DesignResult
+
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=1))
+    iid = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()["items"][0]["id"]
+    seen = {}
+
+    class Fake:
+        name = "html"
+
+        def render_platform(self, req):
+            seen.update(look=req.look, size=req.output_size, headline=req.values["headline"])
+            return DesignResult(png=b"\x89PNG fake", width=1, height=1)
+
+        render = render_platform
+
+    client.app.dependency_overrides[design_routes.get_designer] = lambda: Fake()
+    try:
+        r = client.post(f"/api/v1/content-items/{iid}/preview", json={"look": "cream", "headline": "عنوان جديد", "platform": "instagram_story"})
+        bad = client.post(f"/api/v1/content-items/{iid}/preview", json={"template_key": "problem_solution_square", "fields": {"before": ""}})
+    finally:
+        client.app.dependency_overrides.pop(design_routes.get_designer, None)
+    assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
+    assert seen == {"look": "cream", "size": (1080, 1920), "headline": "عنوان جديد"}
+    assert bad.status_code == 422
+    item = session.get(ContentItem, uuid.UUID(iid))
+    session.refresh(item)
+    assert item.headline != "عنوان جديد" and item.design.get("look") != "cream"  # nothing saved
+
+
+def test_a_check_that_cannot_run_does_not_pass_the_video(monkeypatch):
+    from app.designs.provider import DesignRequest
+    from app.designs.service import DesignService
+    from app.video import checks
+    from app.video.renderer import VideoRequest
+
+    monkeypatch.setattr(checks, "probe", lambda mp4: (_ for _ in ()).throw(RuntimeError("ffmpeg missing")))
+    out = DesignService._check_video(b"x", VideoRequest(scenes=["أ"]), DesignRequest("offer_square", {}))
+    assert out["issues"][0] == {"code": "video_unreadable", "severity": "error"}
+
+
+def test_video_file_report_does_not_count_as_a_measured_layout(client, fake_llm, session):
+    from app.content.quality import check_item
+
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=1))
+    iid = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()["items"][0]["id"]
+    item = session.get(ContentItem, uuid.UUID(iid))
+    rep = check_item(session, item, {"base": None, "video": {"issues": []}})
+    assert rep["visual_checked"] is False

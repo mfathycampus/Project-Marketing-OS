@@ -38,6 +38,7 @@ MESSAGES = {
     "video_long": "الفيديو طويل ({value} ث): الريلز الأقصر من 90 ثانية بتنتشر أكتر",
     "video_low_res": "دقة الفيديو قليلة ({value}): أقل من 720",
     "video_not_vertical": "الفيديو مش طولي 9:16 ({value}): هيظهر بحواف في الريلز",
+    "video_wrong_shape": "مقاس الفيديو ({value}) غير المقاس المطلوب للمنصة",
     "video_choppy": "الفيديو متقطع ({value} إطار/ث)",
     "video_no_audio": "الفيديو من غير صوت خالص (لا موسيقى ولا كلام)",
     "video_silent": "صوت الفيديو واطي جدًا لدرجة إنه مش مسموع",
@@ -175,7 +176,7 @@ def check_item(session: Session, item, per_platform: dict[str, dict | None] | No
     if per_platform is not None:
         visual = visual_issues(per_platform)
         # measured only when the HTML renderer ran; the fallback (Pillow) draws without measuring
-        visual_checked = any(v for v in per_platform.values())
+        visual_checked = any(v for k, v in per_platform.items() if k != "video")  # the video file is not a layout
     else:
         visual = [i for i in old.get("issues", []) if i.get("kind") == "visual"]
         visual_checked = bool(old.get("visual_checked"))
