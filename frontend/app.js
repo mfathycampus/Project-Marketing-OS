@@ -49,6 +49,14 @@ async function upload(path, formData) {
   return res.json();
 }
 
+/* POST JSON, get a file back (generated audio): same headers and errors as api() */
+async function postBlob(path, body) {
+  const res = await fetch(API + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json", ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}) } });
+  if (res.status === 401) { onUnauthorized(); throw new Error("سجّل الدخول أولًا"); }
+  if (!res.ok) { let d = res.statusText; try { const j = await res.json(); d = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {} toastSetter(d); throw new Error(d); }
+  return res.blob();
+}
+
 function DesignEngine({ tick }) {
   const [h] = useFetch("/designs/health", [tick]);
   if (!h || h.provider === "canva") return null;
@@ -181,7 +189,7 @@ function Project({ id, tab: rawTab }) {
     ${alerts?.length ? html`<div class="global-alert-strip">${alerts.slice(0, 3).map((a) => html`<div><strong>${a.title}</strong><span>${a.reason}</span><button onClick=${() => readAlert(a)}>تمت القراءة</button></div>`)}</div>` : null}
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${cur === k ? "on" : ""} onClick=${() => (location.hash = `#/p/${id}/${k}`)}>${l}</button>`)}</div>
     ${cur === "autopilot" && html`<${Autopilot} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), PLATFORMS, arDate, can }} />`}
-    ${cur === "voice" && html`<${VoiceStudio} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), upload, can }} />`}
+    ${cur === "voice" && html`<${VoiceStudio} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), upload, postBlob, can }} />`}
     ${cur === "campaigns" && html`<${Campaigns} pid=${id} />`}
     ${cur === "calendar" && html`<${Calendar} pid=${id} />`}
     ${cur === "publish" && html`<${Publishing} pid=${id} query=${query} />`}
@@ -625,7 +633,7 @@ function BrandBrain({ pid }) {
           <option value="tint">لون العلامة الفاتح</option><option value="sun">اللون الثانوي</option><option value="corporate">رسمي</option>
           <option value="modern">داكن متدرّج (القديم)</option><option value="calm">داكن هادئ</option><option value="energetic">داكن حماسي</option></select></div>
         <div class="field" style="flex:0 0 200px"><label>صوت الفيديو</label><select value=${brand.video_voice || "auto"} onChange=${(e) => B("video_voice", e.target.value)}>
-          <option value="auto">تعليق صوتي آلي + موسيقى</option><option value="mine">صوتي أنا (أسجّل السطور من «صوتي»)</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
+          <option value="auto">تعليق صوتي آلي + موسيقى</option><option value="mine">صوتي أنا (أسجّل السطور من «صوتي»)</option><option value="clone">صوتي (توليد تلقائي من غير تسجيل)</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
       </div>
       <p><label>وصف النشاط</label><textarea value=${brand.description} onInput=${(e) => B("description", e.target.value)}></textarea></p>
       <p><label>الرسالة</label><input value=${brand.mission} onInput=${(e) => B("mission", e.target.value)} /></p>

@@ -12,7 +12,7 @@ SERVICE=marketing-os
 [[ -d "$PREV_DIR/backend" ]] || { echo "no previous version kept in $PREV_DIR" >&2; exit 1; }
 echo "previous version: $(cat "$PREV_DIR/VERSION" 2>/dev/null || echo unknown)   current: $(cat "$APP_DIR/VERSION" 2>/dev/null || echo unknown)"
 systemctl stop $SERVICE-worker $SERVICE 2>/dev/null || true
-rsync -a --delete --exclude .env --exclude backend/.env --exclude backend/.venv --exclude backend/var \
+rsync -a --delete --exclude .env --exclude backend/.env --exclude backend/.venv --exclude backend/var --exclude tts-venv \
   --exclude 'backend/marketing.db*' "$PREV_DIR/" "$APP_DIR/"
 if [[ "${1:-}" == "--with-db" ]]; then
   f=$(ls -1t "$BACKUP_DIR"/db/marketing-pre-update-*.db.gz 2>/dev/null | head -1)

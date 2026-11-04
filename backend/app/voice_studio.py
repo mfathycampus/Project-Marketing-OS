@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 MAX_TAKE_SECONDS = 30
 MAX_ANSWER_SECONDS = 240
 WAITING = ("ai_generated", "draft")  # a video post waits for the owner's voice before it is designed
+TRAIN = "train:"  # voice notes whose key starts so are training recordings (read sentences), not answers
 
 QUESTIONS = [
     ("customer_pain", "احكِ عن عميل حقيقي: إيه المشكلة اللي كان فيها قبل ما يستخدم منتجك؟"),
@@ -173,6 +174,7 @@ def queue(session: Session, project_id) -> list[dict]:
     for it in items:
         takes, lines = takes_of(it), lines_for(it)
         rows = [{"index": i, "text": t, "recorded": line_key(t) in takes,
+                 "auto": bool((takes.get(line_key(t)) or {}).get("auto")),
                  "ms": (takes.get(line_key(t)) or {}).get("ms", 0)} for i, t in enumerate(lines)]
         if it.status not in WAITING and not takes:
             continue  # designed before the owner's voice was switched on: not this studio's business
@@ -186,7 +188,8 @@ def queue(session: Session, project_id) -> list[dict]:
 def next_questions(session: Session, project_id, n: int = 3) -> list[dict]:
     """Questions not answered yet first (then the least answered), so every session brings something new."""
     counts: dict[str, int] = {}
-    for (k,) in session.execute(select(VoiceNote.question_key).where(VoiceNote.project_id == project_id)):
+    for (k,) in session.execute(select(VoiceNote.question_key).where(VoiceNote.project_id == project_id,
+                                                                      ~VoiceNote.question_key.startswith(TRAIN))):
         counts[k] = counts.get(k, 0) + 1
     ranked = sorted(QUESTIONS, key=lambda q: (counts.get(q[0], 0), QUESTIONS.index(q)))
     return [{"key": k, "text": t, "answered": counts.get(k, 0)} for k, t in ranked[:n]]
@@ -224,7 +227,8 @@ def transcribe_quietly(path: Path) -> str:
 
 def notes_text(session: Session, project_id, limit: int = 8) -> str:
     """The owner's latest spoken answers, for the campaign prompt."""
-    rows = session.scalars(select(VoiceNote).where(VoiceNote.project_id == project_id, VoiceNote.transcript != "")
+    rows = session.scalars(select(VoiceNote).where(VoiceNote.project_id == project_id, VoiceNote.transcript != "",
+                                                   ~VoiceNote.question_key.startswith(TRAIN))
                            .order_by(VoiceNote.created_at.desc()).limit(limit)).all()
     if not rows:
         return ""
@@ -242,3 +246,168 @@ def get_note(session: Session, project_id, note_id: uuid.UUID) -> VoiceNote:
     if n is None or n.project_id != project_id:
         raise LookupError("voice note not found")
     return n
+
+
+# ---------------------------------------------------------------- generated voice ("clone" mode)
+from app.voice_training import SENTENCES  # noqa: E402
+
+REF_MIN, REF_MAX, REF_BEST = 3.0, 12.0, 7.0  # a clean clip of a few seconds clones best
+
+
+def _settings_key(project_id) -> str:
+    return f"voice/{project_id}/settings.json"
+
+
+def clone_settings(project_id, storage: LocalStorage | None = None) -> dict:
+    import json
+
+    try:
+        return json.loads((storage or LocalStorage()).get(_settings_key(project_id)).decode("utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_clone_settings(project_id, data: dict, storage: LocalStorage | None = None) -> dict:
+    import json
+
+    cur = {**clone_settings(project_id, storage), **data}
+    (storage or LocalStorage()).put(_settings_key(project_id), json.dumps(cur, ensure_ascii=False).encode("utf-8"))
+    return cur
+
+
+def model_path(project_id, storage: LocalStorage | None = None) -> str:
+    """The owner's fine-tuned voice weights, when he uploaded them (tools/train_my_voice.ipynb)."""
+    p = (storage or LocalStorage())._path(f"voice/{project_id}/model_mine.pt")
+    return str(p) if p.is_file() else ""
+
+
+def references(session: Session, project_id, storage: LocalStorage | None = None) -> list[dict]:
+    """His own recordings whose exact words we know (read lines and training sentences), best clone source first:
+    a few seconds long, closest to ~7 s."""
+    storage = storage or LocalStorage()
+    out = []
+    for n in session.scalars(select(VoiceNote).where(VoiceNote.project_id == project_id,
+                                                     VoiceNote.question_key.startswith(TRAIN))):
+        out.append({"key": n.storage_key, "text": n.transcript, "ms": n.duration_ms, "id": f"note:{n.id}"})
+    for it in session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
+                                                        ContentItem.media_type == "video")):
+        for k, t in takes_of(it).items():
+            if not t.get("auto") and t.get("line"):
+                out.append({"key": t["key"], "text": t["line"], "ms": t.get("ms", 0), "id": f"take:{it.id}:{k}"})
+    out = [r for r in out if REF_MIN * 1000 <= r["ms"] <= REF_MAX * 1000 and r["text"]
+           and storage._path(r["key"]).is_file()]
+    chosen = clone_settings(project_id, storage).get("reference")
+    return sorted(out, key=lambda r: (r["id"] != chosen, abs(r["ms"] / 1000 - REF_BEST)))
+
+
+def clone_ready(session: Session, project_id) -> tuple[bool, str]:
+    from app.video import clone
+
+    if not clone.available():
+        return False, "محرك صوتك غير مثبت على السيرفر بعد (deploy/setup-voice-clone.sh)"
+    if not references(session, project_id):
+        return False, "سجّل جملة واحدة على الأقل (3 لـ 12 ثانية) من «تدريب صوتي» أو من سطور فيديو"
+    return True, ""
+
+
+def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage | None = None, runner=None) -> int:
+    """Generate, in the owner's voice, every line of this video he did not record himself. Kept as takes marked
+    "auto" (keyed by the text, so a re-render does not generate again; recording the line replaces it)."""
+    from app.video import clone
+
+    storage = storage or LocalStorage()
+    lines = lines_for(item)
+    takes = takes_of(item)
+    todo = [(i, t) for i, t in enumerate(lines) if line_key(t) not in takes]
+    if not todo:
+        return 0
+    refs = references(session, item.project_id, storage)
+    if not refs:
+        raise clone.CloneError("مفيش تسجيل مرجعي لصوتك: سجّل جملة من «تدريب صوتي»")
+    ref = refs[0]
+    wavs = clone.generate([t for _, t in todo], str(storage._path(ref["key"])), ref["text"],
+                          model_path(item.project_id, storage),
+                          clone_settings(item.project_id, storage).get("pronunciations") or {}, runner=runner)
+    from app.video import voice
+
+    made = 0
+    for (i, t), wav in zip(todo, wavs):
+        if not wav:
+            continue
+        k = line_key(t)
+        key = f"voice/{item.project_id}/{item.id}/{k}.auto.wav"
+        storage.put(key, wav)
+        takes[k] = {"key": key, "ms": int(voice.wav_seconds(wav) * 1000), "line": t, "auto": True}
+        made += 1
+    item.design = {**(item.design or {}), "voice_takes": takes}
+    session.commit()
+    return made
+
+
+# ---------------------------------------------------------------- training recordings
+def training_status(session: Session, project_id) -> dict:
+    """Which training sentences are recorded, and how much of his voice there is to learn from."""
+    done = {n.question_key: n for n in session.scalars(select(VoiceNote).where(
+        VoiceNote.project_id == project_id, VoiceNote.question_key.startswith(TRAIN)))}
+    takes_ms = sum(r["ms"] for r in references_all(session, project_id))
+    rows = [{"index": i, "text": t, "recorded": f"{TRAIN}{i}" in done,
+             "id": str(done[f"{TRAIN}{i}"].id) if f"{TRAIN}{i}" in done else None} for i, t in enumerate(SENTENCES)]
+    total = sum(n.duration_ms for n in done.values()) + takes_ms
+    return {"sentences": rows, "recorded": len(done), "minutes": round(total / 60000, 1),
+            "target_minutes": 30, "has_model": bool(model_path(project_id))}
+
+
+def references_all(session: Session, project_id) -> list[dict]:
+    """All his own line recordings (not training sentences), for the dataset."""
+    out = []
+    for it in session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
+                                                        ContentItem.media_type == "video")):
+        out += [{"key": t["key"], "text": t["line"], "ms": t.get("ms", 0)}
+                for t in takes_of(it).values() if not t.get("auto") and t.get("line")]
+    return out
+
+
+def save_training(session: Session, project_id, index: int, data: bytes,
+                  storage: LocalStorage | None = None) -> VoiceNote:
+    if not 0 <= index < len(SENTENCES):
+        raise VoiceError("رقم الجملة غير صحيح")
+    storage = storage or LocalStorage()
+    wav, secs = to_wav(data, MAX_TAKE_SECONDS)
+    key = f"{TRAIN}{index}"
+    note = session.scalar(select(VoiceNote).where(VoiceNote.project_id == project_id, VoiceNote.question_key == key))
+    if note is None:
+        note = VoiceNote(project_id=project_id, question_key=key, question="تدريب صوتي", storage_key="")
+        session.add(note)
+        session.flush()
+    note.storage_key = f"voice/{project_id}/train/{index}.wav"
+    note.transcript, note.duration_ms = SENTENCES[index], int(secs * 1000)
+    storage.put(note.storage_key, wav)
+    session.commit()
+    return note
+
+
+def dataset_zip(session: Session, project_id, storage: LocalStorage | None = None) -> bytes:
+    """Everything he recorded with its exact words, in the layout the training notebook expects:
+    wavs/<n>.wav + metadata.csv (file|text). Clips longer than 25 s are left out (training needs short clips)."""
+    import io
+    import zipfile
+
+    storage = storage or LocalStorage()
+    rows = [{"key": n.storage_key, "text": n.transcript, "ms": n.duration_ms} for n in session.scalars(
+        select(VoiceNote).where(VoiceNote.project_id == project_id, VoiceNote.question_key.startswith(TRAIN)))]
+    rows += references_all(session, project_id)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        meta = ["file|text"]
+        n = 0
+        for r in rows:
+            p = storage._path(r["key"])
+            if not p.is_file() or not r["text"] or r["ms"] > 25000:
+                continue
+            n += 1
+            z.write(p, f"wavs/{n:04d}.wav")
+            meta.append(f"wavs/{n:04d}.wav|{r['text'].replace('|', ' ')}")
+        z.writestr("metadata.csv", "\n".join(meta) + "\n")
+    if n == 0:
+        raise VoiceError("لسه مفيش تسجيلات للتدريب")
+    return buf.getvalue()

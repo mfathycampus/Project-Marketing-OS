@@ -128,3 +128,96 @@ def test_autopilot_does_not_design_a_video_waiting_for_my_voice(client, fake_llm
     queued, _ = ap._advance(session, session.get(Project, uuid.UUID(pid)))
     assert queued == 0
     assert session.query(PerformanceAlert).filter(PerformanceAlert.fingerprint == f"voice:{iid}").count() == 1
+
+
+# ---------- generated voice ("clone") and training ----------
+
+def fake_engine(job, timeout):
+    """Stands in for the SILMA worker: writes a short tone for every line, like the real one writes speech."""
+    for i, ln in enumerate(job["lines"]):
+        subprocess.run([renderer.ffmpeg_exe(), "-v", "error", "-y", "-f", "lavfi", "-i",
+                        f"sine=frequency={300 + 40 * i}:duration=1.2", ln["out"]], check=True)
+    fake_engine.jobs.append(job)
+
+
+fake_engine.jobs = []
+
+
+def test_training_sentences_feed_the_dataset_and_the_reference(client, fake_llm, session):
+    import io
+    import zipfile
+
+    pid = make_project(client)
+    t = client.get(f"/api/v1/projects/{pid}/voice/training").json()
+    assert len(t["sentences"]) >= 100 and t["minutes"] == 0
+    r = client.post(f"/api/v1/projects/{pid}/voice/training/0", files={"file": ("a.webm", recording(5), "audio/webm")})
+    assert r.status_code == 200
+    t = client.get(f"/api/v1/projects/{pid}/voice/training").json()
+    assert t["recorded"] == 1 and t["sentences"][0]["recorded"] and t["minutes"] > 0
+    refs = vs.references(session, uuid.UUID(pid))
+    assert refs and refs[0]["text"] == t["sentences"][0]["text"]
+    z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/v1/projects/{pid}/voice/dataset.zip").content))
+    meta = z.read("metadata.csv").decode().splitlines()
+    assert meta[0] == "file|text" and meta[1].startswith("wavs/0001.wav|") and "wavs/0001.wav" in z.namelist()
+    # training recordings are not "answers": they never reach the campaign prompt
+    assert vs.notes_text(session, uuid.UUID(pid)) == ""
+    assert client.get(f"/api/v1/projects/{pid}/voice").json()["notes"] == []
+
+
+def test_clone_mode_speaks_unrecorded_lines_in_my_voice(client, fake_llm, session, tmp_path, monkeypatch):
+    from app.designs.service import DesignService
+    from app.storage.local import LocalStorage
+    from app.video import clone
+    from tests.test_designs import StubProvider
+
+    pid, iid = video_campaign(client, fake_llm, mode="clone")
+    client.post(f"/api/v1/projects/{pid}/voice/training/3", files={"file": ("a.webm", recording(5), "audio/webm")})
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert not vs.needs_voice(session, item)  # nothing waits for him in this mode
+    # one line he recorded himself: kept, never generated
+    client.post(f"/api/v1/content-items/{iid}/voice-takes/0", files={"file": ("r.webm", recording(), "audio/webm")})
+    fake_engine.jobs.clear()
+    monkeypatch.setattr(clone, "_run", fake_engine)
+    client.put(f"/api/v1/projects/{pid}/voice/clone-settings", json={"pronunciations": {"جرب": "جَرِّبْ"}})
+    seen = {}
+
+    def fake_render(self, req, on_progress=None):
+        seen.update(takes=req.takes, voice=req.voice)
+        return renderer.VideoResult(mp4=b"\x00\x00\x00\x18ftypmp42", width=1080, height=1920, duration_ms=1000)
+
+    monkeypatch.setattr(renderer.VideoRenderer, "render", fake_render)
+    session.refresh(item)
+    DesignService(session, StubProvider(), LocalStorage()).generate(uuid.UUID(iid))
+    job = fake_engine.jobs[0]
+    assert [ln["text"] for ln in job["lines"]] == vs.lines_for(item)[1:]  # only the two lines he did not record
+    assert job["pronunciations"] == {"جرب": "جَرِّبْ"} and job["ref_text"] == vs.SENTENCES[3]
+    assert seen["voice"] == "" and len(seen["takes"]) == 3 and all(seen["takes"])
+    session.refresh(item)
+    rows = client.get(f"/api/v1/projects/{pid}/voice").json()["queue"][0]["lines"]
+    assert [r["auto"] for r in rows] == [False, True, True]
+    # a re-render does not generate again
+    DesignService(session, StubProvider(), LocalStorage()).generate(uuid.UUID(iid))
+    assert len(fake_engine.jobs) == 1
+
+
+def test_try_my_voice_and_model_upload_are_explained(client, fake_llm, monkeypatch):
+    from app.video import clone
+
+    pid = make_project(client)
+    monkeypatch.setattr(clone, "available", lambda: False)
+    r = client.post(f"/api/v1/projects/{pid}/voice/try", json={"text": "جملة تجربة"})
+    assert r.status_code == 409 and "مثبت" in r.json()["detail"]
+    bad = client.post(f"/api/v1/projects/{pid}/voice/model", files={"file": ("model_mine.pt", b"not a model", "application/octet-stream")})
+    assert bad.status_code == 422
+    assert client.get("/api/v1/voice/notebook").headers["content-disposition"].endswith('train_my_voice.ipynb"')
+
+
+def test_worker_text_preparation_keeps_fixed_pronunciations():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("silma_worker", Path(vs.__file__).parents[1] / "voice_engine" / "silma_worker.py")
+    w = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(w)
+    out = w.prepare("جرّب معين الآن.", {"جرب": "جَرِّبْ", "معين": "مُعِينْ"}, lambda s: "جَرَبٌ مُعِينٌ الْآنَ.")
+    assert out == "جَرِّبْ مُعِينْ الْآنَ."

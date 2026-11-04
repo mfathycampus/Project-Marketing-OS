@@ -88,7 +88,7 @@ say "3/9 Code"
 # Keep the running code: if the new version does not start, the update puts this one back by itself
 # (and deploy/rollback.sh can do it by hand later).
 PREV_DIR=${APP_DIR}-previous
-CODE_EXCLUDES=(--exclude .env --exclude backend/.env --exclude backend/.venv --exclude backend/var
+CODE_EXCLUDES=(--exclude .env --exclude backend/.env --exclude backend/.venv --exclude backend/var --exclude tts-venv
                --exclude 'backend/marketing.db*')
 if [[ $FIRST_RUN -eq 0 ]]; then
   mkdir -p "$PREV_DIR"
@@ -255,7 +255,7 @@ EOF
   /usr/local/bin/marketing-os-duckdns || warn "DuckDNS update failed: check the token"
   echo "*/5 * * * * root /usr/local/bin/marketing-os-duckdns" > /etc/cron.d/marketing-os-duckdns
 fi
-chmod 755 "$APP_DIR/deploy/backup.sh" "$APP_DIR/deploy/restore.sh" "$APP_DIR/deploy/offsite-setup.sh" "$APP_DIR/deploy/rollback.sh"
+chmod 755 "$APP_DIR/deploy/backup.sh" "$APP_DIR/deploy/restore.sh" "$APP_DIR/deploy/offsite-setup.sh" "$APP_DIR/deploy/rollback.sh" "$APP_DIR/deploy/setup-voice-clone.sh"
 [[ -f "$CONF_DIR/backup.env" ]] || warn "no off-site backup yet: run  sudo $APP_DIR/deploy/offsite-setup.sh"
 cat > /etc/systemd/system/$SERVICE-backup.service <<EOF
 [Unit]
