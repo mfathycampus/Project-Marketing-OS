@@ -233,3 +233,20 @@ def test_worker_spells_numbers_without_nemo():
     assert w.spell_numbers("الاشتراك بـ 70 ريال") == "الاشتراك بـ سبعين ريال"
     assert w.spell_numbers("خصم 20%") == "خصم عشرين بالمية"
     assert w.spell_numbers("٣ خطوات و1250 ساعة") == "ثلاثة خطوات وألف وميتين وخمسين ساعة"
+
+
+def test_more_training_sentences_come_from_my_posts(client, fake_llm, session):
+    pid = make_project(client)
+    data = campaign_payload(n=1)
+    data["content_items"][0]["caption"] = "سجّل شاشتك مرة وحدة ومعين يكتب لك الدليل كامل. #معين https://x.y قصير."
+    fake_llm.responses.append(data)
+    client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1})
+    t = client.get(f"/api/v1/projects/{pid}/voice/training").json()
+    own = [s for s in t["sentences"] if s["own"]]
+    assert [s["text"] for s in own] == ["سجّل شاشتك مرة وحدة ومعين يكتب لك الدليل كامل."]  # hashtag, link, short bits out
+    r = client.post(f"/api/v1/projects/{pid}/voice/training/{own[0]['index']}",
+                    files={"file": ("a.webm", recording(3), "audio/webm")})
+    assert r.status_code == 200
+    t = client.get(f"/api/v1/projects/{pid}/voice/training").json()
+    assert next(s for s in t["sentences"] if s["own"])["recorded"]
+    assert client.get(f"/api/v1/projects/{pid}/voice/training/{own[0]['index']}/audio").status_code == 200

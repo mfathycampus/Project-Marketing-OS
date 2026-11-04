@@ -13,6 +13,7 @@ Two things, one page ("صوتي"):
    words, so posts use his real cases and his way of saying things.
 """
 import hashlib
+import re
 import logging
 import subprocess
 import tempfile
@@ -345,13 +346,40 @@ def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage 
 
 
 # ---------------------------------------------------------------- training recordings
+_SPLIT = re.compile(r"[.!؟?\n…]+")
+_JUNK = re.compile(r"(https?://\S+|#\S+|@\S+|[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F*|«»\"()\[\]])")
+
+
+def training_sentences(session: Session, project_id) -> list[tuple[str, str]]:
+    """(key, sentence) to read: the fixed set first, then sentences taken from this brand's own posts and video
+    lines (its words, names and numbers are exactly what the trained voice will have to say), oldest first so
+    the list only grows at the end."""
+    out = [(f"{TRAIN}{i}", t) for i, t in enumerate(SENTENCES)]
+    seen = {t for _, t in out}
+    rows = session.execute(select(ContentItem.headline, ContentItem.caption, ContentItem.design).where(
+        ContentItem.project_id == project_id).order_by(ContentItem.created_at)).all()
+    for headline, caption, design in rows:
+        parts = [headline or ""] + _SPLIT.split(caption or "") + list((design or {}).get("video_scenes") or [])
+        for raw in parts:
+            t = " ".join(_JUNK.sub(" ", raw or "").split()).strip(" ،,:؛-–")
+            words = t.split()
+            arabic = sum(1 for ch in t if "\u0600" <= ch <= "\u06FF")
+            if not 4 <= len(words) <= 18 or arabic < len(t.replace(" ", "")) * 0.6 or t in seen:
+                continue
+            seen.add(t)
+            out.append((f"{TRAIN}x{line_key(t)}", t + "."))
+            if len(out) >= len(SENTENCES) + 400:
+                return out
+    return out
+
+
 def training_status(session: Session, project_id) -> dict:
     """Which training sentences are recorded, and how much of his voice there is to learn from."""
     done = {n.question_key: n for n in session.scalars(select(VoiceNote).where(
         VoiceNote.project_id == project_id, VoiceNote.question_key.startswith(TRAIN)))}
     takes_ms = sum(r["ms"] for r in references_all(session, project_id))
-    rows = [{"index": i, "text": t, "recorded": f"{TRAIN}{i}" in done,
-             "id": str(done[f"{TRAIN}{i}"].id) if f"{TRAIN}{i}" in done else None} for i, t in enumerate(SENTENCES)]
+    rows = [{"index": i, "text": t, "recorded": k in done, "id": str(done[k].id) if k in done else None,
+             "own": not k[len(TRAIN):].isdigit()} for i, (k, t) in enumerate(training_sentences(session, project_id))]
     total = sum(n.duration_ms for n in done.values()) + takes_ms
     return {"sentences": rows, "recorded": len(done), "minutes": round(total / 60000, 1),
             "target_minutes": 30, "has_model": bool(model_path(project_id))}
@@ -369,18 +397,19 @@ def references_all(session: Session, project_id) -> list[dict]:
 
 def save_training(session: Session, project_id, index: int, data: bytes,
                   storage: LocalStorage | None = None) -> VoiceNote:
-    if not 0 <= index < len(SENTENCES):
+    sentences = training_sentences(session, project_id)
+    if not 0 <= index < len(sentences):
         raise VoiceError("رقم الجملة غير صحيح")
     storage = storage or LocalStorage()
     wav, secs = to_wav(data, MAX_TAKE_SECONDS)
-    key = f"{TRAIN}{index}"
+    key, text = sentences[index]
     note = session.scalar(select(VoiceNote).where(VoiceNote.project_id == project_id, VoiceNote.question_key == key))
     if note is None:
         note = VoiceNote(project_id=project_id, question_key=key, question="تدريب صوتي", storage_key="")
         session.add(note)
         session.flush()
-    note.storage_key = f"voice/{project_id}/train/{index}.wav"
-    note.transcript, note.duration_ms = SENTENCES[index], int(secs * 1000)
+    note.storage_key = f"voice/{project_id}/train/{key[len(TRAIN):]}.wav"
+    note.transcript, note.duration_ms = text, int(secs * 1000)
     storage.put(note.storage_key, wav)
     session.commit()
     return note

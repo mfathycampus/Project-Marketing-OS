@@ -146,8 +146,8 @@ function Training({ pid, ui, clone, mode, reload }) {
         والهدف ${t.target_minutes} دقيقة علشان التدريب الكامل.</p>
       <div class="bar" style="height:10px"><span style=${`width:${pct}%;background:var(--brand)`}></span></div>
       <p><b>${t.minutes}</b> دقيقة من ${t.target_minutes} · ${t.recorded} جملة من ${t.sentences.length}</p>
-      ${next.length === 0 ? html`<p class="check ok">✓ سجّلت كل الجمل</p>` : html`<ol class="voice-lines">${next.map((x) => html`<li key=${x.index}>
-        <p class="line">${x.text}</p>
+      ${next.length === 0 ? html`<p class="check ok">✓ سجّلت كل الجمل المتاحة. كل حملة جديدة بتضيف جمل من منشوراتها هنا، فارجع سجّلها لحد ما توصل للهدف.</p>` : html`<ol class="voice-lines">${next.map((x) => html`<li key=${x.index}>
+        <p class="line">${x.text}${x.own ? html` <span class="badge">من منشوراتك</span>` : ""}</p>
         <div class="actions"><${Recorder} busy=${!!busy} onDone=${rec(x)} />${busy === `s${x.index}` && html`<${Busy} text="بيترفع..." />`}</div></li>`)}</ol>`}
     </div>
     <div class="card"><h2>2) اسمع صوتك المولّد</h2>
