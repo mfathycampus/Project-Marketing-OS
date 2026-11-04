@@ -268,9 +268,11 @@ class DesignService:
                     cover = self._reel_cover(item, digest, req)
                     if cover:
                         platform_assets["reel_cover"] = cover
-                    video = VideoRenderer().render(self._video_request(item, req.values, req))
+                    vreq = self._video_request(item, req.values, req)
+                    video = VideoRenderer().render(vreq)
                     vkey = f"videos/{item.project_id}/{item.id}/{digest}.mp4"
                     self.storage.put(vkey, video.mp4)
+                    self.last_qa["video"] = self._check_video(video.mp4, vreq, req)
             # then write it all in one short transaction
             job.external_job_id = result.external_job_id
             asset = DesignAsset(
@@ -346,6 +348,18 @@ class DesignService:
         )
 
 
+    @staticmethod
+    def _check_video(mp4: bytes, vreq, req: DesignRequest) -> dict | None:
+        """The finished file, as the platforms will see it (length, size, shape, sound): issues for the card."""
+        try:
+            from app.video.checks import check
+
+            own = req.video_voice in ("mine", "clone")
+            return check(mp4, expect_voice=own, voiced_scenes=sum(1 for t in vreq.takes if t), scenes=len(vreq.scenes))
+        except Exception:  # noqa: BLE001 - a check must never fail a finished render
+            log.exception("video check failed")
+            return None
+
     def render_video(self, item_id: uuid.UUID) -> VideoAsset:
         """(Re)build only the video of a video item, keeping its status (for approved/scheduled posts)."""
         item, req, digest = self._prepare(item_id)
@@ -354,9 +368,17 @@ class DesignService:
         asset = self.latest_asset(item.id)
         if asset is None:
             raise ValueError("ولّد التصميم أولًا")
-        video = VideoRenderer().render(self._video_request(item, req.values, req))
+        vreq = self._video_request(item, req.values, req)
+        video = VideoRenderer().render(vreq)
         vkey = f"videos/{item.project_id}/{item.id}/{digest}.mp4"
         self.storage.put(vkey, video.mp4)
+        vqa = self._check_video(video.mp4, vreq, req)
+        if vqa is not None:  # replace the video part of the report, keep the design and copy parts
+            from app.content.quality import summarize, visual_issues
+
+            qa = (item.design or {}).get("qa") or {}
+            kept = [i for i in qa.get("issues", []) if "video" not in (i.get("platforms") or [])]
+            item.design = {**(item.design or {}), "qa": {**qa, **summarize(kept + visual_issues({"video": vqa}))}}
         v = VideoAsset(content_item_id=item.id, job_id=asset.job_id, storage_key=vkey,
                        width=video.width, height=video.height, duration_ms=video.duration_ms)
         self.session.add(v)

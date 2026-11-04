@@ -153,3 +153,60 @@ def test_camera_follows_the_action():
 
     pts = [(0.0, 0.2, 0.5), (0.5, 0.6, 0.5), (1.0, 0.8, 0.5)]
     assert at(pts, 0.0) == (0.2, 0.5) and 0.2 < at(pts, 0.25)[0] < 0.6 and at(pts, 5.0) == (0.8, 0.5)
+
+
+# ---------- the finished video file ----------
+
+def _mp4(seconds, size="1080x1920", audio="sine=frequency=440", fps=30):
+    from app.video.renderer import ffmpeg_exe
+
+    cmd = [ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i", f"color=c=white:s={size}:d={seconds}:r={fps}"]
+    if audio:
+        cmd += ["-f", "lavfi", "-i", f"{audio}:duration={seconds}"]
+    cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-shortest", "-f", "mp4",
+            "-movflags", "frag_keyframe+empty_moov", "-"]
+    return subprocess.run(cmd, capture_output=True, check=True).stdout
+
+
+def test_a_good_reel_passes():
+    from app.video.checks import check
+
+    r = check(_mp4(5))
+    assert r["issues"] == [] and r["info"]["width"] == 1080 and r["info"]["has_audio"] and 4.5 < r["info"]["seconds"] < 5.5
+
+
+def test_bad_videos_are_caught():
+    from app.video.checks import check
+
+    codes = lambda **kw: {i["code"]: i["severity"] for i in check(**kw)["issues"]}  # noqa: E731
+    assert codes(mp4=_mp4(2)) == {"video_too_short": "error"}
+    assert codes(mp4=_mp4(4, size="640x360")) == {"video_low_res": "error", "video_not_vertical": "warning"}
+    assert codes(mp4=_mp4(4, audio=None)) == {"video_no_audio": "warning"}
+    assert codes(mp4=_mp4(4, audio="anullsrc=r=44100:cl=stereo")) == {"video_silent": "warning"}
+    assert "video_voice_missing" in codes(mp4=_mp4(4), expect_voice=True, voiced_scenes=1, scenes=4)
+    assert codes(mp4=b"not a video") == {"video_unreadable": "error"}
+
+
+def test_video_problems_reach_the_card_and_block_approval(client, fake_llm, session, tmp_path, monkeypatch):
+    from app.designs.service import DesignService
+    from app.storage.local import LocalStorage
+    from app.video import renderer
+    from tests.test_designs import StubProvider
+
+    pid = make_project(client)
+    data = campaign_payload(n=1)
+    data["content_items"][0]["media_type"] = "video"
+    data["content_items"][0]["design"] = {**data["content_items"][0]["design"], "video_scenes": ["أ", "ب"]}
+    fake_llm.responses.append(data)
+    iid = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1, "video_count": 1}).json()["items"][0]["id"]
+    short = _mp4(2)
+    monkeypatch.setattr(renderer.VideoRenderer, "render", lambda self, req, on_progress=None: renderer.VideoResult(
+        mp4=short, width=1080, height=1920, duration_ms=2000))
+    DesignService(session, StubProvider(), LocalStorage(str(tmp_path))).generate(uuid.UUID(iid))
+    item = session.get(ContentItem, uuid.UUID(iid))
+    session.refresh(item)
+    qa = item.design["qa"]
+    issue = next(i for i in qa["issues"] if i["code"] == "video_too_short")
+    assert issue["platforms"] == ["video"] and "الفيديو" in issue["message"] and qa["ok"] is False
+    from app.content.quality import blocking
+    assert blocking(item)
