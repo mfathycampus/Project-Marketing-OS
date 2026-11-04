@@ -1,0 +1,180 @@
+/* Shared by every page: API calls (session + CSRF), small hooks, labels, formatting and common widgets. */
+import { h } from "preact";
+import { useState, useEffect } from "preact/hooks";
+import htm from "htm";
+
+export const html = htm.bind(h);
+export const API = "/api/v1";
+
+export const STATUS = {
+  draft: "مسودة", ai_generated: "بدون تصميم", design_pending: "جارٍ التصميم", design_ready: "التصميم جاهز",
+  pending_approval: "بانتظار الموافقة", approved: "معتمد", rejected: "مرفوض", archived: "مؤرشف",
+};
+export const PSTATUS = { scheduled: "مجدول", publishing: "جارٍ النشر", needs_check: "يحتاج تحققًا قبل الإعادة", awaiting_manual: "بانتظار النشر اليدوي", published: "تم النشر", failed: "فشل", cancelled: "ملغى" };
+export const PLATFORMS = { instagram: "إنستغرام", facebook: "فيسبوك", tiktok: "تيك توك", linkedin: "لينكدإن", x: "إكس" };
+export const OBJECTIVES = { increase_orders: "زيادة الطلبات", brand_awareness: "الوعي بالعلامة", new_product: "إطلاق منتج جديد", engagement: "رفع التفاعل" };
+export const TEMPLATE_LABELS = { offer_square: "عرض", quote_square: "معرفة", announcement_story: "ستوري", problem_solution_square: "مشكلة وحل", steps_square: "خطوات" };
+
+export let toastSetter = () => {};
+export let csrfToken = "";  // sent with every change; the server refuses changes without it (CSRF protection)
+export let onUnauthorized = () => {};
+export let currentUser = null;  // {username, role, ...} or null when the app runs without users
+export const can = (level) => !currentUser || ({ editor: 1, reviewer: 2, admin: 3 }[currentUser.role] || 0) >= { edit: 1, approve: 2, admin: 3 }[level];
+export async function api(path, opts = {}) {
+  const method = (opts.method || "GET").toUpperCase();
+  const res = await fetch(API + path, {
+    ...opts,
+    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(method !== "GET" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}), ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (res.status === 401) { onUnauthorized(); throw new Error("سجّل الدخول أولًا"); }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { const j = await res.json(); detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
+    toastSetter(detail);
+    throw new Error(detail);
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+/* multipart upload (recordings, files) with the session's CSRF token; same error handling as api() */
+export async function upload(path, formData) {
+  const res = await fetch(API + path, { method: "POST", body: formData, headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
+  if (res.status === 401) { onUnauthorized(); throw new Error("سجّل الدخول أولًا"); }
+  if (!res.ok) { let d = res.statusText; try { const j = await res.json(); d = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {} toastSetter(d); throw new Error(d); }
+  return res.json();
+}
+
+/* POST JSON, get a file back (generated audio): same headers and errors as api() */
+export async function postBlob(path, body) {
+  const res = await fetch(API + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json", ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}) } });
+  if (res.status === 401) { onUnauthorized(); throw new Error("سجّل الدخول أولًا"); }
+  if (!res.ok) { let d = res.statusText; try { const j = await res.json(); d = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {} toastSetter(d); throw new Error(d); }
+  return res.blob();
+}
+
+export function DesignEngine({ tick }) {
+  const [h] = useFetch("/designs/health", [tick]);
+  if (!h || h.provider === "canva") return null;
+  if (!h.pillow_ready && h.chromium_ok === false)
+    return html`<p class="error">محرك التصميم غير جاهز على هذا الجهاز: ${h.arabic_shaping === "missing" ? "حزم العربية ناقصة (شغّل start.bat مرة واحدة)" : "لا يوجد خط عربي"}.</p>`;
+  const engine = h.provider === "pillow" || h.chromium_ok === false ? "المحرك المدمج (بدون متصفح)" : h.chromium_ok ? "Chromium" : "تلقائي (Chromium أو المحرك المدمج)";
+  return html`<p class="muted">محرك التصميم: ${engine} · صوت الفيديو: ${h.voice ? ({ edge: "مجاني (edge-tts)", azure: "Azure", elevenlabs: "ElevenLabs" }[h.voice.split(":")[0]] || "") + " · " + h.voice.split(":")[1] : "غير مفعّل"} · لقطات الخلفية: ${h.footage || "غير مفعّلة (شغّل set-pixabay.bat)"}</p>`;
+}
+
+export function useFetch(path, deps = []) {
+  const [data, setData] = useState(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => { if (!path) { setData(null); return; } let live = true; api(path).then((d) => live && setData(d)).catch(() => {}); return () => { live = false; }; }, [path, tick, ...deps]);
+  return [data, () => setTick((t) => t + 1), setData];
+}
+
+/* The project whose media library is open (media page + studio); remembered per browser. */
+export const MEDIA_PROJECT_KEY = "media-project";
+export const rememberedProject = () => { try { return localStorage.getItem(MEDIA_PROJECT_KEY) || ""; } catch { return ""; } };
+export const rememberProject = (id) => { try { localStorage.setItem(MEDIA_PROJECT_KEY, id); } catch {} };
+export const mediaPath = (pid) => (pid ? `/media?project_id=${pid}` : null);
+
+export function ProjectPicker({ projects, value, onChange, extra }) {
+  return html`<div class="field" style="flex:0 0 260px"><label>المشروع</label>
+    <select value=${value} onChange=${(e) => onChange(e.target.value)}>
+      ${(projects || []).map((p) => html`<option value=${p.id}>${p.name}</option>`)}
+      ${extra}
+    </select></div>`;
+}
+
+export function useMediaProject(projects, fromUrl) {
+  const [pid, setPid] = useState(fromUrl || rememberedProject());
+  useEffect(() => {
+    if (!projects) return;
+    if (fromUrl) rememberProject(fromUrl);
+    if (fromUrl && fromUrl !== pid) { setPid(fromUrl); return; }
+    if (pid !== "unassigned" && !projects.some((p) => p.id === pid) && projects.length) setPid(projects[0].id);
+  }, [projects, fromUrl]);
+  const choose = (id) => { setPid(id); if (id !== "unassigned") rememberProject(id); };
+  return [pid, choose];
+}
+
+export function useHash() {
+  const [hash, setHash] = useState(location.hash || "#/");
+  useEffect(() => { const f = () => setHash(location.hash || "#/"); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
+  return hash.slice(1).split("/").filter(Boolean);
+}
+
+export const LOC = "ar-SA-u-ca-gregory-nu-latn";
+export const fmtTime = (s) => new Date(s).toLocaleString(LOC, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+export const iso = (d) => d.toISOString().slice(0, 10);
+export const addDays = (d, n) => new Date(d.getTime() + n * 864e5);
+export const arDate = (s) => new Date(s + "T00:00:00Z").toLocaleDateString(LOC, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+
+export function Badge({ status }) { return html`<span class=${"badge s-" + status}>${STATUS[status] || status}</span>`; }
+export function Busy({ text }) { return html`<span class="muted"><span class="spin"></span>${text}</span>`; }
+
+export function MediaPicker({ value, onChange, media: all }) {
+  const media = (all || []).filter((m) => m.kind !== "audio");
+  if (!media.length) return null;
+  const cur = media.find((m) => m.id === value);
+  return html`<div class="field" style="flex:0 0 220px"><div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap">
+    ${cur && html`<img src=${`${API}/media/${cur.id}/poster`} alt="" style="width:34px;height:52px;object-fit:cover;border-radius:6px;border:1px solid var(--line)" />`}
+    <select value=${value || ""} onChange=${(e) => onChange(e.target.value)} title="لقطة من التطبيق تظهر داخل هاتف في هذا المشهد">
+      <option value="">📱 بدون لقطة تطبيق</option>
+      ${media.map((m) => html`<option value=${m.id}>${m.kind === "video" ? "🎬" : "🖼️"} ${(m.description || m.filename).slice(0, 40)}</option>`)}
+    </select></div></div>`;
+}
+
+export function LogoPicker({ value, onChange, media, pid, label, light }) {
+  const images = (media || []).filter((m) => m.kind === "image");
+  return html`<div class="field" style="flex:0 0 240px"><label>${label || "الشعار"} (من <a href=${pid ? `#/media?p=${pid}` : "#/media"}>وسائط المشروع</a>)</label>
+    <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap">
+      ${value && html`<img src=${`${API}/media/${value}/poster`} alt="" style=${`height:38px;max-width:90px;object-fit:contain;border-radius:6px;background:${light ? "#0F2E2A" : "#0002"}`} />`}
+      <select value=${value || ""} onChange=${(e) => onChange(e.target.value || null)}>
+        <option value="">${light ? "تلقائي (يُكتشف من الوسائط)" : "بدون شعار"}</option>
+        ${images.map((m) => html`<option value=${m.id}>${(m.description || m.filename).slice(0, 40)}</option>`)}
+      </select></div></div>`;
+}
+
+export const METRIC_FIELDS = [["views", "المشاهدات"], ["reach", "الوصول"], ["likes", "الإعجابات"], ["comments", "التعليقات"], ["shares", "المشاركات"], ["saves", "الحفظ"]];
+
+export function MetricsForm({ initial, video, onSave, onCancel }) {
+  const [m, setM] = useState(() => ({ ...(initial || {}), completion: initial?.completion != null ? Math.round(initial.completion * 100) : "" }));
+  const fields = [...METRIC_FIELDS, ...(video ? [["avg_watch_s", "متوسط المشاهدة (ث)"], ["completion", "أكملوه %"]] : [["clicks", "النقرات"]])];
+  const save = (e) => {
+    e.preventDefault();
+    const body = {};
+    for (const [k] of fields) if (m[k] !== "" && m[k] != null) body[k] = k === "completion" ? Number(m[k]) / 100 : Number(m[k]);
+    onSave(body);
+  };
+  return html`<form onSubmit=${save} style="margin-top:8px"><div class="row" style="gap:6px">
+    ${fields.map(([k, l]) => html`<div class="field" style="flex:0 0 105px"><label style="font-size:12px">${l}</label>
+      <input type="number" min="0" step=${k === "avg_watch_s" ? "0.1" : "1"} max=${k === "completion" ? 100 : undefined} value=${m[k] ?? ""} onInput=${(e) => setM({ ...m, [k]: e.target.value })} /></div>`)}
+    </div><div class="actions" style="margin-top:6px"><button class="primary">حفظ</button>${onCancel && html`<button type="button" onClick=${onCancel}>إلغاء</button>`}</div></form>`;
+}
+
+export function MetricsLine({ m }) {
+  if (!m) return null;
+  const parts = METRIC_FIELDS.filter(([k]) => m[k] != null).map(([k, l]) => `${l} ${Number(m[k]).toLocaleString("en")}`);
+  if (m.avg_watch_s != null) parts.push(`متوسط ${m.avg_watch_s} ث`);
+  if (m.completion != null) parts.push(`أكملوه ${Math.round(m.completion * 100)}%`);
+  return html`<p style="max-height:none;font-size:13px">${m.score != null ? html`<strong>التفاعل ${m.score}%</strong> · ` : ""}${parts.join(" · ")}</p>`;
+}
+
+export function LessonsBox({ lessons, onMake, busy, hint }) {
+  return html`<div class="card" style="background:var(--bg)">
+    <h3 style="margin-top:0">🧠 ما تعلّمناه من النتائج</h3>
+    ${lessons ? html`<p style="max-height:none">${lessons.summary}</p>
+      ${lessons.do.length > 0 && html`<p style="max-height:none"><strong>افعل:</strong></p><ul>${lessons.do.map((x) => html`<li>${x}</li>`)}</ul>`}
+      ${lessons.avoid.length > 0 && html`<p style="max-height:none"><strong>تجنّب:</strong></p><ul>${lessons.avoid.map((x) => html`<li>${x}</li>`)}</ul>`}
+      ${lessons.winning_hooks.length > 0 && html`<p style="max-height:none"><strong>افتتاحيات ناجحة:</strong> ${lessons.winning_hooks.map((x) => `«${x}»`).join(" · ")}</p>`}
+      <p class="muted" style="max-height:none;font-size:13px">من ${lessons.based_on} نتيجة · ${fmtTime(lessons.created_at)} · تُرسل تلقائيًا لـClaude مع ${hint}</p>`
+      : html`<p class="muted" style="max-height:none">سجّل نتائج منشورين أو أكثر، ثم اطلب من Claude استخلاص الدروس: ستُستخدم تلقائيًا في ${hint}.</p>`}
+    <button disabled=${busy} onClick=${onMake}>${busy ? html`<${Busy} text="Claude يحلل..." />` : lessons ? "حدّث الدروس" : "استخلص الدروس"}</button></div>`;
+}
+
+/* app.js owns these: the session (csrf token, user), the toast and what to do on 401 */
+export const session = {
+  setCsrf: (t) => { csrfToken = t || ""; },
+  setUser: (u) => { currentUser = u || null; },
+  setToast: (f) => { toastSetter = f; },
+  setOnUnauthorized: (f) => { onUnauthorized = f; },
+};
+export const toast = (m, ok = false) => toastSetter(m, ok);

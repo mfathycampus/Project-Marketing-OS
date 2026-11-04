@@ -390,6 +390,22 @@ def calendar(project_id: uuid.UUID, start: date, end: date, session: Session = D
     return out
 
 
+@router.get("/projects/{project_id}/approvals", response_model=list[s.CalendarItem])
+def approvals(project_id: uuid.UUID, session: Session = Depends(get_session)):
+    """Everything waiting for a decision in this project, from any campaign, soonest first."""
+    _project(session, project_id)
+    rows = session.execute(
+        select(ContentItem, Campaign.name).join(Campaign, Campaign.id == ContentItem.campaign_id)
+        .where(ContentItem.project_id == project_id, ContentItem.status == ContentStatus.PENDING_APPROVAL.value)
+        .order_by(ContentItem.planned_date.asc().nulls_last(), ContentItem.created_at)).all()
+    out = []
+    for item, cname in rows:
+        d = s.CalendarItem.model_validate(item)
+        d.campaign_name = cname
+        out.append(d)
+    return out
+
+
 # ---- Platform variants ----
 PLATFORM_KEYS = ("instagram", "facebook", "tiktok", "linkedin", "x")
 

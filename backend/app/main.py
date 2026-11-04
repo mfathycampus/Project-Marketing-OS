@@ -18,6 +18,7 @@ from app.api.insights_routes import router as insights_router
 from app.api.autopilot_routes import router as autopilot_router
 from app.api.auth_routes import router as auth_router
 from app.api.voice_routes import router as voice_router
+from app.api.dashboard_routes import router as dashboard_router
 from app import heartbeat
 from app.config import settings
 from app.auth import auth_middleware
@@ -92,6 +93,7 @@ app.include_router(insights_router, prefix="/api/v1")
 app.include_router(autopilot_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(voice_router, prefix="/api/v1")
+app.include_router(dashboard_router, prefix="/api/v1")
 from app.api.system_routes import router as system_router  # noqa: E402
 
 app.include_router(system_router, prefix="/api/v1")
