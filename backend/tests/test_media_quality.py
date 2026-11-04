@@ -153,3 +153,48 @@ def test_camera_follows_the_action():
 
     pts = [(0.0, 0.2, 0.5), (0.5, 0.6, 0.5), (1.0, 0.8, 0.5)]
     assert at(pts, 0.0) == (0.2, 0.5) and 0.2 < at(pts, 0.25)[0] < 0.6 and at(pts, 5.0) == (0.8, 0.5)
+
+
+# ---------- post editor ----------
+
+def test_editor_changes_look_template_and_design_words(client, fake_llm, session):
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=1))
+    iid = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()["items"][0]["id"]
+    r = client.patch(f"/api/v1/content-items/{iid}", json={"look": "sun", "template_key": "steps_square",
+                                                           "fields": {"step_1": "سجّل", "step_2": "اكتب", "step_3": "انشر", "evil": "x"}})
+    d = r.json()["design"]
+    assert d["look"] == "sun" and d["look_chosen"] and d["template_key"] == "steps_square"
+    assert d["fields"]["step_3"] == "انشر" and "evil" not in d["fields"]
+
+
+def test_preview_draws_unsaved_edits_without_saving(client, fake_llm, session, monkeypatch):
+    from app.api import design_routes
+    from app.designs.provider import DesignResult
+
+    pid = make_project(client)
+    fake_llm.responses.append(campaign_payload(n=1))
+    iid = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()["items"][0]["id"]
+    seen = {}
+
+    class Fake:
+        name = "html"
+
+        def render_platform(self, req):
+            seen.update(look=req.look, size=req.output_size, headline=req.values["headline"])
+            return DesignResult(png=b"\x89PNG fake", width=1, height=1)
+
+        render = render_platform
+
+    client.app.dependency_overrides[design_routes.get_designer] = lambda: Fake()
+    try:
+        r = client.post(f"/api/v1/content-items/{iid}/preview", json={"look": "cream", "headline": "عنوان جديد", "platform": "instagram_story"})
+        bad = client.post(f"/api/v1/content-items/{iid}/preview", json={"template_key": "problem_solution_square", "fields": {"before": ""}})
+    finally:
+        client.app.dependency_overrides.pop(design_routes.get_designer, None)
+    assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
+    assert seen == {"look": "cream", "size": (1080, 1920), "headline": "عنوان جديد"}
+    assert bad.status_code == 422
+    item = session.get(ContentItem, uuid.UUID(iid))
+    session.refresh(item)
+    assert item.headline != "عنوان جديد" and item.design.get("look") != "cream"  # nothing saved
