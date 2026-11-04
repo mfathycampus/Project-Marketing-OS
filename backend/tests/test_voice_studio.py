@@ -221,3 +221,15 @@ def test_worker_text_preparation_keeps_fixed_pronunciations():
     spec.loader.exec_module(w)
     out = w.prepare("جرّب معين الآن.", {"جرب": "جَرِّبْ", "معين": "مُعِينْ"}, lambda s: "جَرَبٌ مُعِينٌ الْآنَ.")
     assert out == "جَرِّبْ مُعِينْ الْآنَ."
+
+
+def test_worker_spells_numbers_without_nemo():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("silma_worker", Path(vs.__file__).parents[1] / "voice_engine" / "silma_worker.py")
+    w = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(w)
+    assert w.spell_numbers("الاشتراك بـ 70 ريال") == "الاشتراك بـ سبعين ريال"
+    assert w.spell_numbers("خصم 20%") == "خصم عشرين بالمية"
+    assert w.spell_numbers("٣ خطوات و1250 ساعة") == "ثلاثة خطوات وألف وميتين وخمسين ساعة"

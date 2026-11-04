@@ -23,10 +23,28 @@ say "2/4 Python environment ($VENV)"
 "$VENV/bin/pip" install -q --index-url https://download.pytorch.org/whl/cpu torch torchaudio torchcodec
 
 say "3/4 SILMA TTS"
-"$VENV/bin/pip" install -q silma-tts
-# silma pulls a GPU build of torchvision it does not need; it breaks the CPU torch import
+# silma-tts asks for NeMo's text normaliser (needs pynini/OpenFst, which has no ARM build) and for gradio and a GPU
+# torchvision (not needed here): install it without them. Numbers are spelled out by voice_engine/silma_worker.py.
+"$VENV/bin/pip" install -q --no-deps silma-tts
+"$VENV/bin/pip" install -q cached_path catt_tashkeel click ema_pytorch hydra-core librosa matplotlib numpy pydub \
+  safetensors soundfile tomli torchdiffeq tqdm transformers transformers_stream_generator unidecode vocos \
+  x_transformers huggingface_hub
 "$VENV/bin/pip" uninstall -y -q torchvision >/dev/null 2>&1 || true
 "$VENV/bin/pip" install -q --force-reinstall --no-deps --index-url https://download.pytorch.org/whl/cpu torchcodec
+SP="$("$VENV/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+if ! "$VENV/bin/python" -c "import nemo_text_processing" 2>/dev/null; then
+  mkdir -p "$SP/nemo_text_processing/text_normalization"
+  touch "$SP/nemo_text_processing/__init__.py" "$SP/nemo_text_processing/text_normalization/__init__.py"
+  cat > "$SP/nemo_text_processing/text_normalization/normalize.py" <<'PY'
+class Normalizer:  # stand-in for NeMo: Marketing OS spells numbers out itself (voice_engine/silma_worker.py)
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def normalize(self, text, *args, **kwargs):
+        return text
+PY
+fi
+"$VENV/bin/python" -c "from silma_tts.api import SilmaTTS" || { echo "SILMA did not import: see above" >&2; exit 1; }
 
 say "4/4 downloading the model and a first test (a few minutes on CPU)"
 ref="$("$VENV/bin/python" -c 'from importlib.resources import files; print(files("silma_tts").joinpath("infer/ref_audio_samples/ar.ref.24k.wav"))')"

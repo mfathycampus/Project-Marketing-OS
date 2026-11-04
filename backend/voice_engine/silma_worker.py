@@ -16,6 +16,35 @@ import time
 
 DIACRITICS = re.compile(r"[ً-ْٰ]")
 
+ONES = ["صفر", "واحد", "اثنين", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة", "عشرة", "أحد عشر",
+        "اثنا عشر", "ثلاثة عشر", "أربعة عشر", "خمسة عشر", "ستة عشر", "سبعة عشر", "ثمانية عشر", "تسعة عشر"]
+TENS = ["", "", "عشرين", "ثلاثين", "أربعين", "خمسين", "ستين", "سبعين", "ثمانين", "تسعين"]
+HUNDREDS = ["", "مية", "ميتين", "ثلاثمية", "أربعمية", "خمسمية", "ستمية", "سبعمية", "ثمانمية", "تسعمية"]
+
+
+def number_words(n: int) -> str:
+    """Arabic words for 0..999999, the way a person says them (the model reads words far better than digits).
+    Used instead of NeMo's normaliser, which does not build on ARM servers."""
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        u, t = n % 10, n // 10
+        return TENS[t] if u == 0 else f"{ONES[u]} و{TENS[t]}"
+    if n < 1000:
+        h, r = n // 100, n % 100
+        return HUNDREDS[h] if r == 0 else f"{HUNDREDS[h]} و{number_words(r)}"
+    if n < 1_000_000:
+        k, r = n // 1000, n % 1000
+        head = {1: "ألف", 2: "ألفين"}.get(k) or (f"{number_words(k)} آلاف" if k <= 10 else f"{number_words(k)} ألف")
+        return head if r == 0 else f"{head} و{number_words(r)}"
+    return str(n)
+
+
+def spell_numbers(text: str) -> str:
+    text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    text = re.sub(r"(\d+)\s*[%٪]", lambda m: f"{m.group(1)} بالمية", text)
+    return re.sub(r"\d+", lambda m: number_words(int(m.group())) if len(m.group()) <= 6 else m.group(), text)
+
 
 def bare(word: str) -> str:
     return DIACRITICS.sub("", word).replace("ـ", "")
@@ -24,7 +53,7 @@ def bare(word: str) -> str:
 def prepare(text: str, fixes: dict, tashkeel) -> str:
     """Diacritise the line ourselves, then put back the owner's fixed pronunciations (brand names, dialect words):
     SILMA reads a fully diacritised line as it is."""
-    text = text.replace("*", "").strip()
+    text = spell_numbers(text.replace("*", "").strip())
     voweled = tashkeel(text) if tashkeel and len(DIACRITICS.findall(text)) < 3 else text
     if not fixes:
         return voweled
@@ -44,7 +73,7 @@ def main() -> int:
     torch.set_num_threads(int(job.get("threads") or 2))
     from silma_tts.api import SilmaTTS
 
-    tts = SilmaTTS(device="cpu", force_tashkeel=True)
+    tts = SilmaTTS(device="cpu", force_tashkeel=True, enable_normalizer=False)  # numbers: spell_numbers()
     if job.get("ckpt"):  # the owner's fine-tuned weights
         from importlib.resources import files
 
@@ -67,7 +96,8 @@ def main() -> int:
         try:
             wav, sr, _ = tts.infer(ref_file=job["ref"], ref_text=job["ref_text"], gen_text=text, file_wave=ln["out"],
                                    seed=int(job.get("seed") or 7), speed=float(job.get("speed") or 1.0),
-                                   nfe_step=int(job.get("steps") or 16), remove_silence=True, show_info=lambda *a: None)
+                                   nfe_step=int(job.get("steps") or 16), remove_silence=True, show_info=lambda *a: None,
+                                   normalize_numbers=False)
             print(json.dumps({"out": ln["out"], "ok": True, "text": text, "seconds": round(time.time() - t, 1),
                               "audio": round(len(wav) / sr, 2)}, ensure_ascii=False), flush=True)
         except Exception as exc:  # noqa: BLE001 - one bad line must not lose the others
