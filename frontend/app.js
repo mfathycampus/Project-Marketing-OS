@@ -5,6 +5,7 @@ import { Autopilot } from "./pages/autopilot.js";
 import { Login, Users, Audit, Account } from "./pages/account.js";
 import { SystemStatus } from "./pages/system.js";
 import { Quality, approvePath } from "./pages/quality.js";
+import { VoiceStudio } from "./pages/voice.js";
 
 const html = htm.bind(h);
 const API = "/api/v1";
@@ -38,6 +39,14 @@ async function api(path, opts = {}) {
     throw new Error(detail);
   }
   return res.status === 204 ? null : res.json();
+}
+
+/* multipart upload (recordings, files) with the session's CSRF token; same error handling as api() */
+async function upload(path, formData) {
+  const res = await fetch(API + path, { method: "POST", body: formData, headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
+  if (res.status === 401) { onUnauthorized(); throw new Error("سجّل الدخول أولًا"); }
+  if (!res.ok) { let d = res.statusText; try { const j = await res.json(); d = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {} toastSetter(d); throw new Error(d); }
+  return res.json();
 }
 
 function DesignEngine({ tick }) {
@@ -163,7 +172,7 @@ function Project({ id, tab: rawTab }) {
   const [project] = useFetch(`/projects/${id}`);
   const [alerts, reloadAlerts] = useFetch(`/projects/${id}/alerts?unread_only=true`);
   useEffect(() => { const t = setInterval(reloadAlerts, 30000); return () => clearInterval(t); }, [reloadAlerts]);
-  const tabs = [["autopilot", "الطيار الآلي"], ["campaigns", "الحملات"], ["calendar", "التقويم"], ["publish", "النشر"], ["results", "النتائج"], ["brand", "هوية العلامة"]];
+  const tabs = [["autopilot", "الطيار الآلي"], ["voice", "صوتي"], ["campaigns", "الحملات"], ["calendar", "التقويم"], ["publish", "النشر"], ["results", "النتائج"], ["brand", "هوية العلامة"]];
   const cur = tab || "autopilot";
   const readAlert = async (alert) => { await api(`/projects/${id}/alerts/${alert.id}/read`, { method: "POST" }); reloadAlerts(); };
   return html`<h1>${project ? project.name : "..."}</h1>
@@ -172,6 +181,7 @@ function Project({ id, tab: rawTab }) {
     ${alerts?.length ? html`<div class="global-alert-strip">${alerts.slice(0, 3).map((a) => html`<div><strong>${a.title}</strong><span>${a.reason}</span><button onClick=${() => readAlert(a)}>تمت القراءة</button></div>`)}</div>` : null}
     <div class="tabs">${tabs.map(([k, l]) => html`<button class=${cur === k ? "on" : ""} onClick=${() => (location.hash = `#/p/${id}/${k}`)}>${l}</button>`)}</div>
     ${cur === "autopilot" && html`<${Autopilot} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), PLATFORMS, arDate, can }} />`}
+    ${cur === "voice" && html`<${VoiceStudio} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), upload, can }} />`}
     ${cur === "campaigns" && html`<${Campaigns} pid=${id} />`}
     ${cur === "calendar" && html`<${Calendar} pid=${id} />`}
     ${cur === "publish" && html`<${Publishing} pid=${id} query=${query} />`}
@@ -615,7 +625,7 @@ function BrandBrain({ pid }) {
           <option value="tint">لون العلامة الفاتح</option><option value="sun">اللون الثانوي</option><option value="corporate">رسمي</option>
           <option value="modern">داكن متدرّج (القديم)</option><option value="calm">داكن هادئ</option><option value="energetic">داكن حماسي</option></select></div>
         <div class="field" style="flex:0 0 200px"><label>صوت الفيديو</label><select value=${brand.video_voice || "auto"} onChange=${(e) => B("video_voice", e.target.value)}>
-          <option value="auto">تعليق صوتي + موسيقى</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
+          <option value="auto">تعليق صوتي آلي + موسيقى</option><option value="mine">صوتي أنا (أسجّل السطور من «صوتي»)</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
       </div>
       <p><label>وصف النشاط</label><textarea value=${brand.description} onInput=${(e) => B("description", e.target.value)}></textarea></p>
       <p><label>الرسالة</label><input value=${brand.mission} onInput=${(e) => B("mission", e.target.value)} /></p>

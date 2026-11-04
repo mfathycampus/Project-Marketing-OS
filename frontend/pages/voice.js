@@ -1,0 +1,100 @@
+/* Voice studio ("صوتي"): record the lines of your video posts in your own voice, and answer questions by voice. */
+import { h } from "preact";
+import { useState, useEffect, useRef } from "preact/hooks";
+import htm from "htm";
+
+const html = htm.bind(h);
+const MIME = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find((m) => window.MediaRecorder?.isTypeSupported?.(m)) || "";
+
+/* One record button: press to start, press again to stop; hands the recording (Blob) to onDone. */
+function Recorder({ onDone, label = "سجّل", maxSec = 30, busy }) {
+  const [rec, setRec] = useState(null);
+  const [sec, setSec] = useState(0);
+  const timer = useRef(null);
+  const stop = () => rec && rec.state !== "inactive" && rec.stop();
+  useEffect(() => () => { clearInterval(timer.current); stop(); }, []);
+  useEffect(() => { if (rec && sec >= maxSec) stop(); }, [sec]);
+  const start = async () => {
+    if (!window.MediaRecorder) { alert("المتصفح ده ما بيدعمش التسجيل: افتح الصفحة من Chrome أو Safari حديث"); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch { alert("اسمح للموقع باستخدام المايك من إعدادات المتصفح، وبعدين جرّب تاني"); return; }
+    const r = new MediaRecorder(stream, MIME ? { mimeType: MIME } : undefined);
+    const chunks = [];
+    r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    r.onstop = () => { stream.getTracks().forEach((t) => t.stop()); clearInterval(timer.current); setRec(null); setSec(0);
+      onDone(new Blob(chunks, { type: r.mimeType || "audio/webm" })); };
+    r.start();
+    setRec(r); setSec(0);
+    timer.current = setInterval(() => setSec((s) => s + 1), 1000);
+  };
+  return rec ? html`<button class="danger rec-on" onClick=${stop}>■ إيقاف (${sec} ث)</button>`
+    : html`<button class="primary" disabled=${busy} onClick=${start}>🎙 ${label}</button>`;
+}
+
+export function VoiceStudio({ pid, ui }) {
+  const { api, useFetch, Busy, toast, upload, can } = ui;
+  const [d, reload] = useFetch(`/projects/${pid}/voice`);
+  const [busy, setBusy] = useState("");
+  const [tab, setTab] = useState("lines");
+  if (!d) return html`<${Busy} text="تحميل..." />`;
+  const send = async (path, blob, extra = {}) => {
+    const fd = new FormData();
+    fd.append("file", blob, "rec." + ((blob.type.split("/")[1] || "webm").split(";")[0]));
+    Object.entries(extra).forEach(([k, v]) => fd.append(k, v));
+    return upload(path, fd);
+  };
+  const recordLine = (it, ln) => async (blob) => {
+    setBusy(`${it.id}:${ln.index}`);
+    try { const r = await send(`/content-items/${it.id}/voice-takes/${ln.index}`, blob);
+      toast(r.remaining ? `اتسجّل ✓ — باقي ${r.remaining}` : r.designing ? "كل السطور اتسجّلت ✓ الفيديو بيتصمم دلوقتي بصوتك" : "اتسجّل ✓", true); reload(); }
+    catch {} finally { setBusy(""); }
+  };
+  const answer = (q) => async (blob) => {
+    setBusy(q.key);
+    try { const n = await send(`/projects/${pid}/voice/notes`, blob, { question_key: q.key });
+      toast(n.transcript ? "اتحفظت إجابتك ✓" : "اتحفظت إجابتك ✓ — اكتب نصها تحت علشان الحملات تستفيد منها", true); reload(); }
+    catch {} finally { setBusy(""); }
+  };
+  const setMode = async () => {
+    const b = await api(`/projects/${pid}/brand-brain`);
+    if (!b.brand) { toast("املأ هوية العلامة الأول"); return; }
+    await api(`/projects/${pid}/brand`, { method: "PUT", body: { ...b.brand, video_voice: "mine" } });
+    toast("تمام: فيديوهات المشروع هتبقى بصوتك", true); reload();
+  };
+  const saveText = async (n, text) => { await api(`/projects/${pid}/voice/notes/${n.id}`, { method: "PATCH", body: { transcript: text } }); toast("اتحفظ", true); };
+  const delNote = async (n) => { if (confirm("حذف الإجابة دي؟")) { await api(`/projects/${pid}/voice/notes/${n.id}`, { method: "DELETE" }); reload(); } };
+  const waiting = d.queue.filter((q) => q.remaining > 0);
+  return html`<h1>صوتي</h1>
+    <div class="tabs"><button class=${tab === "lines" ? "on" : ""} onClick=${() => setTab("lines")}>سطور الفيديوهات${waiting.length ? ` (${waiting.length})` : ""}</button>
+      <button class=${tab === "qa" ? "on" : ""} onClick=${() => setTab("qa")}>أسئلة عن مشروعك</button></div>
+    ${tab === "lines" && html`
+      ${d.mode !== "mine" ? html`<div class="card"><p>فيديوهات المشروع دلوقتي ${d.mode === "off" ? "بموسيقى ونص من غير كلام" : "بصوت آلي"}.
+          لو عايزها بصوتك: كل فيديو جديد هيستناك تسجّل سطوره (جمل قصيرة، 3–8 ثواني)، وبعدها يتصمم لوحده ويروح للاعتماد.</p>
+          ${can("edit") && html`<button class="primary" onClick=${setMode}>استخدم صوتي في الفيديوهات</button>`}</div>`
+      : d.queue.length === 0 ? html`<div class="card"><p class="muted">مفيش فيديوهات مستنية صوتك دلوقتي. أول ما تتولد حملة فيها فيديو هتلاقي سطوره هنا، ويوصلك تنبيه.</p></div>`
+      : html`<p class="muted">اقرا كل سطر بصوتك الطبيعي، بهدوء وفي مكان هادي. تقدر تسمع التسجيل وتعيده. لما تخلص كل السطور الفيديو بيتصمم بصوتك تلقائيًا.</p>
+        ${d.queue.map((it) => html`<div class="card voice-item" key=${it.id}>
+          <div class="ap-row"><h2>${it.headline}</h2><span class=${"badge" + (it.remaining ? "" : " p-published")}>${it.remaining ? `باقي ${it.remaining} من ${it.lines.length}` : "اكتمل ✓"}</span></div>
+          <ol class="voice-lines">${it.lines.map((ln) => html`<li class=${ln.recorded ? "done" : ""}>
+            <p class="line">${ln.text}</p>
+            <div class="actions">
+              ${["ai_generated", "draft", "design_pending", "design_ready"].includes(it.status) && html`<${Recorder} label=${ln.recorded ? "أعد التسجيل" : "سجّل"} busy=${!!busy} onDone=${recordLine(it, ln)} />`}
+              ${busy === `${it.id}:${ln.index}` && html`<${Busy} text="بيترفع..." />`}
+              ${ln.recorded && html`<audio controls preload="none" src=${`/api/v1/content-items/${it.id}/voice-takes/${ln.index}?v=${ln.ms}`}></audio>`}
+            </div></li>`)}</ol>
+          ${it.remaining === 0 && html`<p class="muted">${it.status === "design_pending" ? "الفيديو بيتصمم بصوتك..." : it.status === "pending_approval" ? "الفيديو جاهز ومستني اعتمادك." : "اتسجّل كله."}</p>`}
+        </div>`)}`}`}
+    ${tab === "qa" && html`
+      <p class="muted">جاوب بصوتك زي ما بتكلم عميل قدامك. الإجابات بتتحفظ وبتدخل في توليد الحملات علشان المنشورات تبقى بقصصك وكلامك الحقيقي.</p>
+      <div class="grid">${d.questions.slice(0, 4).map((q) => html`<div class="card" key=${q.key}>
+        <p class="line">${q.text}</p>${q.answered ? html`<p class="muted" style="font-size:13px">جاوبت عليه ${q.answered} مرة</p>` : ""}
+        <div class="actions"><${Recorder} label="جاوب بصوتك" maxSec=${240} busy=${!!busy} onDone=${answer(q)} />${busy === q.key && html`<${Busy} text="بيترفع..." />`}</div>
+      </div>`)}</div>
+      ${d.notes.length > 0 && html`<div class="card"><h2>إجاباتك (${d.notes.length})</h2>
+        ${d.notes.map((n) => html`<div class="voice-note" key=${n.id}>
+          <p class="muted" style="margin:0">${n.question} · ${Math.round(n.duration_ms / 1000)} ث</p>
+          <audio controls preload="none" src=${`/api/v1/projects/${pid}/voice/notes/${n.id}/audio`}></audio>
+          <textarea placeholder="نص الإجابة (اكتبه أو عدّله: ده اللي الحملات بتستخدمه)" value=${n.transcript} onBlur=${(e) => e.target.value !== n.transcript && saveText(n, e.target.value)}></textarea>
+          <button class="danger" onClick=${() => delNote(n)}>حذف</button></div>`)}</div>`}`}`;
+}

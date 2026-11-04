@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.db import utcnow
 from app.models import (AIRun, AutopilotSettings, Campaign, CampaignJob, ContentItem, ContentStatusHistory,
                         ContentVariant, DesignAsset, DesignJob, Lesson, MetaPending, PerformanceAlert, PostMetric,
-                        Project, Publication, PublicationAttempt, SocialConnection, VideoAsset)
+                        Project, Publication, PublicationAttempt, SocialConnection, VideoAsset, VoiceNote)
 
 log = logging.getLogger("projects")
 
@@ -90,6 +90,7 @@ def delete_everything(session: Session, project: Project, storage=None) -> dict:
         delete(SocialConnection).where(SocialConnection.project_id == pid),
         delete(MetaPending).where(MetaPending.project_id == pid),
         delete(AutopilotSettings).where(AutopilotSettings.project_id == pid),
+        delete(VoiceNote).where(VoiceNote.project_id == pid),
     ):
         session.execute(stmt)
     session.delete(project)  # brand, audience, products and rules go with it (ORM cascade)
@@ -97,7 +98,7 @@ def delete_everything(session: Session, project: Project, storage=None) -> dict:
 
     # files: rendered designs and campaign videos, the project's media library, its studio videos
     storage = storage or LocalStorage()
-    for folder in (f"designs/{pid}", f"videos/{pid}"):
+    for folder in (f"designs/{pid}", f"videos/{pid}", f"voice/{pid}"):
         try:
             shutil.rmtree(storage._path(folder), ignore_errors=True)
         except ValueError:

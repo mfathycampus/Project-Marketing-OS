@@ -15,6 +15,7 @@ from app.content.state_machine import ContentStatus as S
 from app.designs.provider import DesignProvider, DesignRequest
 from app.designs.assets import choose_best_image, find_light_logo, looks_like_logo
 from app.designs.pro_templates import LOOKS
+from app.voice_studio import take_paths
 from app.designs.registry import REGISTRY, DesignSpecError, build_values
 from app.models import ContentItem, DesignAsset, DesignJob, Project, VideoAsset
 from app.storage.local import LocalStorage
@@ -193,7 +194,8 @@ class DesignService:
         return VideoRequest(scenes=scenes, cta=item.cta, brand_name=req.brand_name, primary_color=req.primary_color,
                             secondary_color=req.secondary_color, aspect=PLATFORM_ASPECT.get(item.platform, "9:16"),
                             music_seed=str(item.id), music_project=str(item.project_id),
-                            voice="" if req.video_voice == "off" else voice.current_voice(),
+                            voice="" if req.video_voice in ("off", "mine") else voice.current_voice(),
+                            takes=take_paths(item) if req.video_voice == "mine" else [],
                             broll=[q for q in item.design.get("video_broll") or [] if q.strip()] if broll.enabled() else [],
                             media=[get_library().resolve(m, str(item.project_id)) or "" for m in media_ids],
                             stats=list(item.design.get("video_stats") or []), logo=req.logo, logo_light=req.logo_light,
