@@ -187,6 +187,7 @@ RULES: list[tuple[str, re.Pattern, str]] = [  # (methods, path below /api/v1, le
     ("PUT", re.compile(rf"^/publications/{_A}/metrics$"), "edit"),
     ("PUT", re.compile(rf"^/projects/{_A}/autopilot$"), "approve"),
     ("POST", re.compile(rf"^/projects/{_A}/autopilot/run$"), "approve"),
+    ("*", re.compile(rf"^/projects/{_A}/voice/(model|clone-settings)$"), "admin"),  # his voice: the owner only
 ]
 
 

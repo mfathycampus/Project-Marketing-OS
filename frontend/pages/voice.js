@@ -67,9 +67,12 @@ export function VoiceStudio({ pid, ui }) {
   const waiting = d.queue.filter((q) => q.remaining > 0);
   return html`<h1>صوتي</h1>
     <div class="tabs"><button class=${tab === "lines" ? "on" : ""} onClick=${() => setTab("lines")}>سطور الفيديوهات${waiting.length ? ` (${waiting.length})` : ""}</button>
-      <button class=${tab === "qa" ? "on" : ""} onClick=${() => setTab("qa")}>أسئلة عن مشروعك</button></div>
+      <button class=${tab === "qa" ? "on" : ""} onClick=${() => setTab("qa")}>أسئلة عن مشروعك</button>
+      <button class=${tab === "train" ? "on" : ""} onClick=${() => setTab("train")}>تدريب صوتي</button></div>
+    ${tab === "train" && html`<${Training} pid=${pid} ui=${ui} clone=${d.clone} mode=${d.mode} reload=${reload} />`}
     ${tab === "lines" && html`
-      ${d.mode !== "mine" ? html`<div class="card"><p>فيديوهات المشروع دلوقتي ${d.mode === "off" ? "بموسيقى ونص من غير كلام" : "بصوت آلي"}.
+      ${d.mode === "clone" && html`<p class="check ok">🤖 الفيديوهات بتتولد بصوتك تلقائيًا. السطور اللي عليها «مولّد» اتعملت من غير تسجيل، وأي سطر تسجله بنفسك بياخد مكانه.</p>`}
+      ${d.mode !== "mine" && d.mode !== "clone" ? html`<div class="card"><p>فيديوهات المشروع دلوقتي ${d.mode === "off" ? "بموسيقى ونص من غير كلام" : "بصوت آلي"}.
           لو عايزها بصوتك: كل فيديو جديد هيستناك تسجّل سطوره (جمل قصيرة، 3–8 ثواني)، وبعدها يتصمم لوحده ويروح للاعتماد.</p>
           ${can("edit") && html`<button class="primary" onClick=${setMode}>استخدم صوتي في الفيديوهات</button>`}</div>`
       : d.queue.length === 0 ? html`<div class="card"><p class="muted">مفيش فيديوهات مستنية صوتك دلوقتي. أول ما تتولد حملة فيها فيديو هتلاقي سطوره هنا، ويوصلك تنبيه.</p></div>`
@@ -77,9 +80,9 @@ export function VoiceStudio({ pid, ui }) {
         ${d.queue.map((it) => html`<div class="card voice-item" key=${it.id}>
           <div class="ap-row"><h2>${it.headline}</h2><span class=${"badge" + (it.remaining ? "" : " p-published")}>${it.remaining ? `باقي ${it.remaining} من ${it.lines.length}` : "اكتمل ✓"}</span></div>
           <ol class="voice-lines">${it.lines.map((ln) => html`<li class=${ln.recorded ? "done" : ""}>
-            <p class="line">${ln.text}</p>
+            <p class="line">${ln.text}${ln.auto ? html` <span class="badge">🤖 مولّد</span>` : ""}</p>
             <div class="actions">
-              ${["ai_generated", "draft", "design_pending", "design_ready"].includes(it.status) && html`<${Recorder} label=${ln.recorded ? "أعد التسجيل" : "سجّل"} busy=${!!busy} onDone=${recordLine(it, ln)} />`}
+              ${["ai_generated", "draft", "design_pending", "design_ready"].includes(it.status) && html`<${Recorder} label=${ln.auto ? "سجّله بصوتي" : ln.recorded ? "أعد التسجيل" : "سجّل"} busy=${!!busy} onDone=${recordLine(it, ln)} />`}
               ${busy === `${it.id}:${ln.index}` && html`<${Busy} text="بيترفع..." />`}
               ${ln.recorded && html`<audio controls preload="none" src=${`/api/v1/content-items/${it.id}/voice-takes/${ln.index}?v=${ln.ms}`}></audio>`}
             </div></li>`)}</ol>
@@ -97,4 +100,78 @@ export function VoiceStudio({ pid, ui }) {
           <audio controls preload="none" src=${`/api/v1/projects/${pid}/voice/notes/${n.id}/audio`}></audio>
           <textarea placeholder="نص الإجابة (اكتبه أو عدّله: ده اللي الحملات بتستخدمه)" value=${n.transcript} onBlur=${(e) => e.target.value !== n.transcript && saveText(n, e.target.value)}></textarea>
           <button class="danger" onClick=${() => delNote(n)}>حذف</button></div>`)}</div>`}`}`;
+}
+
+/* Training: read sentences aloud (the more minutes, the closer the generated voice), try the voice, upload the
+   model trained in Google Colab, fix how words are pronounced. */
+function Training({ pid, ui, clone, mode, reload }) {
+  const { api, useFetch, Busy, toast, upload, postBlob, can } = ui;
+  const [t, reloadT] = useFetch(`/projects/${pid}/voice/training`);
+  const [busy, setBusy] = useState("");
+  const [sample, setSample] = useState("سجّل الشاشة مرة وحدة، ومعين يكتب لك الدليل كامل.");
+  const [audio, setAudio] = useState("");
+  const [pron, setPron] = useState(Object.entries(clone?.pronunciations || {}).map(([k, v]) => `${k} = ${v}`).join("\n"));
+  if (!t) return html`<${Busy} text="تحميل..." />`;
+  const pct = Math.min(100, Math.round((100 * t.minutes) / t.target_minutes));
+  const next = t.sentences.filter((x) => !x.recorded).slice(0, 8);
+  const rec = (x) => async (blob) => {
+    setBusy(`s${x.index}`);
+    try { const fd = new FormData(); fd.append("file", blob, "rec.webm"); await upload(`/projects/${pid}/voice/training/${x.index}`, fd); reloadT(); reload(); }
+    catch {} finally { setBusy(""); }
+  };
+  const tryVoice = async () => {
+    setBusy("try"); setAudio("");
+    try {
+      setAudio(URL.createObjectURL(await postBlob(`/projects/${pid}/voice/try`, { text: sample })));
+    } catch {} finally { setBusy(""); }
+  };
+  const useClone = async () => {
+    const b = await api(`/projects/${pid}/brand-brain`);
+    await api(`/projects/${pid}/brand`, { method: "PUT", body: { ...b.brand, video_voice: "clone" } });
+    toast("تمام: الفيديوهات الجديدة هتتولد بصوتك تلقائيًا", true); reload();
+  };
+  const savePron = async () => {
+    const map = Object.fromEntries(pron.split("\n").map((l) => l.split("=").map((x) => x.trim())).filter((p) => p.length === 2 && p[0] && p[1]));
+    await api(`/projects/${pid}/voice/clone-settings`, { method: "PUT", body: { pronunciations: map } }); toast("اتحفظ", true); reload();
+  };
+  const uploadModel = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    setBusy("model");
+    try { const fd = new FormData(); fd.append("file", f); const r = await upload(`/projects/${pid}/voice/model`, fd); toast(`اترفع النموذج (${r.mb} ميجا) ✓ الفيديوهات الجاية هتستخدمه`, true); reloadT(); reload(); }
+    catch {} finally { setBusy(""); e.target.value = ""; }
+  };
+  return html`
+    <div class="card"><h2>1) سجّل جمل التدريب</h2>
+      <p class="muted">اقرا كل جملة بطريقتك العادية في الكلام، في مكان هادي. من أول جملة النظام يقدر يقلّد صوتك، وكل ما تسجّل أكتر الصوت بيقرب منك أكتر.
+        والهدف ${t.target_minutes} دقيقة علشان التدريب الكامل.</p>
+      <div class="bar" style="height:10px"><span style=${`width:${pct}%;background:var(--brand)`}></span></div>
+      <p><b>${t.minutes}</b> دقيقة من ${t.target_minutes} · ${t.recorded} جملة من ${t.sentences.length}</p>
+      ${next.length === 0 ? html`<p class="check ok">✓ سجّلت كل الجمل</p>` : html`<ol class="voice-lines">${next.map((x) => html`<li key=${x.index}>
+        <p class="line">${x.text}</p>
+        <div class="actions"><${Recorder} busy=${!!busy} onDone=${rec(x)} />${busy === `s${x.index}` && html`<${Busy} text="بيترفع..." />`}</div></li>`)}</ol>`}
+    </div>
+    <div class="card"><h2>2) اسمع صوتك المولّد</h2>
+      ${clone?.ready ? html`<p class="muted">اكتب أي جملة، والنظام يقولها بصوتك (بتاخد حوالي دقيقة).${clone.has_model ? " (بالنموذج المدرّب على صوتك)" : ""}</p>
+        <textarea value=${sample} onInput=${(e) => setSample(e.target.value)}></textarea>
+        <div class="actions"><button class="primary" disabled=${!!busy} onClick=${tryVoice}>${busy === "try" ? html`<${Busy} text="بيتولد..." />` : "▶ قولها بصوتي"}</button>
+          ${audio && html`<audio controls autoplay src=${audio}></audio>`}</div>
+        ${mode !== "clone" && can("edit") && html`<p><button onClick=${useClone}>استخدم صوتي المولّد في كل الفيديوهات</button></p>`}`
+      : html`<p class="muted">${clone?.why || ""}</p>`}
+    </div>
+    ${can("admin") && html`<div class="card"><h2>3) تدريب كامل على صوتك (مرة واحدة)</h2>
+      <p class="muted">بعد ما توصل لـ ${t.target_minutes} دقيقة تقريبًا: نزّل التسجيلات ودفتر التدريب، وافتحه في Google Colab المجاني
+        (من القائمة: Runtime ← Change runtime type ← T4 GPU)، وشغّل الخلايا بالترتيب. في الآخر بينزّل ملف <code>model_mine.pt</code> ترفعه هنا.</p>
+      <div class="actions">
+        <a href=${`/api/v1/projects/${pid}/voice/dataset.zip`}><button>⬇ تسجيلاتي (dataset)</button></a>
+        <a href="/api/v1/voice/notebook"><button>⬇ دفتر التدريب (Colab)</button></a>
+        <a href="https://colab.research.google.com/" target="_blank" rel="noopener"><button>فتح Google Colab</button></a>
+      </div>
+      <p><label>رفع النموذج المدرّب (model_mine.pt)</label><input type="file" accept=".pt" disabled=${!!busy} onChange=${uploadModel} />
+        ${busy === "model" && html`<${Busy} text="بيترفع (ممكن ياخد دقايق)..." />`}</p>
+      ${t.has_model && html`<p class="check ok">✓ النموذج المدرّب على صوتك شغّال</p>`}
+    </div>
+    <div class="card"><h2>نطق الكلمات</h2>
+      <p class="muted">لو كلمة اتنطقت غلط (زي «جرّب» أو اسم منتجك)، اكتبها بالتشكيل الصح: سطر لكل كلمة بالشكل <code>جرب = جَرِّبْ</code></p>
+      <textarea style="min-height:110px" value=${pron} onInput=${(e) => setPron(e.target.value)}></textarea>
+      <button onClick=${savePron}>حفظ</button></div>`}`;
 }

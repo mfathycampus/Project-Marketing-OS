@@ -194,8 +194,8 @@ class DesignService:
         return VideoRequest(scenes=scenes, cta=item.cta, brand_name=req.brand_name, primary_color=req.primary_color,
                             secondary_color=req.secondary_color, aspect=PLATFORM_ASPECT.get(item.platform, "9:16"),
                             music_seed=str(item.id), music_project=str(item.project_id),
-                            voice="" if req.video_voice in ("off", "mine") else voice.current_voice(),
-                            takes=take_paths(item) if req.video_voice == "mine" else [],
+                            voice="" if req.video_voice in ("off", "mine", "clone") else voice.current_voice(),
+                            takes=take_paths(item) if req.video_voice in ("mine", "clone") else [],
                             broll=[q for q in item.design.get("video_broll") or [] if q.strip()] if broll.enabled() else [],
                             media=[get_library().resolve(m, str(item.project_id)) or "" for m in media_ids],
                             stats=list(item.design.get("video_stats") or []), logo=req.logo, logo_light=req.logo_light,
@@ -249,6 +249,13 @@ class DesignService:
             # pending write holds SQLite's lock the whole time ("database is locked" for every other writer).
             from app.heavy import HEAVY
 
+            if item.media_type == "video" and req.video_voice == "clone":
+                from app import voice_studio
+
+                with HEAVY:  # the lines he did not record, generated in his voice (CPU-heavy, like a render)
+                    made = voice_studio.fill_clone_takes(self.session, item)
+                if made:
+                    item, req, digest = self._prepare(job.content_item_id)
             with HEAVY:  # never at the same time as a studio video render
                 self.last_qa = {}
                 result = self.provider.render(req)

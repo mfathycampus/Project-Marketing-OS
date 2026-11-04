@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = ""  # from your ElevenLabs "My Voices" (python -m app.video.voice lists them)
     elevenlabs_model: str = "eleven_multilingual_v2"  # supports Arabic
+    # the owner's voice, generated (open-source SILMA TTS in its own environment: deploy/setup-voice-clone.sh)
+    voice_clone_python: str = "/opt/marketing-os/tts-venv/bin/python"
+    voice_clone_threads: int = 2
     whisper_model: str = "small"  # speech-to-text for "your face" videos: tiny | base | small | medium (bigger = better, slower)
     pexels_api_key: str = ""  # free key from pexels.com/api -> real footage behind video scenes
     pixabay_api_key: str = ""  # alternative footage source (free key: pixabay.com/api/docs) when Pexels is unavailable
