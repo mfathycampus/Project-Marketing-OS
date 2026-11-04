@@ -1,0 +1,68 @@
+/* Results: performance summary, alerts, recommendations and lessons per project. */
+import { useState } from "preact/hooks";
+import { html, PLATFORMS, api, fmtTime, iso, toastSetter, Busy, useFetch, LessonsBox, MetricsForm, MetricsLine } from "../lib.js";
+
+function AlertsBox({ alerts }) {
+  if (!alerts?.length) return null;
+  return html`<div class="card smart-alerts"><h2>تنبيهات ذكية</h2>${alerts.map((a) => html`<div class=${"smart-alert severity-" + a.severity}><strong>${a.title}</strong><p>${a.reason}</p><span>${a.action}</span></div>`)}</div>`;
+}
+
+function PerformanceSummary({ s, onExecute }) {
+  if (!s) return null;
+  const pct = (v) => v == null ? "—" : `${(v * 100).toFixed(1)}%`;
+  const num = (v) => v == null ? "—" : Number(v).toLocaleString("ar-SA");
+  return html`<div class="card performance-summary">
+    <h2>ملخص الأداء</h2>
+    <div class="kpi-grid">
+      <div><strong>${num(s.published)}</strong><span>منشورات منشورة</span></div>
+      <div><strong>${num(s.measured)}</strong><span>تم قياسه</span></div>
+      <div><strong>${pct(s.coverage)}</strong><span>تغطية النتائج</span></div>
+      <div><strong>${num(s.reach || s.views)}</strong><span>${s.reach ? "إجمالي الوصول" : "إجمالي المشاهدات"}</span></div>
+      <div><strong>${num(s.engagement)}</strong><span>إجمالي التفاعل</span></div>
+      <div><strong>${pct(s.engagement_rate)}</strong><span>معدل التفاعل</span></div>
+    </div>
+    ${s.by_platform?.length ? html`<div class="performance-platforms"><h3>حسب المنصة</h3>${s.by_platform.map((p) => html`<div class="platform-row"><span>${PLATFORMS[p.key] || p.key}</span><span>${num(p.measured)}/${num(p.posts)} مقاسة · ${pct(p.engagement_rate)}</span></div>`)}</div>` : null}
+    ${s.top_posts?.length ? html`<div><h3>أفضل المنشورات</h3><ol class="performance-top">${s.top_posts.map((p) => html`<li><span>${p.headline}</span><strong>${pct(p.engagement_rate)}</strong></li>`)}</ol></div>` : null}
+    ${s.recommendations?.length ? html`<div class="performance-recommendations"><h3>توصيات التحسين</h3>${s.recommendations.map((r) => html`<div class=${"recommendation priority-" + r.priority}><strong>${r.title}</strong><p>${r.reason}</p><span>${r.action}</span>${r.execution && html`<button class="primary" onClick=${() => onExecute(r)}>أنشئ حملة محسنة الآن</button>`}</div>`)}</div>` : null}
+  </div>`;
+}
+
+export function Results({ pid }) {
+  const [filters, setFilters] = useState({ campaign_id: "", platform: "", start: "", end: "" });
+  const query = Object.entries(filters).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  const [data, reload] = useFetch(`/projects/${pid}/results${query ? `?${query}` : ""}`);
+  const [campaigns] = useFetch(`/projects/${pid}/campaigns`);
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState("");
+  if (!data) return html`<${Busy} text="تحميل..." />`;
+  const refresh = async () => {
+    setBusy("refresh");
+    try { const r = await api(`/projects/${pid}/results/refresh`, { method: "POST" }); toastSetter(`حُدّثت نتائج ${r.updated} منشور${r.failed ? ` (تعذّر ${r.failed})` : ""}`, !r.failed); reload(); } catch {} finally { setBusy(""); }
+  };
+  const lessons = async () => { setBusy("lessons"); try { await api(`/projects/${pid}/lessons`, { method: "POST" }); reload(); } catch {} finally { setBusy(""); } };
+  const executeRecommendation = async (recommendation) => { setBusy("execute"); try { const job = await api(`/projects/${pid}/campaigns`, { method: "POST", headers: { "X-Async": "true", "Idempotency-Key": crypto.randomUUID() }, body: { ...recommendation.execution, start_date: iso(new Date()) } }); let state = job; for (let i = 0; i < 180 && state.status !== "completed" && state.status !== "failed"; i++) { await new Promise((resolve) => setTimeout(resolve, 1000)); state = await api(`/projects/${pid}/campaign-jobs/${job.job_id}`); } if (state.status !== "completed") throw new Error(state.error || "انتهت مهلة إنشاء الحملة"); toastSetter("تم إنشاء حملة محسنة للمراجعة، ولم يتم نشرها تلقائيًا", true); location.hash = `#/p/${pid}/c/${state.campaign_id}`; } catch (err) { toastSetter(err.message || "تعذر تنفيذ التوصية", false); } finally { setBusy(""); } };
+  const save = async (id, body) => { await api(`/publications/${id}/metrics`, { method: "PUT", body }); setEditing(null); reload(); };
+  const setFilter = (k, v) => setFilters((old) => ({ ...old, [k]: v }));
+  return html`<div class="card"><h2>نتائج المنشورات</h2>
+      <p class="muted" style="max-height:none">نتائج فيسبوك وإنستغرام تُجلب تلقائيًا كل بضع ساعات. للمنصات الأخرى (أو إن لم تظهر الأرقام) سجّلها من إحصاءات المنصة.</p>
+      <div class="results-filters"><div class="field"><label>الحملة</label><select value=${filters.campaign_id} onChange=${(e) => setFilter("campaign_id", e.target.value)}><option value="">كل الحملات</option>${(campaigns || []).map((c) => html`<option value=${c.id}>${c.name}</option>`)}</select></div>
+        <div class="field"><label>المنصة</label><select value=${filters.platform} onChange=${(e) => setFilter("platform", e.target.value)}><option value="">كل المنصات</option>${Object.entries(PLATFORMS).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></div>
+        <div class="field"><label>من تاريخ</label><input type="date" value=${filters.start} onInput=${(e) => setFilter("start", e.target.value)} /></div>
+        <div class="field"><label>إلى تاريخ</label><input type="date" value=${filters.end} onInput=${(e) => setFilter("end", e.target.value)} /></div>
+        <button type="button" onClick=${() => setFilters({ campaign_id: "", platform: "", start: "", end: "" })}>مسح الفلاتر</button></div>
+      <button disabled=${busy} onClick=${refresh}>${busy === "refresh" ? html`<${Busy} text="جارٍ الجلب..." />` : "↻ اجلب النتائج الآن"}</button></div>
+    <${AlertsBox} alerts=${data.alerts} />
+    <${PerformanceSummary} s=${data.summary} onExecute=${executeRecommendation} />
+    <${LessonsBox} lessons=${data.lessons} onMake=${lessons} busy=${busy === "lessons"} hint="كل حملة جديدة لهذا المشروع" />
+    ${data.results.length === 0 ? html`<p class="muted">لا توجد منشورات منشورة بعد.</p>` : html`<div class="grid" style="margin-top:16px">
+      ${data.results.map((r) => html`<div class="card item" key=${r.publication_id}>
+        <h3>${r.headline || "منشور"}</h3>
+        <p>${PLATFORMS[r.platform] || r.platform} · ${r.media_type === "video" ? "🎬 فيديو" : "🖼️ صورة"}${r.published_at ? ` · ${fmtTime(r.published_at)}` : ""}${r.url ? html` · <a href=${r.url} target="_blank" rel="noopener">فتح</a>` : ""}</p>
+        <${MetricsLine} m=${r.metrics} />
+        ${r.metrics?.note && html`<p class="muted" style="max-height:none;font-size:13px">⚠️ ${r.metrics.note}</p>`}
+        ${editing === r.publication_id ? html`<${MetricsForm} initial=${r.metrics} video=${r.media_type === "video"} onSave=${(b) => save(r.publication_id, b)} onCancel=${() => setEditing(null)} />`
+          : html`<button onClick=${() => setEditing(r.publication_id)}>📈 ${r.metrics ? "عدّل" : "سجّل النتائج"}</button>`}
+      </div>`)}</div>`}`;
+}
+
+/* ---------- App ---------- */
