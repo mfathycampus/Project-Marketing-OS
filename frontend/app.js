@@ -12,6 +12,7 @@ import { Login, Users, Audit, Account } from "./pages/account.js";
 import { SystemStatus } from "./pages/system.js";
 import { Quality, approvePath } from "./pages/quality.js";
 import { VoiceStudio } from "./pages/voice.js";
+import { Comments } from "./pages/comments.js";
 
 /* ---------- Projects ---------- */
 function Projects() {
@@ -79,7 +80,7 @@ function Project({ id, tab: rawTab }) {
   const [project] = useFetch(`/projects/${id}`);
   const [alerts, reloadAlerts] = useFetch(`/projects/${id}/alerts?unread_only=true`);
   useEffect(() => { const t = setInterval(reloadAlerts, 30000); return () => clearInterval(t); }, [reloadAlerts]);
-  const tabs = [["autopilot", "الطيار الآلي"], ["approvals", "للاعتماد"], ["voice", "صوتي"], ["campaigns", "الحملات"], ["calendar", "التقويم"], ["publish", "النشر"], ["results", "النتائج"], ["brand", "هوية العلامة"]];
+  const tabs = [["autopilot", "الطيار الآلي"], ["approvals", "للاعتماد"], ["comments", "التعليقات"], ["voice", "صوتي"], ["campaigns", "الحملات"], ["calendar", "التقويم"], ["publish", "النشر"], ["results", "النتائج"], ["brand", "هوية العلامة"]];
   const cur = tab || "autopilot";
   const readAlert = async (alert) => { await api(`/projects/${id}/alerts/${alert.id}/read`, { method: "POST" }); reloadAlerts(); };
   return html`<h1>${project ? project.name : "..."}</h1>
@@ -90,6 +91,7 @@ function Project({ id, tab: rawTab }) {
     ${cur === "autopilot" && html`<${Autopilot} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), PLATFORMS, arDate, can }} />`}
     ${cur === "voice" && html`<${VoiceStudio} pid=${id} ui=${{ api, useFetch, Busy, toast: (m, ok) => toastSetter(m, ok), upload, postBlob, can }} />`}
     ${cur === "approvals" && html`<${Approvals} pid=${id} />`}
+    ${cur === "comments" && html`<${Comments} pid=${id} />`}
     ${cur === "campaigns" && html`<${Campaigns} pid=${id} />`}
     ${cur === "calendar" && html`<${Calendar} pid=${id} />`}
     ${cur === "publish" && html`<${Publishing} pid=${id} query=${query} />`}

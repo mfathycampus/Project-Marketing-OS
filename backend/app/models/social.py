@@ -20,6 +20,7 @@ class SocialConnection(Base, IdMixin, TimestampMixin):
     token_enc: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active | expired
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)  # the platform's message when it needed reconnecting
+    comments_error: Mapped[str | None] = mapped_column(Text, nullable=True)  # why comments could not be read/answered
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # LinkedIn tokens last ~60 days
 
 

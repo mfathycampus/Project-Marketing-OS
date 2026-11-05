@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.ai.context import build_campaign_context
 from app.ai.provider import LLMProvider, LLMRequest, LLMResult
 from app.ai.schemas import (CAPTION_LIMITS, VIDEO_SCENE_MAX, VIDEO_SCENES_MAX, AdaptOut, CampaignOut,
-                            CampaignRequest)
+                            CampaignRequest, CommentRepliesOut)
 from app.media.library import describe_for_ai, get_library
 from app.models import AIRun, Campaign, ContentItem, ContentVariant, Project
 
@@ -45,6 +45,11 @@ def find_forbidden(text: str, forbidden: list[str]) -> str | None:
 
 def _sentences(text: str) -> list[str]:
     return [x.strip(" ،,:؛") for x in re.split(r"[.!؟!\n]+", text or "") if x.strip()]
+
+
+def _safe(text: str) -> str:
+    """Text from strangers cannot close our tags."""
+    return (text or "").replace("<", "‹").replace(">", "›")
 
 
 class AIGenerationError(RuntimeError):
@@ -220,6 +225,45 @@ class AIOrchestrator:
             created.append(variant)
         self.session.commit()
         return created
+
+    def draft_comment_replies(self, project_id: uuid.UUID, comments: list, posts: dict) -> dict:
+        """{comment.id: {kind, reply}} for comments on the project's posts. `posts`: comment.id -> its ContentItem."""
+        from app.content.quality import fact_issues
+
+        project = self.session.get(Project, project_id)
+        if project is None:
+            raise LookupError("project not found")
+        instructions, prompt_version = _load_prompt("comments.v1")
+        ctx = build_campaign_context(self.session, project, "")
+        forbidden = [r.text.lower() for r in project.rules if r.kind == "forbidden_word"]
+        keys = {f"c{i + 1}": c for i, c in enumerate(comments)}
+        rows = []
+        for key, c in keys.items():
+            item = posts.get(c.id)
+            post = f"{item.headline} — {_fit_copy(item.caption, 300)}" if item else ""
+            rows.append(f"<comment id=\"{key}\" platform=\"{c.platform}\">\n<post>{post}</post>\n"
+                        f"<author>{_safe(c.author_name)}</author>\n<text>{_safe(_fit_copy(c.text, 600))}</text>\n</comment>")
+        facts = ctx.stable + " " + " ".join(f"{i.headline} {i.caption}" for i in posts.values() if i)
+        user_message = f"{ctx.volatile}\n\n<comments>\n" + "\n".join(rows) + "\n</comments>"
+        llm_req = LLMRequest(instructions=instructions, stable_context=ctx.stable, user_message=user_message,
+                             output_model=CommentRepliesOut)
+
+        def validate(data: dict) -> CommentRepliesOut:
+            out = CommentRepliesOut.model_validate(data)
+            got = [r.id for r in out.replies]
+            if sorted(got) != sorted(keys):
+                raise ValueError(f"expected exactly one reply per comment {sorted(keys)}, got {got}")
+            for r in out.replies:
+                if word := find_forbidden(r.reply, forbidden):
+                    raise ValueError(f"forbidden word used in {r.id}: {word}")
+                if bad := [i["value"] for i in fact_issues([r.reply], facts) if i["severity"] == "error"]:
+                    raise ValueError(f"{r.id} states a price that is not in the context: {bad}; do not invent prices")
+            return out
+
+        parsed, _run = self._run(project_id, "draft_comment_replies", prompt_version, llm_req,
+                                 {"comments": len(keys)}, validate)
+        self.session.flush()
+        return {keys[r.id].id: {"kind": r.kind, "reply": r.reply.strip()} for r in parsed.replies}
 
     @staticmethod
     def _add_usage(run: AIRun, r: LLMResult) -> None:

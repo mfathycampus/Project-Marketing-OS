@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.db import utcnow
 from app.models import (AIRun, AutopilotSettings, Campaign, CampaignJob, ContentItem, ContentStatusHistory,
                         ContentVariant, DesignAsset, DesignJob, Lesson, MetaPending, PerformanceAlert, PostMetric,
-                        Project, Publication, PublicationAttempt, SocialConnection, VideoAsset, VoiceNote)
+                        Project, Publication, PublicationAttempt, SocialConnection, VideoAsset, VoiceNote, SocialComment, CommentRule)
 
 log = logging.getLogger("projects")
 
@@ -73,6 +73,8 @@ def delete_everything(session: Session, project: Project, storage=None) -> dict:
     pub_ids = select(Publication.id).where(Publication.project_id == pid)
     # children first (SQLite does not enforce the foreign keys, so nothing would cascade by itself)
     for stmt in (
+        delete(SocialComment).where(SocialComment.project_id == pid),
+        delete(CommentRule).where(CommentRule.project_id == pid),
         delete(PostMetric).where(PostMetric.project_id == pid),
         delete(PublicationAttempt).where(PublicationAttempt.publication_id.in_(pub_ids)),
         delete(Publication).where(Publication.project_id == pid),

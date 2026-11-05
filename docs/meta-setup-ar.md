@@ -20,6 +20,7 @@
    `http://localhost:8000/api/v1/meta/callback`
    - إن استخدم تطبيقك **Facebook Login for Business** فأنشئ **Configuration** يتضمن الصلاحيات أدناه، وضع معرّفه في `META_CONFIG_ID`.
 6. الصلاحيات المطلوبة: `pages_show_list` و`pages_read_engagement` و`pages_manage_posts` و`instagram_basic` و`instagram_content_publish`.
+   (للتعليقات والرسائل الخاصة صلاحيات إضافية: شوف `docs/comments-ar.md`.)
 
 ## 3) إنستغرام يحتاج رابطًا عامًا للصورة
 إنستغرام يجلب الصورة من رابط عام (JPEG)، والخادم على جهازك غير ظاهر لهم. أثناء التجربة أنشئ نفقًا مؤقتًا:

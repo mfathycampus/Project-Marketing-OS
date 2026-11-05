@@ -13,7 +13,7 @@ import pytest
 
 BACKEND = Path(__file__).resolve().parents[1]
 PAGES = ["", "studio", "media", "system", "users", "audit", "account"]
-TABS = ["autopilot", "approvals", "voice", "campaigns", "calendar", "publish", "results", "brand"]
+TABS = ["autopilot", "approvals", "comments", "voice", "campaigns", "calendar", "publish", "results", "brand"]
 
 
 def _free_port() -> int:
@@ -59,7 +59,7 @@ def _seed(db: Path) -> str:
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
-    from app.models import BrandProfile, Campaign, ContentItem, Project
+    from app.models import BrandProfile, Campaign, CommentRule, ContentItem, Project, SocialComment
 
     eng = create_engine(f"sqlite:///{db}")
     with Session(eng) as s:
@@ -77,6 +77,11 @@ def _seed(db: Path) -> str:
             s.add(ContentItem(project_id=p.id, campaign_id=c.id, platform="instagram", day_offset=i, headline=headline,
                               caption="نص المنشور للتجربة " * 3, cta="جرّب الآن", status="pending_approval",
                               design={"template_key": "offer_square", "fields": {}, "qa": qa}))
+        s.add(SocialComment(project_id=p.id, platform="instagram", external_id="C1", author_name="sara",
+                            text="البرنامج بيشتغل على الماك؟", status="draft", kind="question",
+                            reply_text="أهلًا سارة! حاليًا على ويندوز، وبنبعتلك التفاصيل في الخاص"))
+        s.add(CommentRule(project_id=p.id, keyword="معين", message="رابط التجربة: https://example.com",
+                          public_reply="بعتنالك رسالة خاصة 📩"))
         s.commit()
         return str(p.id)
 
@@ -185,4 +190,28 @@ def test_editor_previews_a_new_look_before_saving(server):
                 page.wait_for_timeout(300)
                 page.screenshot(path=f"{os.environ['UI_SHOTS']}/editor-{vp['width']}.png")
             page.close()
+        b.close()
+
+
+@pytest.mark.chromium
+def test_comments_tab_shows_the_draft_and_the_keyword_rule(server):
+    from playwright.sync_api import sync_playwright
+
+    from app.designs.html_renderer import _launch
+
+    base, pid = server
+    with sync_playwright() as pw:
+        b = _launch(pw)
+        page = b.new_page(viewport={"width": 390, "height": 844})
+        page.goto(f"{base}/ui/")
+        page.fill("input >> nth=0", "admin")
+        page.fill("input[type=password]", "ui-test-pass-123")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=تعليق مستني ردك")  # on the home page
+        page.goto(f"{base}/ui/#/p/{pid}/comments")
+        page.wait_for_selector("text=البرنامج بيشتغل على الماك؟")
+        assert "حاليًا على ويندوز" in page.input_value(".comment textarea")
+        assert page.is_visible("text=«معين»")
+        if os.environ.get("UI_SHOTS"):
+            page.screenshot(path=f"{os.environ['UI_SHOTS']}/comments-390.png", full_page=True)
         b.close()
