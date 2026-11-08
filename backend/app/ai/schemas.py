@@ -115,3 +115,24 @@ class AdaptedCaption(BaseModel):
 
 class AdaptOut(BaseModel):
     variants: list[AdaptedCaption] = Field(min_length=1)
+
+
+COMMENT_REPLY_MAX = 400
+
+
+class CommentReply(BaseModel):
+    id: str
+    kind: Literal["question", "praise", "complaint", "spam", "other"]
+    reply: str = ""
+
+    @model_validator(mode="after")
+    def _fits(self) -> "CommentReply":
+        if len(self.reply) > COMMENT_REPLY_MAX:
+            raise ValueError(f"reply to {self.id} exceeds {COMMENT_REPLY_MAX} chars")
+        if self.kind != "spam" and not self.reply.strip():
+            raise ValueError(f"empty reply for {self.id}: only spam may stay without a reply")
+        return self
+
+
+class CommentRepliesOut(BaseModel):
+    replies: list[CommentReply] = Field(min_length=1)

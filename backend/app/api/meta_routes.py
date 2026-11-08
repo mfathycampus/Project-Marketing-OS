@@ -38,12 +38,12 @@ def meta_status():
 
 
 @router.get("/meta/connect")
-def meta_connect(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def meta_connect(project_id: uuid.UUID, comments: bool = False, session: Session = Depends(get_session)):
     if not _configured():
         raise HTTPException(400, "META_APP_ID / META_APP_SECRET are not set in .env")
     if session.get(Project, project_id) is None:
         raise HTTPException(404, "project not found")
-    return RedirectResponse(meta.login_url(project_id))
+    return RedirectResponse(meta.login_url(project_id, comments=comments))
 
 
 @router.get("/meta/callback")

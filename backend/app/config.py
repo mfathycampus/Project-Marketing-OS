@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # optional; without it Instagram images are hosted via the linked Facebook Page
     publish_provider: str = "manual"  # manual | dryrun (real platform providers plug in here)
     publish_poll_interval_s: float = 5.0
+    comments_poll_minutes: float = 15.0  # how often new comments on recent Meta posts are read (0 = never)
+    comments_days: int = 14  # comments are read on posts published in the last N days
     metrics_refresh_hours: float = 6.0  # how often results of published Meta posts are fetched (0 = never)
     publish_default_time: str = "19:00"  # local project time
     auto_schedule_on_approval: bool = True  # create platform publications after approval

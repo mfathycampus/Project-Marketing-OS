@@ -24,6 +24,9 @@ from app.social.provider import PermanentPublishError, PublishPayload, PublishRe
 
 SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts",
           "instagram_basic", "instagram_content_publish"]
+# Comments: read them and answer publicly (and send one private message to a commenter who wrote a keyword)
+COMMENT_SCOPES = ["pages_read_user_content", "pages_manage_engagement", "pages_messaging",
+                  "instagram_manage_comments", "instagram_manage_messages"]
 STATE_TTL_S = 900
 
 
@@ -61,13 +64,18 @@ def read_state(state: str) -> uuid.UUID:
     raise MetaError("invalid or expired login state, start the connection again")
 
 
-def login_url(project_id: uuid.UUID) -> str:
+def login_url(project_id: uuid.UUID, comments: bool = False) -> str:
+    """`comments`: also ask for the comment permissions. Kept separate, so an app that has not added them yet
+    in Meta can still reconnect for publishing."""
     q = {"client_id": settings.meta_app_id, "redirect_uri": settings.meta_redirect_uri,
          "state": make_state(project_id), "response_type": "code"}
     if settings.meta_config_id:
-        q["config_id"] = settings.meta_config_id
+        q["config_id"] = settings.meta_config_id  # the configuration in Meta lists the permissions
     else:
-        q["scope"] = ",".join(x.strip() for x in settings.meta_scopes.split(",") if x.strip()) or ",".join(SCOPES)
+        scopes = [x.strip() for x in settings.meta_scopes.split(",") if x.strip()] or list(SCOPES)
+        if comments:
+            scopes += [x for x in COMMENT_SCOPES if x not in scopes]
+        q["scope"] = ",".join(scopes)
     return f"https://www.facebook.com/{settings.meta_graph_version}/dialog/oauth?{urlencode(q)}"
 
 
@@ -207,6 +215,36 @@ class MetaClient:
         except MetaError:
             return None
 
+
+    # ---------- comments ----------
+    def comments(self, platform: str, object_id: str, token: str, limit: int = 50) -> list[dict]:
+        """Latest top-level comments on one post, as {id, text, author_id, author_name, at (ISO)}."""
+        if platform == "instagram":
+            d = self._call("GET", _graph(f"/{object_id}/comments"), params={
+                "fields": "id,text,timestamp,username,from", "limit": limit, "access_token": token})
+            return [{"id": c["id"], "text": c.get("text", ""), "at": c.get("timestamp"),
+                     "author_id": str((c.get("from") or {}).get("id") or ""),
+                     "author_name": c.get("username") or (c.get("from") or {}).get("username") or ""}
+                    for c in d.get("data", []) if c.get("id")]
+        d = self._call("GET", _graph(f"/{object_id}/comments"), params={
+            "fields": "id,message,created_time,from", "filter": "toplevel", "order": "reverse_chronological",
+            "limit": limit, "access_token": token})
+        return [{"id": c["id"], "text": c.get("message", ""), "at": c.get("created_time"),
+                 "author_id": str((c.get("from") or {}).get("id") or ""),
+                 "author_name": (c.get("from") or {}).get("name") or ""}
+                for c in d.get("data", []) if c.get("id")]
+
+    def reply_comment(self, platform: str, comment_id: str, token: str, text: str) -> str:
+        """A public answer under the comment; returns the reply's id."""
+        path = f"/{comment_id}/replies" if platform == "instagram" else f"/{comment_id}/comments"
+        return self._call("POST", _graph(path), data={"message": text, "access_token": token}).get("id", "")
+
+    def private_reply(self, page_id: str, token: str, comment_id: str, text: str) -> str:
+        """Meta's "private reply": one private message to the person who wrote the comment (Facebook and
+        Instagram both go through the Page), allowed once per comment and within 7 days of it."""
+        d = self._call("POST", _graph(f"/{page_id}/messages"), params={"access_token": token},
+                       json={"recipient": {"comment_id": comment_id}, "message": {"text": text}})
+        return d.get("message_id", "") or d.get("recipient_id", "")
 
     # ---------- results (the learning loop) ----------
     def _insights(self, path: str, token: str, mapping: dict[str, str], extra: dict | None = None) -> dict:

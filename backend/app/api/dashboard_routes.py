@@ -19,7 +19,7 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 @router.get("/dashboard")
 def dashboard(session: Session = Depends(get_session)):
-    from app import voice_studio
+    from app import comments, voice_studio
     from app.autopilot.service import is_enabled
 
     now = datetime.now(timezone.utc)
@@ -41,6 +41,7 @@ def dashboard(session: Session = Depends(get_session)):
             "pending": session.scalar(select(func.count()).select_from(ContentItem).where(
                 ContentItem.project_id == p.id, ContentItem.status == "pending_approval")) or 0,
             "voice_waiting": voice,
+            "comments_waiting": comments.waiting_count(session, p.id),
             "today_scheduled": count(Publication.status == "scheduled", Publication.scheduled_at >= start,
                                      Publication.scheduled_at < end),
             "today_published": count(Publication.status == "published", Publication.published_at >= start,
@@ -49,6 +50,6 @@ def dashboard(session: Session = Depends(get_session)):
             "next": {"at": _aware(nxt.scheduled_at).isoformat(), "platform": nxt.platform,
                      "headline": nxt_item.headline if nxt_item else ""} if nxt else None,
         })
-    totals = {k: sum(x[k] for x in out) for k in ("pending", "voice_waiting", "today_scheduled", "today_published",
+    totals = {k: sum(x[k] for x in out) for k in ("pending", "voice_waiting", "comments_waiting", "today_scheduled", "today_published",
                                                   "attention")}
     return {"projects": out, "totals": totals}

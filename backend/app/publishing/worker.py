@@ -95,6 +95,7 @@ class InsightsWorker:
         next_alerts = time.monotonic() + min(settings.alert_poll_interval_s, 10)
         next_accounts = time.monotonic() + 60  # connected accounts: once a day
         next_due = time.monotonic() + 30  # posts due in the next 2 hours: every 10 minutes
+        next_comments = time.monotonic() + 90
         while not self._stop.is_set():
             heartbeat.beat(self.name)
             if time.monotonic() >= next_accounts:
@@ -113,6 +114,16 @@ class InsightsWorker:
                         check_due_soon(s)
                 except Exception:  # noqa: BLE001
                     log.exception("due-soon check error")
+            if settings.comments_poll_minutes > 0 and time.monotonic() >= next_comments:
+                next_comments = time.monotonic() + settings.comments_poll_minutes * 60
+                try:
+                    with heartbeat.busy(self.name), SessionLocal() as s:
+                        from app.comments import run_all
+                        res = run_all(s)
+                    if res.get("new"):
+                        log.info("comments: %s", res)
+                except Exception:  # noqa: BLE001
+                    log.exception("comments check error")
             if settings.metrics_refresh_hours > 0 and time.monotonic() >= next_metrics:
                 next_metrics = time.monotonic() + settings.metrics_refresh_hours * 3600
                 try:
