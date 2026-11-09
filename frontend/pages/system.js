@@ -12,6 +12,43 @@ function Light({ ok, warn }) {
   return html`<span class=${"light " + (ok ? "ok" : warn ? "warn" : "bad")}></span>`;
 }
 
+function Telegram({ ui, on, reload }) {
+  const { api, toast } = ui;
+  const [open, setOpen] = useState(!on);
+  const [token, setToken] = useState("");
+  const [found, setFound] = useState(null);
+  const [chat, setChat] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async (fn) => { setBusy(true); try { await fn(); } catch {} finally { setBusy(false); } };
+  const find = () => run(async () => {
+    const r = await api("/system/telegram/find", { method: "POST", body: { token } });
+    setFound(r); setChat(r.chats.length === 1 ? r.chats[0].id : "");
+  });
+  const save = () => run(async () => {
+    await api("/system/telegram", { method: "POST", body: { token, chat_id: chat } });
+    toast("اتحفظ ✓ — بص على Telegram، المفروض وصلتك رسالة", true); setOpen(false); reload();
+  });
+  const test = () => run(async () => { await api("/system/telegram/test", { method: "POST" }); toast("اتبعتت رسالة تجريبية", true); });
+  return html`<div class="card" id="telegram"><div class="ap-row"><h2><${Light} ok=${on} warn=${true} /> تنبيهات Telegram</h2>
+      ${on && html`<span class="row-actions"><button disabled=${busy} onClick=${test}>رسالة تجريبية</button><button onClick=${() => setOpen(!open)}>${open ? "إخفاء" : "تغيير البوت"}</button></span>`}</div>
+    <p class="muted">${on ? "شغّالة: بيوصلك على جوالك أي منشور مستني اعتمادك، أو فشل نشر، أو يوم قريب من غير منشور، أو خطأ متكرر." : "غير مُعدّة: إعدادها دقيقتين ومن هنا مباشرة."}</p>
+    ${open && html`<ol class="tg-steps">
+      <li>في Telegram افتح <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> وابعت <code>/newbot</code>، اختار اسم، وانسخ التوكن اللي يرجعلك.
+        <input type="password" autocomplete="off" placeholder="الصق التوكن هنا (123456:ABC...)" value=${token} onInput=${(e) => { setToken(e.target.value); setFound(null); }} /></li>
+      <li>افتح البوت الجديد (الرابط في رسالة BotFather) واضغط <b>Start</b>، وبعدين:
+        <div><button disabled=${busy || token.trim().length < 20} onClick=${find}>دوّر على محادثتي</button></div>
+        ${found && (found.chats.length ? html`<div class="tg-chats">${found.chats.map((c) => html`<label><input type="radio" name="tgchat" checked=${chat === c.id} onChange=${() => setChat(c.id)} /> ${c.name || c.id} <span class="muted">(${c.id})</span></label>`)}</div>`
+          : html`<p class="warn-line">البوت @${found.bot} سليم، بس لسه ما وصلوش رسالة منك: افتحه واضغط Start (أو ابعت أي كلمة) وارجع اضغط «دوّر» تاني.</p>`)}</li>
+      <li><button class="primary" disabled=${busy || !chat} onClick=${save}>حفظ وإرسال رسالة تجريبية</button></li>
+    </ol>`}
+  </div>`;
+}
+
+function BackupHint({ b }) {
+  if (b.offsite !== "failed" || !b.hint) return null;
+  return html`<li class="backup-why"><div><b>السبب:</b> ${b.hint.why}${b.error ? html`<div class="muted mono">${b.error}</div>` : null}<div><b>الحل:</b> ${b.hint.fix}</div>${b.hint.cmd ? html`<pre class="cmd" dir="ltr">${b.hint.cmd}</pre>` : null}</div></li>`;
+}
+
 export function SystemStatus({ ui }) {
   const { api, useFetch, Busy, toast } = ui;
   const [d, reload] = useFetch("/system/status");
@@ -33,7 +70,7 @@ export function SystemStatus({ ui }) {
     <div class=${"card status-head " + (overall ? "good" : "attn")}>
       <b>${overall ? "✓ كل شيء يعمل" : "⚠ يوجد ما يحتاج انتباهك (التفاصيل بالأسفل)"}</b>
       <span class="muted">النسخة ${d.version} · يعمل منذ ${d.uptime_hours} ساعة · العمّال: ${d.mode === "external" ? "خدمة منفصلة" : "داخل الموقع"} ·
-        التنبيهات: ${d.notifications.telegram ? "Telegram ✓" : "Telegram غير مُعد"}</span>
+        التنبيهات: ${d.notifications.telegram ? "Telegram ✓" : html`<a href="#telegram" onClick=${(e) => { e.preventDefault(); document.getElementById("telegram")?.scrollIntoView({ behavior: "smooth" }); }}>Telegram غير مُعد — إعداده</a>`}</span>
     </div>
     <div class="grid status-grid">
       <div class="card"><h2><${Light} ok=${d.workers_ok} /> العمّال</h2><ul class="list">
@@ -46,11 +83,12 @@ export function SystemStatus({ ui }) {
         <li><span>تصاميم في الطابور</span><b>${q.designs_pending}</b></li><li><span>حملات قيد التوليد</span><b>${q.campaigns_pending}</b></li>
         <li><span>فيديوهات استوديو في الطابور</span><b>${q.studio_queued ?? "—"}</b></li></ul></div>
       <div class="card"><h2><${Light} ok=${backupOk} warn=${b.known} /> النسخ الاحتياطي والقرص</h2><ul class="list">
-        ${b.known ? html`<li><span>آخر نسخة</span><b>منذ ${b.age_hours} ساعة</b></li><li><span>النسخة الخارجية (Google Drive)</span><b class=${b.offsite === "ok" ? "" : "bad"}>${{ ok: "رُفعت ✓", failed: "فشل الرفع", off: "غير مُعدّة" }[b.offsite]}</b></li>`
+        ${b.known ? html`<li><span>آخر نسخة</span><b>منذ ${b.age_hours} ساعة</b></li><li><span>النسخة الخارجية (Google Drive)</span><b class=${b.offsite === "ok" ? "" : "bad"}>${{ ok: "رُفعت ✓", failed: "فشل الرفع", off: "غير مُعدّة" }[b.offsite]}</b></li><${BackupHint} b=${b} />`
           : html`<li><span>لا توجد معلومات بعد (تظهر بعد أول نسخة ليلية)</span></li>`}
         <li><span>المساحة الحرة</span><b class=${diskOk ? "" : "bad"}>${disk.free_gb ?? "—"} من ${disk.total_gb ?? "—"} جيجابايت</b></li>
         <li><span>حجم قاعدة البيانات</span><b>${disk.db_mb ?? "—"} ميجابايت</b></li></ul></div>
     </div>
+    <${Telegram} ui=${ui} on=${d.notifications.telegram} reload=${reload} />
     <div class="card"><h2>تكلفة الذكاء الاصطناعي هذا الشهر: ${d.ai.month_total.toFixed(2)}$</h2>
       <table class="tbl"><thead><tr><th>المشروع</th><th>المصروف</th><th>السقف الشهري</th><th></th></tr></thead><tbody>
       ${d.ai.projects.map((p) => { const pct = p.ai_budget > 0 ? Math.min(100, Math.round(100 * p.ai_cost_month / p.ai_budget)) : 0; return html`<tr>

@@ -31,10 +31,12 @@ if [[ -f "$BACKUP_ENV" ]]; then
 fi
 
 STATUS_FILE="$APP_DIR/backend/var/backup-status.json"   # read by the app's "System status" page
-write_status() {  # $1 = offsite: ok | failed | off
+write_status() {  # $1 = offsite: ok | failed | off   $2 = why it failed (shown on the app's System page)
   mkdir -p "$(dirname "$STATUS_FILE")"
-  printf '{"at": "%s", "kind": "%s", "offsite": "%s", "files": %s}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" \
-    "$KIND" "$1" "${#made[@]}" > "$STATUS_FILE" 2>/dev/null && chmod 644 "$STATUS_FILE" 2>/dev/null || true
+  local err
+  err=$(printf '%s' "${2:-}" | tr '\n\r\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g' | cut -c1-600)
+  printf '{"at": "%s", "kind": "%s", "offsite": "%s", "files": %s, "remote": "%s", "error": "%s"}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$KIND" "$1" "${#made[@]}" "${OFFSITE_REMOTE%%:*}" "$err" > "$STATUS_FILE" 2>/dev/null && chmod 644 "$STATUS_FILE" 2>/dev/null || true
 }
 
 ping_hc() {  # $1 = "" (success) or "/fail"
@@ -70,8 +72,8 @@ find "$BACKUP_DIR/storage" -name 'storage-*.tar.gz' -mtime +14 -delete
 
 # ---- off-site copy: encrypted, then uploaded with rclone ----
 if [[ -n "$OFFSITE_REMOTE" ]]; then
-  command -v rclone >/dev/null || { echo "OFFSITE_REMOTE is set but rclone is not installed" >&2; false; }
-  [[ -n "$BACKUP_PASSPHRASE" ]] || { echo "BACKUP_PASSPHRASE is required for the off-site copy" >&2; false; }
+  command -v rclone >/dev/null || { echo "OFFSITE_REMOTE is set but rclone is not installed" >&2; write_status failed "rclone is not installed"; false; }
+  [[ -n "$BACKUP_PASSPHRASE" ]] || { echo "BACKUP_PASSPHRASE is required for the off-site copy" >&2; write_status failed "BACKUP_PASSPHRASE is missing in $BACKUP_ENV"; false; }
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   pass="$tmp/pass"; (umask 077; printf '%s' "$BACKUP_PASSPHRASE" > "$pass")
   for f in "${made[@]}"; do
@@ -83,14 +85,20 @@ if [[ -n "$OFFSITE_REMOTE" ]]; then
   rm -f "$pass"
   # bounded: a slow or rate-limited remote (Google Drive "quota exceeded") must never hang a backup or an update
   limit=$([[ "$KIND" == "pre-update" ]] && echo 120 || echo 1800)
+  rlog="$tmp.rclone.log"
   if ! timeout "$limit" rclone copy "$tmp" "$OFFSITE_REMOTE" --exclude pass --retries 2 --low-level-retries 3 \
-       --timeout 60s --contimeout 15s --quiet; then
-    echo "WARNING: the off-site upload failed or took longer than ${limit}s; the local copy is fine" >&2
+       --timeout 60s --contimeout 15s --quiet 2> >(tee "$rlog" >&2); then
+    sleep 1  # let tee finish writing
+    why=$(grep -E 'ERROR|Failed|error|invalid|quota' "$rlog" 2>/dev/null | tail -3 | tr '\n' ' ')
+    [[ -n "$why" ]] || why="no answer within ${limit}s (slow or rate-limited remote)"
+    rm -f "$rlog"
+    echo "WARNING: the off-site upload failed or took longer than ${limit}s; the local copy is fine: $why" >&2
     ping_hc /fail
-    write_status failed
+    write_status failed "$why"
     echo "backup ($KIND) done locally: $BACKUP_DIR"
     exit 0
   fi
+  rm -f "$rlog"
   timeout 300 rclone delete "$OFFSITE_REMOTE" --min-age "${OFFSITE_KEEP_DAYS}d" --quiet || true
   echo "off-site copy uploaded to $OFFSITE_REMOTE (${#made[@]} files, encrypted)"
   write_status ok

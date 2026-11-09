@@ -172,3 +172,13 @@ header.top .who{font-weight:400;text-decoration:none;white-space:nowrap}
 .warn-line{color:var(--warn)}
 a.btn{display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--brand);color:var(--brand);text-decoration:none}
 .tabs.small{margin:12px 0}
+
+/* system page: telegram setup and backup failure reason */
+.tg-steps{padding-inline-start:20px;display:grid;gap:12px}
+.tg-steps input[type=password]{margin-top:6px}
+.tg-chats{display:grid;gap:6px;margin-top:8px}
+.tg-chats label{display:flex;gap:8px;align-items:center}
+.tg-chats input{width:auto}
+.backup-why{display:block!important;font-size:13px;line-height:1.7;background:var(--bg);border-radius:8px;padding:8px 10px}
+.backup-why .mono{direction:ltr;text-align:left;font-family:ui-monospace,monospace;font-size:12px;overflow-wrap:anywhere;margin:4px 0}
+.backup-why pre.cmd{direction:ltr;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:6px 0 0;font-size:12px;white-space:pre-wrap;user-select:all}

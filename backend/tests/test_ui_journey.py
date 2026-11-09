@@ -36,6 +36,10 @@ def server(tmp_path_factory):
     env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}", "AI_PROVIDER": "fake", "WORKER_ENABLED": "false",
            "WORKERS_EXTERNAL": "false", "APP_USER": "admin", "APP_PASSWORD": "ui-test-pass-123", "PUBLIC_BASE_URL": "",
            "STORAGE_DIR": str(tmp / "storage"), "MEDIA_DIR": str(tmp / "media")}
+    from datetime import datetime, timezone
+    (tmp / "backup-status.json").write_text(  # the System page explains a failed off-site copy
+        '{"at": "' + datetime.now(timezone.utc).isoformat() + '", "kind": "daily", "offsite": "failed", "files": 1, "remote": "gdrive", '
+        '"error": "ERROR : oauth2: \\"invalid_grant\\" \\"Token has been expired or revoked.\\""}', encoding="utf-8")
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)], cwd=BACKEND, env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     import httpx
@@ -214,4 +218,29 @@ def test_comments_tab_shows_the_draft_and_the_keyword_rule(server):
         assert page.is_visible("text=«معين»")
         if os.environ.get("UI_SHOTS"):
             page.screenshot(path=f"{os.environ['UI_SHOTS']}/comments-390.png", full_page=True)
+        b.close()
+
+
+@pytest.mark.chromium
+def test_system_page_explains_backup_and_offers_telegram_setup(server):
+    from playwright.sync_api import sync_playwright
+
+    from app.designs.html_renderer import _launch
+
+    base, pid = server
+    with sync_playwright() as pw:
+        b = _launch(pw)
+        for vp in ({"width": 390, "height": 844}, {"width": 1280, "height": 900}):
+            page = b.new_page(viewport=vp)
+            page.goto(f"{base}/ui/")
+            page.fill("input >> nth=0", "admin")
+            page.fill("input[type=password]", "ui-test-pass-123")
+            page.keyboard.press("Enter")
+            page.wait_for_selector("text=اليوم")
+            page.goto(f"{base}/ui/#/system")
+            page.wait_for_selector("text=reconnect gdrive:")
+            assert page.is_visible("text=دوّر على محادثتي")
+            if os.environ.get("UI_SHOTS"):
+                page.screenshot(path=f"{os.environ['UI_SHOTS']}/system-{vp['width']}.png", full_page=True)
+            page.close()
         b.close()
