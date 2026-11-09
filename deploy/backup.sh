@@ -40,7 +40,7 @@ write_status() {  # $1 = offsite: ok | failed | off   $2 = why it failed (shown 
 }
 
 ping_hc() {  # $1 = "" (success) or "/fail"
-  [[ -n "$HEALTHCHECK_URL" ]] && curl -fsS -m 10 --retry 3 "$HEALTHCHECK_URL$1" -o /dev/null || true
+  [[ "$HEALTHCHECK_URL" =~ ^https?://[^[:space:]]+$ ]] && curl -fsS -m 10 --retry 3 "$HEALTHCHECK_URL$1" -o /dev/null || true
 }
 trap 'echo "backup FAILED at line $LINENO" >&2; ping_hc /fail' ERR
 
@@ -89,7 +89,10 @@ if [[ -n "$OFFSITE_REMOTE" ]]; then
   if ! timeout "$limit" rclone copy "$tmp" "$OFFSITE_REMOTE" --exclude pass --retries 2 --low-level-retries 3 \
        --timeout 60s --contimeout 15s --quiet 2> >(tee "$rlog" >&2); then
     sleep 1  # let tee finish writing
-    why=$(grep -E 'ERROR|Failed|error|invalid|quota' "$rlog" 2>/dev/null | tail -3 | tr '\n' ' ')
+    # the readable part: rclone's last ERROR line + Google's reason code (the JSON details are long)
+    why=$( { grep -E 'ERROR|Failed' "$rlog" 2>/dev/null | tail -1 | cut -c1-300
+             grep -oE 'userRateLimitExceeded|rateLimitExceeded|RATE_LIMIT_EXCEEDED|storageQuotaExceeded|invalid_grant|unauthorized_client' \
+               "$rlog" 2>/dev/null | sort -u; } | tr '\n' ' ')
     [[ -n "$why" ]] || why="no answer within ${limit}s (slow or rate-limited remote)"
     rm -f "$rlog"
     echo "WARNING: the off-site upload failed or took longer than ${limit}s; the local copy is fine: $why" >&2
