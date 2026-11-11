@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_session
 from app.models import Campaign, ContentItem, Project, Publication
@@ -59,7 +59,7 @@ def _image(item: ContentItem, platform: str) -> dict:
 
 
 @router.get("/content-items/{item_id}/preflight")
-def item_preflight(item_id: uuid.UUID, session: Session = Depends(get_session)):
+def item_preflight(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     """Will this post publish on each of its platforms? errors = it would fail; warnings = it goes out manually etc."""
     item = session.get(ContentItem, item_id)
     if item is None:
@@ -68,7 +68,7 @@ def item_preflight(item_id: uuid.UUID, session: Session = Depends(get_session)):
 
 
 @router.get("/publications/{pub_id}/attempts")
-def publication_attempts(pub_id: uuid.UUID, session: Session = Depends(get_session)):
+def publication_attempts(pub_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     from app.models import PublicationAttempt
 
     _pub(session, pub_id)
@@ -87,7 +87,7 @@ def _guard(fn, *args):
 
 
 @router.post("/content-items/{item_id}/schedule", status_code=201)
-def schedule_item(item_id: uuid.UUID, body: ScheduleIn, session: Session = Depends(get_session)):
+def schedule_item(item_id: uuid.UUID, body: ScheduleIn, session: Session = Depends(get_session, scope="function")):
     item = session.get(ContentItem, item_id)
     if item is None:
         raise HTTPException(404, "content item not found")
@@ -98,13 +98,13 @@ def schedule_item(item_id: uuid.UUID, body: ScheduleIn, session: Session = Depen
         project = session.get(Project, item.project_id)
         when = service.local_to_utc(item.planned_date, service.settings.publish_default_time, project.timezone)
     pub = _guard(service.schedule, session, item, when, body.platform)
-    session.commit()
+    _guard(service.commit_or_conflict, session)
     return _out(session, pub)
 
 
 @router.post("/projects/{project_id}/campaigns/{campaign_id}/schedule-all")
 def schedule_campaign(project_id: uuid.UUID, campaign_id: uuid.UUID, body: ScheduleAllIn,
-                      session: Session = Depends(get_session)):
+                      session: Session = Depends(get_session, scope="function")):
     c = session.get(Campaign, campaign_id)
     if c is None or c.project_id != project_id:
         raise HTTPException(404, "campaign not found")
@@ -114,45 +114,60 @@ def schedule_campaign(project_id: uuid.UUID, campaign_id: uuid.UUID, body: Sched
 
 
 @router.get("/projects/{project_id}/publications")
-def list_publications(project_id: uuid.UUID, status: str | None = None, session: Session = Depends(get_session)):
+def list_publications(project_id: uuid.UUID, status: str | None = None, since: datetime | None = None,
+                      until: datetime | None = None, limit: int = Query(default=2000, ge=1, le=5000),
+                      session: Session = Depends(get_session, scope="function")):
+    """since/until (scheduled_at) narrow the list for pages that need one period; without them, everything."""
     q = select(Publication).where(Publication.project_id == project_id).order_by(Publication.scheduled_at)
     if status:
         q = q.where(Publication.status == status)
-    return [_out(session, p) for p in session.scalars(q)]
+    if since:
+        q = q.where(Publication.scheduled_at >= since)
+    if until:
+        q = q.where(Publication.scheduled_at < until)
+    pubs = session.scalars(q.limit(limit)).all()
+    # one query for all items (with their platform variants) and one for their campaigns, instead of two per row;
+    # _out's session.get() then finds them in the session instead of asking the database again
+    item_ids = {p.content_item_id for p in pubs}
+    if item_ids:
+        items = session.scalars(select(ContentItem).where(ContentItem.id.in_(item_ids))
+                                .options(selectinload(ContentItem.variants))).all()
+        session.scalars(select(Campaign).where(Campaign.id.in_({i.campaign_id for i in items}))).all()
+    return [_out(session, p) for p in pubs]
 
 
 @router.post("/publications/{pub_id}/cancel")
-def cancel_publication(pub_id: uuid.UUID, session: Session = Depends(get_session)):
+def cancel_publication(pub_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     pub = _guard(service.cancel, _pub(session, pub_id))
     session.commit()
     return _out(session, pub)
 
 
 @router.post("/publications/{pub_id}/retry")
-def retry_publication(pub_id: uuid.UUID, session: Session = Depends(get_session)):
+def retry_publication(pub_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     pub = _guard(service.retry, _pub(session, pub_id))
-    session.commit()
+    _guard(service.commit_or_conflict, session)
     return _out(session, pub)
 
 
 @router.post("/publications/{pub_id}/confirm-retry")
-def confirm_retry_publication(pub_id: uuid.UUID, session: Session = Depends(get_session)):
+def confirm_retry_publication(pub_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     pub = _guard(service.confirm_retry, _pub(session, pub_id))
-    session.commit()
+    _guard(service.commit_or_conflict, session)
     return _out(session, pub)
 
 
 @router.post("/publications/{pub_id}/reschedule")
-def reschedule_publication(pub_id: uuid.UUID, body: ScheduleIn, session: Session = Depends(get_session)):
+def reschedule_publication(pub_id: uuid.UUID, body: ScheduleIn, session: Session = Depends(get_session, scope="function")):
     if body.scheduled_at is None:
         raise HTTPException(422, "scheduled_at is required")
     pub = _guard(service.reschedule, _pub(session, pub_id), body.scheduled_at)
-    session.commit()
+    _guard(service.commit_or_conflict, session)
     return _out(session, pub)
 
 
 @router.post("/publications/{pub_id}/mark-published")
-def mark_published(pub_id: uuid.UUID, body: MarkIn, session: Session = Depends(get_session)):
+def mark_published(pub_id: uuid.UUID, body: MarkIn, session: Session = Depends(get_session, scope="function")):
     pub = _guard(service.mark_published, _pub(session, pub_id), body.url)
-    session.commit()
+    _guard(service.commit_or_conflict, session)
     return _out(session, pub)

@@ -53,7 +53,7 @@ def _log(session: Session, request: Request, action: str, status: int, user: Use
 
 
 @router.post("/auth/login")
-def login(body: LoginIn, request: Request, response: Response, session: Session = Depends(get_session)):
+def login(body: LoginIn, request: Request, response: Response, session: Session = Depends(get_session, scope="function")):
     key = f"{client_ip(request)}|{body.username.lower()}"
     if security.login_blocked(key):
         raise HTTPException(429, "محاولات كثيرة خاطئة؛ انتظر 15 دقيقة ثم حاول مرة أخرى")
@@ -73,7 +73,7 @@ def login(body: LoginIn, request: Request, response: Response, session: Session 
 
 
 @router.post("/auth/logout")
-def logout(request: Request, response: Response, session: Session = Depends(get_session)):
+def logout(request: Request, response: Response, session: Session = Depends(get_session, scope="function")):
     token = request.cookies.get(security.SESSION_COOKIE)
     if token:
         security.end_session(session, token)
@@ -82,7 +82,7 @@ def logout(request: Request, response: Response, session: Session = Depends(get_
 
 
 @router.get("/auth/me")
-def me(request: Request, session: Session = Depends(get_session)):
+def me(request: Request, session: Session = Depends(get_session, scope="function")):
     """Public: tells the UI whether to show the login page."""
     if not security.users_exist(session):
         return {"auth": bool(settings.app_password), "user": None, "csrf": "", "mode": "legacy" if settings.app_password else "open"}
@@ -94,7 +94,7 @@ def me(request: Request, session: Session = Depends(get_session)):
 
 
 @router.post("/auth/password")
-def change_password(body: PasswordIn, session: Session = Depends(get_session)):
+def change_password(body: PasswordIn, session: Session = Depends(get_session, scope="function")):
     p = security.current.get()
     if p is None or not p.id:
         raise HTTPException(400, "سجّل الدخول بحساب مستخدم أولًا")
@@ -111,12 +111,12 @@ def change_password(body: PasswordIn, session: Session = Depends(get_session)):
 # ---------------------------------------------------------------- users (admin)
 
 @router.get("/users")
-def list_users(session: Session = Depends(get_session)):
+def list_users(session: Session = Depends(get_session, scope="function")):
     return [_user_out(u) for u in session.scalars(select(User).order_by(User.created_at))]
 
 
 @router.post("/users", status_code=201)
-def create_user(body: UserIn, session: Session = Depends(get_session)):
+def create_user(body: UserIn, session: Session = Depends(get_session, scope="function")):
     if session.scalar(select(User).where(User.username == body.username)):
         raise HTTPException(409, "اسم المستخدم مستخدم من قبل")
     if problem := security.password_problem(body.password):
@@ -132,7 +132,7 @@ def _active_admins(session: Session) -> int:
 
 
 @router.patch("/users/{user_id}")
-def update_user(user_id: uuid.UUID, body: UserPatch, session: Session = Depends(get_session)):
+def update_user(user_id: uuid.UUID, body: UserPatch, session: Session = Depends(get_session, scope="function")):
     u = session.get(User, user_id)
     if u is None:
         raise HTTPException(404, "user not found")
@@ -157,7 +157,7 @@ def update_user(user_id: uuid.UUID, body: UserPatch, session: Session = Depends(
 
 @router.get("/audit")
 def audit_log(limit: int = 200, user: str | None = None, project_id: str | None = None,
-              before: datetime | None = None, session: Session = Depends(get_session)):
+              before: datetime | None = None, session: Session = Depends(get_session, scope="function")):
     q = select(AuditEvent).order_by(AuditEvent.at.desc()).limit(min(max(limit, 1), 1000))
     if user:
         q = q.where(AuditEvent.username == user)

@@ -1,6 +1,6 @@
 /* Shared by every page: API calls (session + CSRF), small hooks, labels, formatting and common widgets. */
 import { h } from "preact";
-import { useState, useEffect } from "preact/hooks";
+import { useState, useEffect, useRef } from "preact/hooks";
 import htm from "htm";
 
 export const html = htm.bind(h);
@@ -62,11 +62,45 @@ export function DesignEngine({ tick }) {
   return html`<p class="muted">محرك التصميم: ${engine} · صوت الفيديو: ${h.voice ? ({ edge: "مجاني (edge-tts)", azure: "Azure", elevenlabs: "ElevenLabs" }[h.voice.split(":")[0]] || "") + " · " + h.voice.split(":")[1] : "غير مفعّل"} · لقطات الخلفية: ${h.footage || "غير مفعّلة (شغّل set-pixabay.bat)"}</p>`;
 }
 
+/* Loads that failed (network down, 5xx). Pages keep their spinner, so LoadErrors shows one banner with a retry
+   button for all of them instead of an endless "loading" with no explanation. */
+const failedLoads = new Set();
+const loadsChanged = () => window.dispatchEvent(new Event("mos:loads-changed"));
+
 export function useFetch(path, deps = []) {
   const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
   const [tick, setTick] = useState(0);
-  useEffect(() => { if (!path) { setData(null); return; } let live = true; api(path).then((d) => live && setData(d)).catch(() => {}); return () => { live = false; }; }, [path, tick, ...deps]);
-  return [data, () => setTick((t) => t + 1), setData];
+  const token = useRef({});
+  useEffect(() => {
+    const me = token.current;
+    if (!path) { setData(null); setError(null); return; }
+    let live = true;
+    api(path).then((d) => { if (!live) return; setData(d); setError(null); if (failedLoads.delete(me)) loadsChanged(); })
+      .catch((err) => {
+        if (!live || (err && err.message === "سجّل الدخول أولًا")) return;  // the login screen takes over
+        setError(err); failedLoads.add(me); loadsChanged();
+      });
+    return () => { live = false; if (failedLoads.delete(me)) loadsChanged(); };
+  }, [path, tick, ...deps]);
+  useEffect(() => {
+    const retry = () => { if (failedLoads.has(token.current)) setTick((t) => t + 1); };
+    window.addEventListener("mos:retry-loads", retry);
+    return () => window.removeEventListener("mos:retry-loads", retry);
+  }, []);
+  return [data, () => setTick((t) => t + 1), setData, error];
+}
+
+export function LoadErrors() {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const update = () => setCount(failedLoads.size);
+    window.addEventListener("mos:loads-changed", update);
+    return () => window.removeEventListener("mos:loads-changed", update);
+  }, []);
+  if (!count) return null;
+  return html`<div class="load-errors" role="alert">تعذّر تحميل بعض البيانات (انقطاع في الشبكة أو خطأ في الخادم).
+    <button onClick=${() => window.dispatchEvent(new Event("mos:retry-loads"))}>إعادة المحاولة</button></div>`;
 }
 
 /* The project whose media library is open (media page + studio); remembered per browser. */

@@ -19,7 +19,7 @@ from app.models import (AudienceProfile, BrandProfile, BrandRule, Campaign, Cont
 from app.autopilot.service import is_enabled as autopilot_enabled
 from app.config import settings
 from app.media.library import get_library
-from app.publishing.service import schedule_item
+from app.publishing.service import schedule_item_committed
 
 router = APIRouter()
 
@@ -32,7 +32,7 @@ def _project(session: Session, project_id: uuid.UUID) -> Project:
 
 
 @router.post("/projects", response_model=s.ProjectOut, status_code=201)
-def create_project(body: s.ProjectIn, session: Session = Depends(get_session)):
+def create_project(body: s.ProjectIn, session: Session = Depends(get_session, scope="function")):
     p = Project(name=body.name, timezone=body.timezone)
     session.add(p)
     session.commit()
@@ -40,7 +40,7 @@ def create_project(body: s.ProjectIn, session: Session = Depends(get_session)):
 
 
 @router.get("/projects", response_model=list[s.ProjectOut])
-def list_projects(include_archived: bool = False, session: Session = Depends(get_session)):
+def list_projects(include_archived: bool = False, session: Session = Depends(get_session, scope="function")):
     q = select(Project).order_by(Project.created_at.desc())
     if not include_archived:
         q = q.where(Project.status == "active")
@@ -48,12 +48,12 @@ def list_projects(include_archived: bool = False, session: Session = Depends(get
 
 
 @router.get("/projects/{project_id}", response_model=s.ProjectOut)
-def get_project(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def get_project(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     return _project(session, project_id)
 
 
 @router.patch("/projects/{project_id}", response_model=s.ProjectOut)
-def update_project(project_id: uuid.UUID, body: s.ProjectPatch, session: Session = Depends(get_session)):
+def update_project(project_id: uuid.UUID, body: s.ProjectPatch, session: Session = Depends(get_session, scope="function")):
     p = _project(session, project_id)
     for k, v in body.model_dump(exclude_unset=True).items():
         if v is not None:
@@ -63,7 +63,7 @@ def update_project(project_id: uuid.UUID, body: s.ProjectPatch, session: Session
 
 
 @router.post("/projects/{project_id}/archive")
-def archive_project(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def archive_project(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     """Pause the project: hidden, autopilot stops, future scheduled posts are cancelled. Can be restored."""
     from app import projects
 
@@ -71,14 +71,14 @@ def archive_project(project_id: uuid.UUID, session: Session = Depends(get_sessio
 
 
 @router.post("/projects/{project_id}/restore")
-def restore_project(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def restore_project(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     from app import projects
 
     return projects.restore(session, _project(session, project_id))
 
 
 @router.get("/projects/{project_id}/delete-summary")
-def project_delete_summary(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def project_delete_summary(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     from app import projects
 
     p = _project(session, project_id)
@@ -90,7 +90,7 @@ class DeleteProjectIn(BaseModel):
 
 
 @router.delete("/projects/{project_id}", status_code=204)
-def delete_project(project_id: uuid.UUID, body: DeleteProjectIn | None = None, session: Session = Depends(get_session)):
+def delete_project(project_id: uuid.UUID, body: DeleteProjectIn | None = None, session: Session = Depends(get_session, scope="function")):
     """Permanent: the project and everything it owns (database and files). The name must be typed to confirm."""
     from app import projects
 
@@ -106,7 +106,7 @@ def delete_project(project_id: uuid.UUID, body: DeleteProjectIn | None = None, s
 
 # ---- Brand Brain ----
 @router.put("/projects/{project_id}/brand", response_model=s.BrandProfileIn)
-def put_brand(project_id: uuid.UUID, body: s.BrandProfileIn, session: Session = Depends(get_session)):
+def put_brand(project_id: uuid.UUID, body: s.BrandProfileIn, session: Session = Depends(get_session, scope="function")):
     p = _project(session, project_id)
     for mid in (body.logo_media_id, body.logo_light_media_id):
         if mid and not get_library().belongs(mid, project_id):
@@ -121,7 +121,7 @@ def put_brand(project_id: uuid.UUID, body: s.BrandProfileIn, session: Session = 
 
 
 @router.put("/projects/{project_id}/audience", response_model=s.AudienceIn)
-def put_audience(project_id: uuid.UUID, body: s.AudienceIn, session: Session = Depends(get_session)):
+def put_audience(project_id: uuid.UUID, body: s.AudienceIn, session: Session = Depends(get_session, scope="function")):
     p = _project(session, project_id)
     if p.audience_profile is None:
         p.audience_profile = AudienceProfile(**body.model_dump())
@@ -133,7 +133,7 @@ def put_audience(project_id: uuid.UUID, body: s.AudienceIn, session: Session = D
 
 
 @router.post("/projects/{project_id}/products", response_model=s.ProductOut, status_code=201)
-def add_product(project_id: uuid.UUID, body: s.ProductIn, session: Session = Depends(get_session)):
+def add_product(project_id: uuid.UUID, body: s.ProductIn, session: Session = Depends(get_session, scope="function")):
     p = _project(session, project_id)
     prod = Product(**body.model_dump())
     p.products.append(prod)
@@ -142,12 +142,12 @@ def add_product(project_id: uuid.UUID, body: s.ProductIn, session: Session = Dep
 
 
 @router.get("/projects/{project_id}/products", response_model=list[s.ProductOut])
-def list_products(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def list_products(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     return _project(session, project_id).products
 
 
 @router.get("/projects/{project_id}/brand-brain")
-def brand_brain(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def brand_brain(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     p = _project(session, project_id)
     return {
         "brand": s.BrandProfileIn.model_validate(p.brand_profile, from_attributes=True) if p.brand_profile else None,
@@ -158,7 +158,7 @@ def brand_brain(project_id: uuid.UUID, session: Session = Depends(get_session)):
 
 
 @router.delete("/projects/{project_id}/products/{product_id}", status_code=204)
-def delete_product(project_id: uuid.UUID, product_id: uuid.UUID, session: Session = Depends(get_session)):
+def delete_product(project_id: uuid.UUID, product_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     prod = session.get(Product, product_id)
     if prod is None or prod.project_id != project_id:
         raise HTTPException(404, "product not found")
@@ -168,7 +168,7 @@ def delete_product(project_id: uuid.UUID, product_id: uuid.UUID, session: Sessio
 
 
 @router.delete("/projects/{project_id}/rules/{rule_id}", status_code=204)
-def delete_rule(project_id: uuid.UUID, rule_id: uuid.UUID, session: Session = Depends(get_session)):
+def delete_rule(project_id: uuid.UUID, rule_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     rule = session.get(BrandRule, rule_id)
     if rule is None or rule.project_id != project_id:
         raise HTTPException(404, "rule not found")
@@ -178,7 +178,7 @@ def delete_rule(project_id: uuid.UUID, rule_id: uuid.UUID, session: Session = De
 
 
 @router.post("/projects/{project_id}/rules", response_model=s.RuleOut, status_code=201)
-def add_rule(project_id: uuid.UUID, body: s.RuleIn, session: Session = Depends(get_session)):
+def add_rule(project_id: uuid.UUID, body: s.RuleIn, session: Session = Depends(get_session, scope="function")):
     p = _project(session, project_id)
     rule = BrandRule(**body.model_dump())
     p.rules.append(rule)
@@ -192,7 +192,7 @@ def get_llm() -> LLMProvider:
 
 
 @router.get("/projects/{project_id}/campaign-suggestion")
-def campaign_suggestion(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def campaign_suggestion(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     """Return a deterministic, unused campaign angle so the form never repeats old briefs."""
     _project(session, project_id)
     previous = list(session.scalars(select(Campaign).where(Campaign.project_id == project_id).order_by(Campaign.created_at)))
@@ -212,7 +212,7 @@ def create_campaign(
     project_id: uuid.UUID,
     body: CampaignRequest,
     request: Request,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_session, scope="function"),
     llm: LLMProvider = Depends(get_llm),
 ):
     _project(session, project_id)
@@ -232,7 +232,7 @@ def create_campaign(
 
 
 @router.get("/projects/{project_id}/campaign-jobs/{job_id}")
-def campaign_job_status(project_id: uuid.UUID, job_id: uuid.UUID, session: Session = Depends(get_session)):
+def campaign_job_status(project_id: uuid.UUID, job_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     job = session.get(CampaignJob, job_id)
     if job is None or job.project_id != project_id:
@@ -247,7 +247,7 @@ def campaign_job_status(project_id: uuid.UUID, job_id: uuid.UUID, session: Sessi
 
 
 @router.get("/projects/{project_id}/campaigns/{campaign_id}", response_model=s.CampaignApi)
-def get_campaign(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session)):
+def get_campaign(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     c = session.get(Campaign, campaign_id)
     if c is None or c.project_id != project_id:
         raise HTTPException(404, "campaign not found")
@@ -271,17 +271,17 @@ def _apply(session: Session, fn, item: ContentItem, *args):
 
 
 @router.post("/content-items/{item_id}/transition", response_model=s.ContentItemApi)
-def transition_item(item_id: uuid.UUID, to: ContentStatus, session: Session = Depends(get_session)):
+def transition_item(item_id: uuid.UUID, to: ContentStatus, session: Session = Depends(get_session, scope="function")):
     return _apply(session, lambda ss, it: content_service.move(ss, it, to), _item(session, item_id))
 
 
 @router.post("/content-items/{item_id}/submit", response_model=s.ContentItemApi)
-def submit_item(item_id: uuid.UUID, session: Session = Depends(get_session)):
+def submit_item(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     return _apply(session, content_service.submit_for_approval, _item(session, item_id))
 
 
 @router.post("/content-items/{item_id}/approve", response_model=s.ContentItemApi)
-def approve_item(item_id: uuid.UUID, force: bool = False, session: Session = Depends(get_session)):
+def approve_item(item_id: uuid.UUID, force: bool = False, session: Session = Depends(get_session, scope="function")):
     from app.content.quality import blocking
 
     item = _item(session, item_id)
@@ -292,18 +292,17 @@ def approve_item(item_id: uuid.UUID, force: bool = False, session: Session = Dep
     note = ("approved despite quality check: " + "; ".join(problems[:3]))[:290] if problems else ""
     item = _apply(session, lambda ss, it: content_service.approve(ss, it, note), item)
     if settings.auto_schedule_on_approval or autopilot_enabled(session, item.project_id):
-        schedule_item(session, item)
-        session.commit()
+        schedule_item_committed(session, item)
     return item
 
 
 @router.post("/content-items/{item_id}/reject", response_model=s.ContentItemApi)
-def reject_item(item_id: uuid.UUID, body: s.RejectIn, session: Session = Depends(get_session)):
+def reject_item(item_id: uuid.UUID, body: s.RejectIn, session: Session = Depends(get_session, scope="function")):
     return _apply(session, content_service.reject, _item(session, item_id), body.reason)
 
 
 @router.patch("/content-items/{item_id}", response_model=s.ContentItemApi)
-def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depends(get_session)):
+def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depends(get_session, scope="function")):
     item = _item(session, item_id)
     if item.status in (ContentStatus.APPROVED.value, ContentStatus.ARCHIVED.value):
         raise HTTPException(409, "approved or archived content cannot be edited")
@@ -345,7 +344,7 @@ def apply_edit(item: ContentItem, changes: dict) -> None:
 
 
 @router.get("/projects/{project_id}/campaigns/{campaign_id}/quality")
-def campaign_quality(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session)):
+def campaign_quality(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     c = session.get(Campaign, campaign_id)
     if c is None or c.project_id != project_id:
         raise HTTPException(404, "campaign not found")
@@ -354,14 +353,14 @@ def campaign_quality(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Ses
 
 
 @router.get("/content-items/{item_id}/history")
-def item_history(item_id: uuid.UUID, session: Session = Depends(get_session)):
+def item_history(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     _item(session, item_id)
     return [{"from": h.from_status, "to": h.to_status, "note": h.note, "at": h.at, "by": h.actor}
             for h in content_service.history(session, item_id)]
 
 
 @router.get("/projects/{project_id}/campaigns", response_model=list[s.CampaignSummary])
-def list_campaigns(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def list_campaigns(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     return session.scalars(
         select(Campaign).where(Campaign.project_id == project_id).order_by(Campaign.created_at.desc())
@@ -369,7 +368,7 @@ def list_campaigns(project_id: uuid.UUID, session: Session = Depends(get_session
 
 
 @router.post("/projects/{project_id}/campaigns/{campaign_id}/approve-all")
-def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session)):
+def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     from app.content.quality import blocking
 
     c = session.get(Campaign, campaign_id)
@@ -378,10 +377,11 @@ def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session 
     held = [it for it in c.items if blocking(it)]  # each of these needs its own, deliberate approval
     result = content_service.approve_all(session, [it for it in c.items if it not in held])
     result["skipped"] += [{"id": it.id, "status": it.status, "reason": "quality"} for it in held]
+    session.commit()  # the approvals stand on their own; scheduling below commits item by item
     if settings.auto_schedule_on_approval or autopilot_enabled(session, project_id):
         result["auto_scheduled"], result["schedule_skipped"] = 0, []
         for item_id in result["approved"]:
-            item_result = schedule_item(session, session.get(ContentItem, item_id))
+            item_result = schedule_item_committed(session, session.get(ContentItem, item_id))
             result["auto_scheduled"] += len(item_result["created"])
             result["schedule_skipped"].extend(item_result["skipped"])
     session.commit()
@@ -391,7 +391,7 @@ def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session 
 
 
 @router.get("/projects/{project_id}/calendar", response_model=list[s.CalendarItem])
-def calendar(project_id: uuid.UUID, start: date, end: date, session: Session = Depends(get_session)):
+def calendar(project_id: uuid.UUID, start: date, end: date, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     rows = session.execute(
         select(ContentItem, Campaign.name).join(Campaign, Campaign.id == ContentItem.campaign_id)
@@ -408,7 +408,7 @@ def calendar(project_id: uuid.UUID, start: date, end: date, session: Session = D
 
 
 @router.get("/projects/{project_id}/approvals", response_model=list[s.CalendarItem])
-def approvals(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def approvals(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     """Everything waiting for a decision in this project, from any campaign, soonest first."""
     _project(session, project_id)
     rows = session.execute(
@@ -441,7 +441,7 @@ def _has_live_publication(session: Session, item_id: uuid.UUID, platform: str) -
 
 
 @router.post("/content-items/{item_id}/variants", response_model=list[s.VariantApi], status_code=201)
-def add_variants(item_id: uuid.UUID, body: s.VariantsIn, session: Session = Depends(get_session),
+def add_variants(item_id: uuid.UUID, body: s.VariantsIn, session: Session = Depends(get_session, scope="function"),
                  llm: LLMProvider = Depends(get_llm)):
     item = _item(session, item_id)
     bad = [p for p in body.platforms if p not in PLATFORM_KEYS]
@@ -461,7 +461,7 @@ def add_variants(item_id: uuid.UUID, body: s.VariantsIn, session: Session = Depe
 
 
 @router.patch("/variants/{variant_id}", response_model=s.VariantApi)
-def patch_variant(variant_id: uuid.UUID, body: s.VariantPatch, session: Session = Depends(get_session)):
+def patch_variant(variant_id: uuid.UUID, body: s.VariantPatch, session: Session = Depends(get_session, scope="function")):
     v = _variant(session, variant_id)
     if _has_live_publication(session, v.content_item_id, v.platform):
         raise HTTPException(409, "this version is already scheduled or published; cancel its publication first")
@@ -471,7 +471,7 @@ def patch_variant(variant_id: uuid.UUID, body: s.VariantPatch, session: Session 
 
 
 @router.delete("/variants/{variant_id}", status_code=204)
-def delete_variant(variant_id: uuid.UUID, session: Session = Depends(get_session)):
+def delete_variant(variant_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     v = _variant(session, variant_id)
     if _has_live_publication(session, v.content_item_id, v.platform):
         raise HTTPException(409, "this version is already scheduled or published; cancel its publication first")

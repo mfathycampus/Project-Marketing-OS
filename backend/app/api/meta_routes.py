@@ -38,7 +38,7 @@ def meta_status():
 
 
 @router.get("/meta/connect")
-def meta_connect(project_id: uuid.UUID, comments: bool = False, session: Session = Depends(get_session)):
+def meta_connect(project_id: uuid.UUID, comments: bool = False, session: Session = Depends(get_session, scope="function")):
     if not _configured():
         raise HTTPException(400, "META_APP_ID / META_APP_SECRET are not set in .env")
     if session.get(Project, project_id) is None:
@@ -48,7 +48,7 @@ def meta_connect(project_id: uuid.UUID, comments: bool = False, session: Session
 
 @router.get("/meta/callback")
 def meta_callback(state: str, code: str | None = None, error: str | None = None,
-                  error_description: str | None = None, session: Session = Depends(get_session)):
+                  error_description: str | None = None, session: Session = Depends(get_session, scope="function")):
     try:
         project_id = meta.read_state(state)
     except meta.MetaError as exc:
@@ -85,7 +85,7 @@ def meta_callback(state: str, code: str | None = None, error: str | None = None,
 
 
 @router.get("/meta/pending/{pending_id}")
-def pending_pages(pending_id: uuid.UUID, session: Session = Depends(get_session)):
+def pending_pages(pending_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     pending = session.get(MetaPending, pending_id)
     if pending is None:
         raise HTTPException(404, "selection expired, connect again")
@@ -95,7 +95,7 @@ def pending_pages(pending_id: uuid.UUID, session: Session = Depends(get_session)
 
 
 @router.post("/meta/select")
-def select_page(body: SelectIn, session: Session = Depends(get_session)):
+def select_page(body: SelectIn, session: Session = Depends(get_session, scope="function")):
     pending = session.get(MetaPending, body.pending_id)
     if pending is None:
         raise HTTPException(404, "selection expired, connect again")
@@ -109,14 +109,14 @@ def select_page(body: SelectIn, session: Session = Depends(get_session)):
 
 
 @router.get("/projects/{project_id}/social-connections")
-def list_connections(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def list_connections(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     rows = session.scalars(select(SocialConnection).where(SocialConnection.project_id == project_id))
     return [{"id": c.id, "platform": c.platform, "account_name": c.account_name, "status": c.status,
              "last_error": c.last_error, "expires_at": c.expires_at} for c in rows]
 
 
 @router.delete("/projects/{project_id}/social-connections/{conn_id}", status_code=204)
-def disconnect(project_id: uuid.UUID, conn_id: uuid.UUID, session: Session = Depends(get_session)):
+def disconnect(project_id: uuid.UUID, conn_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     conn = session.get(SocialConnection, conn_id)
     if conn is None or conn.project_id != project_id:
         raise HTTPException(404, "connection not found")

@@ -170,7 +170,7 @@ def _schedule_approved(session: Session, project: Project) -> int:
     and the cause was fixed since) are scheduled again; a refusal is reported once per item."""
     from app.models import Publication
     from app.publishing.monitor import raise_alert
-    from app.publishing.service import schedule_item
+    from app.publishing.service import schedule_item_committed
 
     today = planner.project_today(project, utcnow())
     done = 0
@@ -181,8 +181,7 @@ def _schedule_approved(session: Session, project: Project) -> int:
         if session.scalar(select(Publication.id).where(Publication.content_item_id == item.id,
                                                        Publication.status != "cancelled").limit(1)):
             continue
-        result = schedule_item(session, item)
-        session.commit()
+        result = schedule_item_committed(session, item)
         done += len(result["created"])
         if result["skipped"] and not result["created"]:
             raise_alert(session, project.id, f"schedule-blocked:{item.id}", "high", "schedule_blocked",

@@ -18,7 +18,7 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 
 @router.get("/dashboard")
-def dashboard(session: Session = Depends(get_session)):
+def dashboard(session: Session = Depends(get_session, scope="function")):
     from app import comments, voice_studio
     from app.autopilot.service import is_enabled
 

@@ -36,7 +36,7 @@ def linkedin_status():
 
 
 @router.get("/linkedin/connect")
-def linkedin_connect(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def linkedin_connect(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     if not _configured():
         raise HTTPException(400, "LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET are not set in .env")
     if session.get(Project, project_id) is None:
@@ -46,7 +46,7 @@ def linkedin_connect(project_id: uuid.UUID, session: Session = Depends(get_sessi
 
 @router.get("/linkedin/callback")
 def linkedin_callback(state: str, code: str | None = None, error: str | None = None,
-                      error_description: str | None = None, session: Session = Depends(get_session)):
+                      error_description: str | None = None, session: Session = Depends(get_session, scope="function")):
     try:
         project_id = linkedin.read_state(state)
     except linkedin.LinkedInError as exc:
@@ -80,7 +80,7 @@ def linkedin_callback(state: str, code: str | None = None, error: str | None = N
 
 
 @router.get("/linkedin/pending/{pending_id}")
-def pending_orgs(pending_id: uuid.UUID, session: Session = Depends(get_session)):
+def pending_orgs(pending_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     pending = session.get(MetaPending, pending_id)
     if pending is None:
         raise HTTPException(404, "selection expired, connect again")
@@ -88,7 +88,7 @@ def pending_orgs(pending_id: uuid.UUID, session: Session = Depends(get_session))
 
 
 @router.post("/linkedin/select")
-def select_org(body: SelectIn, session: Session = Depends(get_session)):
+def select_org(body: SelectIn, session: Session = Depends(get_session, scope="function")):
     pending = session.get(MetaPending, body.pending_id)
     if pending is None:
         raise HTTPException(404, "selection expired, connect again")

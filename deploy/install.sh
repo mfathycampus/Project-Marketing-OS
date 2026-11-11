@@ -222,6 +222,16 @@ EOF
   cat <<EOF
 $DOMAIN {
 	encode gzip
+	# Upload ceilings at the door, before a byte reaches the app: media library 300 MiB (+ form overhead);
+	# the voice model checkpoint is the one large file (the app itself stops it at 3 GiB).
+	@voice_model path_regexp ^/api/v1/projects/[^/]+/voice/model\$
+	request_body @voice_model {
+		max_size 3200MB
+	}
+	@regular not path_regexp ^/api/v1/projects/[^/]+/voice/model\$
+	request_body @regular {
+		max_size 320MB
+	}
 	reverse_proxy 127.0.0.1:$PORT {
 		transport http {
 			read_timeout 10m
