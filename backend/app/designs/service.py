@@ -296,7 +296,19 @@ class DesignService:
                                             width=video.width, height=video.height, duration_ms=video.duration_ms))
             job.status = "completed"
             move(self.session, item, S.DESIGN_READY, "design ready")
+            resubmit = bool((item.design or {}).get("resubmit"))
+            if resubmit:  # withdrawn for a new render (e.g. redone in the owner's voice): straight back to approval
+                item.design = {k: v for k, v in item.design.items() if k != "resubmit"}
             self.session.commit()
+            if resubmit:
+                try:
+                    from app.content.service import submit_for_approval
+
+                    submit_for_approval(self.session, item)
+                    self.session.commit()
+                except Exception:  # noqa: BLE001 - it stays "design ready"; the card still offers "send for approval"
+                    self.session.rollback()
+                    log.exception("resubmit after render failed for %s", item.id)
             return asset
         except Exception as exc:
             self.session.rollback()
