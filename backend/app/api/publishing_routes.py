@@ -43,7 +43,19 @@ def _out(session: Session, p: Publication) -> dict:
         "external_url": p.external_url, "attempts": p.attempts, "last_error": p.last_error,
         "headline": item.headline, "caption": service.caption_for(item, p.platform), "cta": item.cta, "campaign_name": campaign.name, "media_type": item.media_type, "has_video": item.has_video,
         "checks": preflight.check(session, item, p.platform, p.scheduled_at) if p.status == "scheduled" else None,
+        "image": _image(item, p.platform),
     }
+
+
+def _image(item: ContentItem, platform: str) -> dict:
+    """The picture to post by hand: the layout drawn for this platform's feed (the same one automatic publishing
+    sends), not the base design. Falls back to the base design when the platform layout is missing."""
+    key = service.FEED_ASSET.get(platform, platform)
+    shaped = (item.design or {}).get("platform_assets", {}).get(key)
+    if not shaped:
+        return {"url": f"/api/v1/content-items/{item.id}/design/image", "width": None, "height": None}
+    return {"url": f"/api/v1/content-items/{item.id}/design/image?platform={key}",
+            "width": shaped.get("width"), "height": shaped.get("height")}
 
 
 @router.get("/content-items/{item_id}/preflight")

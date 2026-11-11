@@ -544,7 +544,9 @@ function PubCard({ p, reload }) {
         <button class="danger" disabled=${busy} onClick=${() => act(`/publications/${p.id}/cancel`)}>إلغاء آمن</button>`}
       ${p.status === "awaiting_manual" && html`<button onClick=${copy}>نسخ النص</button>
         ${p.media_type === "video" ? html`<a href=${`${API}/content-items/${p.content_item_id}/video`} download=${`reel-${p.id.slice(0, 8)}.mp4`}><button type="button">تنزيل الفيديو</button></a>`
-          : html`<a href=${`${API}/content-items/${p.content_item_id}/design/image`} download=${`post-${p.id.slice(0, 8)}.png`}><button type="button">تنزيل الصورة</button></a>`}
+          : html`<a href=${p.image ? p.image.url.replace("/api/v1", API) : `${API}/content-items/${p.content_item_id}/design/image`}
+              download=${`${p.platform}-${p.id.slice(0, 8)}${p.image?.width ? `-${p.image.width}x${p.image.height}` : ""}.png`}>
+              <button type="button">تنزيل الصورة${p.image?.width ? ` (${p.image.width}×${p.image.height})` : ""}</button></a>`}
         <input style="flex:1;min-width:140px" placeholder="رابط المنشور (اختياري)" value=${url} onInput=${(e) => setUrl(e.target.value)} />
         ${can("approve") && html`<button class="primary" disabled=${busy} onClick=${() => act(`/publications/${p.id}/mark-published`, { url: url || null })}>تم النشر</button>`}`}
       ${p.status === "needs_check" && html`<button onClick=${copy}>نسخ النص</button>`}
