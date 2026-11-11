@@ -12,6 +12,7 @@ import hmac
 import logging
 import re
 
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 
 from app import db, security
@@ -110,7 +111,9 @@ async def auth_middleware(request, call_next):
     if is_public(method, path):
         response = await call_next(request)
     else:
-        p, denied = _identify(request)
+        # database work (session lookup, audit row) runs in the thread pool: a SQLite write lock held by a worker
+        # must never freeze the event loop and with it every other request
+        p, denied = await run_in_threadpool(_identify, request)
         if denied is not None:
             response = denied
         else:
@@ -121,7 +124,7 @@ async def auth_middleware(request, call_next):
             elif not security.allowed(p.role, level):
                 response = _deny(403, f"هذا الإجراء ليس من صلاحيات دور «{security.ROLE_AR.get(p.role, p.role)}»")
                 if p.via != "open":
-                    _audit(request, 403, p)  # refused attempts are worth knowing about too
+                    await run_in_threadpool(_audit, request, 403, p)  # refused attempts are worth knowing about too
             else:
                 token = security.current.set(p)
                 try:
@@ -129,7 +132,7 @@ async def auth_middleware(request, call_next):
                 finally:
                     security.current.reset(token)
                 if method not in _SAFE and path.startswith("/api/v1/") and p.via != "open":
-                    _audit(request, response.status_code, p)
+                    await run_in_threadpool(_audit, request, response.status_code, p)
     for k, v in SECURITY_HEADERS.items():
         response.headers.setdefault(k, v)
     if request.headers.get("x-forwarded-proto") == "https":

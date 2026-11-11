@@ -64,7 +64,7 @@ def _rule_dict(r: CommentRule, session: Session) -> dict:
 
 
 @router.get("/projects/{project_id}/comments")
-def list_comments(project_id: uuid.UUID, show: str = "waiting", session: Session = Depends(get_session)):
+def list_comments(project_id: uuid.UUID, show: str = "waiting", session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     return {"comments": svc.listing(session, project_id, "all" if show == "all" else "waiting"),
             "waiting": svc.waiting_count(session, project_id), **svc.state(session, project_id),
@@ -72,7 +72,7 @@ def list_comments(project_id: uuid.UUID, show: str = "waiting", session: Session
 
 
 @router.post("/projects/{project_id}/comments/refresh")
-def refresh(project_id: uuid.UUID, session: Session = Depends(get_session), llm: LLMProvider = Depends(get_llm)):
+def refresh(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function"), llm: LLMProvider = Depends(get_llm)):
     """Read new comments now (instead of waiting for the worker) and draft answers for them."""
     _project(session, project_id)
     res = svc.sync(session, project_id)
@@ -85,7 +85,7 @@ def refresh(project_id: uuid.UUID, session: Session = Depends(get_session), llm:
 
 
 @router.post("/comments/{comment_id}/reply")
-def reply(comment_id: uuid.UUID, body: ReplyIn, session: Session = Depends(get_session)):
+def reply(comment_id: uuid.UUID, body: ReplyIn, session: Session = Depends(get_session, scope="function")):
     c = _comment(session, comment_id)
     try:
         svc.send_reply(session, c, body.text, by=actor_name() or "manual")
@@ -95,7 +95,7 @@ def reply(comment_id: uuid.UUID, body: ReplyIn, session: Session = Depends(get_s
 
 
 @router.post("/comments/{comment_id}/ignore")
-def ignore(comment_id: uuid.UUID, session: Session = Depends(get_session)):
+def ignore(comment_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     c = _comment(session, comment_id)
     if c.status != "sent":
         c.status = "ignored"
@@ -104,7 +104,7 @@ def ignore(comment_id: uuid.UUID, session: Session = Depends(get_session)):
 
 
 @router.post("/comments/{comment_id}/reopen")
-def reopen(comment_id: uuid.UUID, session: Session = Depends(get_session)):
+def reopen(comment_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     c = _comment(session, comment_id)
     if c.status == "ignored":
         c.status = "draft" if c.reply_text else "new"
@@ -113,7 +113,7 @@ def reopen(comment_id: uuid.UUID, session: Session = Depends(get_session)):
 
 
 @router.post("/projects/{project_id}/comment-rules", status_code=201)
-def add_rule(project_id: uuid.UUID, body: RuleIn, session: Session = Depends(get_session)):
+def add_rule(project_id: uuid.UUID, body: RuleIn, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     r = CommentRule(project_id=project_id, **body.model_dump())
     session.add(r)
@@ -122,7 +122,7 @@ def add_rule(project_id: uuid.UUID, body: RuleIn, session: Session = Depends(get
 
 
 @router.patch("/comment-rules/{rule_id}")
-def edit_rule(rule_id: uuid.UUID, body: RulePatch, session: Session = Depends(get_session)):
+def edit_rule(rule_id: uuid.UUID, body: RulePatch, session: Session = Depends(get_session, scope="function")):
     r = _rule(session, rule_id)
     for k, v in body.model_dump(exclude_unset=True).items():
         if v is not None or k == "content_item_id":
@@ -132,6 +132,6 @@ def edit_rule(rule_id: uuid.UUID, body: RulePatch, session: Session = Depends(ge
 
 
 @router.delete("/comment-rules/{rule_id}", status_code=204)
-def delete_rule(rule_id: uuid.UUID, session: Session = Depends(get_session)):
+def delete_rule(rule_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     session.delete(_rule(session, rule_id))
     session.commit()

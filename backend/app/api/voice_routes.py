@@ -36,7 +36,7 @@ async def _read(file: UploadFile) -> bytes:
 
 
 @router.get("/projects/{project_id}/voice")
-def studio(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def studio(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     mode = vs.voice_mode(session, project_id)
     return {"mode": mode, "queue": vs.queue(session, project_id) if mode in ("mine", "clone") else [],
@@ -57,7 +57,7 @@ def _clone_info(session: Session, project_id) -> dict:
 
 @router.post("/content-items/{item_id}/voice-takes/{index}")
 async def record_line(item_id: uuid.UUID, index: int, file: UploadFile = File(...),
-                      session: Session = Depends(get_session)):
+                      session: Session = Depends(get_session, scope="function")):
     item = _item(session, item_id)
     if item.status not in vs.WAITING + ("design_pending", "design_ready"):
         raise HTTPException(409, "المنشور ده عند الاعتماد أو اتعتمد: ارفضه الأول لو عايز تسجّل صوته من جديد")
@@ -71,7 +71,7 @@ async def record_line(item_id: uuid.UUID, index: int, file: UploadFile = File(..
 
 
 @router.get("/content-items/{item_id}/voice-takes/{index}")
-def play_line(item_id: uuid.UUID, index: int, session: Session = Depends(get_session)):
+def play_line(item_id: uuid.UUID, index: int, session: Session = Depends(get_session, scope="function")):
     item = _item(session, item_id)
     paths = vs.take_paths(item)
     if not 0 <= index < len(paths) or not paths[index]:
@@ -80,13 +80,13 @@ def play_line(item_id: uuid.UUID, index: int, session: Session = Depends(get_ses
 
 
 @router.delete("/content-items/{item_id}/voice-takes/{index}", status_code=204)
-def delete_line(item_id: uuid.UUID, index: int, session: Session = Depends(get_session)):
+def delete_line(item_id: uuid.UUID, index: int, session: Session = Depends(get_session, scope="function")):
     vs.delete_take(session, _item(session, item_id), index)
 
 
 @router.post("/projects/{project_id}/voice/notes")
 async def answer(project_id: uuid.UUID, question_key: str = Form(...), file: UploadFile = File(...),
-                 session: Session = Depends(get_session)):
+                 session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     try:
         note = vs.save_answer(session, project_id, question_key, await _read(file))
@@ -100,7 +100,7 @@ class NoteText(BaseModel):
 
 
 @router.patch("/projects/{project_id}/voice/notes/{note_id}")
-def edit_note(project_id: uuid.UUID, note_id: uuid.UUID, body: NoteText, session: Session = Depends(get_session)):
+def edit_note(project_id: uuid.UUID, note_id: uuid.UUID, body: NoteText, session: Session = Depends(get_session, scope="function")):
     try:
         n = vs.get_note(session, project_id, note_id)
     except LookupError:
@@ -111,7 +111,7 @@ def edit_note(project_id: uuid.UUID, note_id: uuid.UUID, body: NoteText, session
 
 
 @router.get("/projects/{project_id}/voice/notes/{note_id}/audio")
-def note_audio(project_id: uuid.UUID, note_id: uuid.UUID, session: Session = Depends(get_session)):
+def note_audio(project_id: uuid.UUID, note_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     try:
         n = vs.get_note(session, project_id, note_id)
     except LookupError:
@@ -120,7 +120,7 @@ def note_audio(project_id: uuid.UUID, note_id: uuid.UUID, session: Session = Dep
 
 
 @router.delete("/projects/{project_id}/voice/notes/{note_id}", status_code=204)
-def delete_note(project_id: uuid.UUID, note_id: uuid.UUID, session: Session = Depends(get_session)):
+def delete_note(project_id: uuid.UUID, note_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     try:
         n = vs.get_note(session, project_id, note_id)
     except LookupError:
@@ -135,14 +135,14 @@ def delete_note(project_id: uuid.UUID, note_id: uuid.UUID, session: Session = De
 
 # ---------------------------------------------------------------- training and the generated voice
 @router.get("/projects/{project_id}/voice/training")
-def training(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def training(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     return vs.training_status(session, project_id)
 
 
 @router.post("/projects/{project_id}/voice/training/{index}")
 async def record_training(project_id: uuid.UUID, index: int, file: UploadFile = File(...),
-                          session: Session = Depends(get_session)):
+                          session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     try:
         n = vs.save_training(session, project_id, index, await _read(file))
@@ -152,7 +152,7 @@ async def record_training(project_id: uuid.UUID, index: int, file: UploadFile = 
 
 
 @router.get("/projects/{project_id}/voice/training/{index}/audio")
-def training_audio(project_id: uuid.UUID, index: int, session: Session = Depends(get_session)):
+def training_audio(project_id: uuid.UUID, index: int, session: Session = Depends(get_session, scope="function")):
     sentences = vs.training_sentences(session, project_id)
     key = sentences[index][0] if 0 <= index < len(sentences) else ""
     n = session.query(vs.VoiceNote).filter(vs.VoiceNote.project_id == project_id,
@@ -163,7 +163,7 @@ def training_audio(project_id: uuid.UUID, index: int, session: Session = Depends
 
 
 @router.get("/projects/{project_id}/voice/dataset.zip")
-def dataset(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def dataset(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     try:
         data = vs.dataset_zip(session, project_id)
@@ -174,7 +174,7 @@ def dataset(project_id: uuid.UUID, session: Session = Depends(get_session)):
 
 
 @router.post("/projects/{project_id}/voice/model")
-async def upload_model(project_id: uuid.UUID, file: UploadFile = File(...), session: Session = Depends(get_session)):
+async def upload_model(project_id: uuid.UUID, file: UploadFile = File(...), session: Session = Depends(get_session, scope="function")):
     """The weights trained on his voice (tools/train_my_voice.ipynb -> model_mine.pt), streamed to disk."""
     _project(session, project_id)
     dest = LocalStorage()._path(f"voice/{project_id}/model_mine.pt")
@@ -199,7 +199,7 @@ async def upload_model(project_id: uuid.UUID, file: UploadFile = File(...), sess
 
 
 @router.delete("/projects/{project_id}/voice/model", status_code=204)
-def delete_model(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def delete_model(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     LocalStorage()._path(f"voice/{project_id}/model_mine.pt").unlink(missing_ok=True)
 
@@ -210,7 +210,7 @@ class CloneSettingsIn(BaseModel):
 
 
 @router.put("/projects/{project_id}/voice/clone-settings")
-def put_clone_settings(project_id: uuid.UUID, body: CloneSettingsIn, session: Session = Depends(get_session)):
+def put_clone_settings(project_id: uuid.UUID, body: CloneSettingsIn, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
     data = {k: v for k, v in body.model_dump().items() if v is not None}
     if "pronunciations" in data:
@@ -224,7 +224,7 @@ class TryIn(BaseModel):
 
 
 @router.post("/projects/{project_id}/voice/try")
-def try_voice(project_id: uuid.UUID, body: TryIn, session: Session = Depends(get_session)):
+def try_voice(project_id: uuid.UUID, body: TryIn, session: Session = Depends(get_session, scope="function")):
     """Say one sentence in his generated voice, to hear it before switching the videos to it (~1 minute on CPU)."""
     from app.video import clone
 

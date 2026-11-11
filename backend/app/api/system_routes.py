@@ -81,7 +81,7 @@ def _disk() -> dict:
 
 
 @router.get("/system/status")
-def system_status(session: Session = Depends(get_session)):
+def system_status(session: Session = Depends(get_session, scope="function")):
     now = datetime.now(timezone.utc)
     workers = heartbeat.snapshot_db() if settings.workers_external else heartbeat.snapshot()
     day_ago = now - timedelta(hours=24)
@@ -123,7 +123,7 @@ def system_status(session: Session = Depends(get_session)):
 
 
 @router.get("/system/errors/{error_id}")
-def error_detail(error_id: uuid.UUID, session: Session = Depends(get_session)):
+def error_detail(error_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     e = session.get(ErrorEvent, error_id)
     if e is None:
         raise HTTPException(404, "not found")
@@ -132,7 +132,7 @@ def error_detail(error_id: uuid.UUID, session: Session = Depends(get_session)):
 
 
 @router.delete("/system/errors", status_code=204)
-def clear_errors(session: Session = Depends(get_session)):
+def clear_errors(session: Session = Depends(get_session, scope="function")):
     """After fixing: start counting from zero."""
     session.query(ErrorEvent).delete()
     session.commit()
@@ -143,7 +143,7 @@ class BudgetIn(BaseModel):
 
 
 @router.put("/system/projects/{project_id}/ai-budget")
-def set_budget(project_id: uuid.UUID, body: BudgetIn, session: Session = Depends(get_session)):
+def set_budget(project_id: uuid.UUID, body: BudgetIn, session: Session = Depends(get_session, scope="function")):
     p = session.get(Project, project_id)
     if p is None:
         raise HTTPException(404, "project not found")

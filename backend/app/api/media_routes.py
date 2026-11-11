@@ -31,14 +31,14 @@ def _project_id(session: Session, project_id: uuid.UUID | None) -> str | None:
 
 @router.get("")
 def list_media(project_id: uuid.UUID | None = None, unassigned: bool = False,
-               lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session)):
+               lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session, scope="function")):
     """One project's media (?project_id=...), the unassigned items (?unassigned=true), or everything."""
     return lib.list(project_id=_project_id(session, project_id), unassigned=unassigned)
 
 
 @router.post("", status_code=201)
 async def upload(file: UploadFile = File(...), description: str = Form(""), project_id: uuid.UUID | None = Form(None),
-                 lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session)):
+                 lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session, scope="function")):
     pid = _project_id(session, project_id)
     try:
         return lib.add(file.filename or "", await file.read(), description, project_id=pid)
@@ -47,7 +47,7 @@ async def upload(file: UploadFile = File(...), description: str = Form(""), proj
 
 
 @router.patch("/{mid}")
-def update(mid: str, body: MediaPatch, lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session)):
+def update(mid: str, body: MediaPatch, lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session, scope="function")):
     extra = {"project_id": _project_id(session, body.project_id)} if body.move_project else {}
     try:
         return lib.update(mid, body.description, body.focus, body.clear_focus, **extra)
