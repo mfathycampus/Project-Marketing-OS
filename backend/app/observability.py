@@ -9,6 +9,7 @@
 import contextvars
 import hashlib
 import logging
+import re
 import traceback
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,15 @@ from datetime import datetime, timedelta, timezone
 request_id: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="")
 NOTIFY_EVERY = timedelta(hours=1)
 _guard = contextvars.ContextVar("recording_error", default=False)
+
+
+_ID = re.compile(r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}")
+
+
+def route_of(path: str) -> str:
+    """/api/v1/content-items/<uuid>/design/image -> /api/v1/content-items/{id}/design/image: the same failure on
+    twenty posts is one error (one notice), not twenty."""
+    return _ID.sub("{id}", path)
 
 
 def fingerprint(source: str, exc: BaseException | None, message: str) -> str:
@@ -128,7 +138,10 @@ async def request_id_middleware(request, call_next):
     try:
         response = await call_next(request)
     except Exception as exc:  # unhandled: record it and answer in Arabic with the id to quote
-        record(f"web {request.method} {request.url.path}"[:120], f"{type(exc).__name__}: {exc}", exc)
+        from starlette.concurrency import run_in_threadpool  # a DB write and a Telegram call: off the event loop
+
+        await run_in_threadpool(record, f"web {request.method} {route_of(request.url.path)}"[:120],
+                                f"{type(exc).__name__}: {exc}", exc)
         from starlette.responses import JSONResponse
         response = JSONResponse({"detail": f"حدث خطأ غير متوقع في الخادم (الرمز {rid}). سُجّل الخطأ وأُبلغ المدير."},
                                 status_code=500)

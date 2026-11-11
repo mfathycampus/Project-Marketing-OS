@@ -106,12 +106,12 @@ def set_metrics(vid: str, body: MetricsIn, studio: st.Studio = Depends(st.get_st
 
 
 @router.get("/lessons")
-def get_lessons(session: Session = Depends(get_session)):
+def get_lessons(session: Session = Depends(get_session, scope="function")):
     return {"lessons": lessons.out(lessons.latest(session, None))}
 
 
 @router.post("/lessons")
-def make_lessons(llm: LLMProvider = Depends(get_llm), session: Session = Depends(get_session),
+def make_lessons(llm: LLMProvider = Depends(get_llm), session: Session = Depends(get_session, scope="function"),
                  studio: st.Studio = Depends(st.get_studio)):
     try:
         return studio.lessons(llm, session)

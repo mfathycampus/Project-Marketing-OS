@@ -79,12 +79,12 @@ def _state(session: Session, project: Project) -> dict:
 
 
 @router.get("/projects/{project_id}/autopilot")
-def get_autopilot(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def get_autopilot(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     return _state(session, _project(session, project_id))
 
 
 @router.put("/projects/{project_id}/autopilot")
-def put_autopilot(project_id: uuid.UUID, body: AutopilotIn, session: Session = Depends(get_session)):
+def put_autopilot(project_id: uuid.UUID, body: AutopilotIn, session: Session = Depends(get_session, scope="function")):
     project = _project(session, project_id)
     cfg = planner.get_settings(session, project_id)
     for k, v in body.model_dump().items():
@@ -96,7 +96,7 @@ def put_autopilot(project_id: uuid.UUID, body: AutopilotIn, session: Session = D
 
 
 @router.post("/projects/{project_id}/autopilot/run")
-def run_autopilot(project_id: uuid.UUID, session: Session = Depends(get_session), llm: LLMProvider = Depends(get_llm)):
+def run_autopilot(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function"), llm: LLMProvider = Depends(get_llm)):
     """Run one check now (otherwise it runs every few minutes). Generation itself is queued."""
     project = _project(session, project_id)
     if not planner.get_settings(session, project_id).enabled:
@@ -106,7 +106,7 @@ def run_autopilot(project_id: uuid.UUID, session: Session = Depends(get_session)
 
 
 @router.get("/projects/{project_id}/autopilot/preview")
-def preview_plan(project_id: uuid.UUID, session: Session = Depends(get_session)):
+def preview_plan(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     """What the next generated campaign would be, without generating it."""
     project = _project(session, project_id)
     cfg = planner.get_settings(session, project_id)
