@@ -147,3 +147,20 @@ def test_cancel_and_reschedule(client, approved):
     assert client.post(f"/api/v1/publications/{pub['id']}/cancel").json()["status"] == "cancelled"
     # after cancelling, the item can be scheduled again
     assert client.post(f"/api/v1/content-items/{iid}/schedule", json={"scheduled_at": "2030-01-03T10:00:00+00:00"}).status_code == 201
+
+
+def test_hand_posting_downloads_the_platform_layout_not_the_base_design():
+    """LinkedIn by hand gets the 1200x1200 layout drawn for it (the one automatic publishing sends);
+    Instagram/Facebook the 4:5 feed one; without a platform layout, the base design."""
+    import uuid as _uuid
+
+    from app.api.publishing_routes import _image
+    from app.models import ContentItem
+
+    item = ContentItem(id=_uuid.uuid4(), design={"platform_assets": {
+        "linkedin": {"storage_key": "k1", "width": 1200, "height": 1200},
+        "instagram_feed": {"storage_key": "k2", "width": 1080, "height": 1350}}})
+    li = _image(item, "linkedin")
+    assert li["url"].endswith("/design/image?platform=linkedin") and (li["width"], li["height"]) == (1200, 1200)
+    assert _image(item, "facebook")["url"].endswith("?platform=instagram_feed")
+    assert _image(item, "x") == {"url": f"/api/v1/content-items/{item.id}/design/image", "width": None, "height": None}
