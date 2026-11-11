@@ -19,7 +19,7 @@ from app.models import (AudienceProfile, BrandProfile, BrandRule, Campaign, Cont
 from app.autopilot.service import is_enabled as autopilot_enabled
 from app.config import settings
 from app.media.library import get_library
-from app.publishing.service import schedule_item
+from app.publishing.service import schedule_item_committed
 
 router = APIRouter()
 
@@ -292,8 +292,7 @@ def approve_item(item_id: uuid.UUID, force: bool = False, session: Session = Dep
     note = ("approved despite quality check: " + "; ".join(problems[:3]))[:290] if problems else ""
     item = _apply(session, lambda ss, it: content_service.approve(ss, it, note), item)
     if settings.auto_schedule_on_approval or autopilot_enabled(session, item.project_id):
-        schedule_item(session, item)
-        session.commit()
+        schedule_item_committed(session, item)
     return item
 
 
@@ -378,10 +377,11 @@ def approve_all(project_id: uuid.UUID, campaign_id: uuid.UUID, session: Session 
     held = [it for it in c.items if blocking(it)]  # each of these needs its own, deliberate approval
     result = content_service.approve_all(session, [it for it in c.items if it not in held])
     result["skipped"] += [{"id": it.id, "status": it.status, "reason": "quality"} for it in held]
+    session.commit()  # the approvals stand on their own; scheduling below commits item by item
     if settings.auto_schedule_on_approval or autopilot_enabled(session, project_id):
         result["auto_scheduled"], result["schedule_skipped"] = 0, []
         for item_id in result["approved"]:
-            item_result = schedule_item(session, session.get(ContentItem, item_id))
+            item_result = schedule_item_committed(session, session.get(ContentItem, item_id))
             result["auto_scheduled"] += len(item_result["created"])
             result["schedule_skipped"].extend(item_result["skipped"])
     session.commit()

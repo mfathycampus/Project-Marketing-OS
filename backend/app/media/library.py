@@ -11,6 +11,7 @@ Claude or picked automatically until the user assigns them in the media page.
 import io
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -25,6 +26,7 @@ IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".ogg"}
 MAX_BYTES = 300 * 1024 * 1024
+CHUNK = 1024 * 1024  # uploads are copied 1 MiB at a time, never held whole in memory
 
 
 class MediaError(ValueError):
@@ -102,22 +104,30 @@ class MediaLibrary:
 
     # ---------- write ----------
     def add(self, filename: str, data: bytes, description: str = "", project_id: str | None = None) -> dict:
+        return self.add_stream(filename, io.BytesIO(data), description, project_id)
+
+    def add_stream(self, filename: str, fileobj, description: str = "", project_id: str | None = None) -> dict:
+        """Copy an upload to disk chunk by chunk, stopping as soon as it passes MAX_BYTES."""
         ext = Path(filename or "").suffix.lower()
         if ext not in IMAGE_EXT | VIDEO_EXT | AUDIO_EXT:
             raise MediaError("نوع الملف غير مدعوم: ارفع صورة (PNG/JPG/WEBP) أو فيديو (MP4/MOV/WEBM) أو موسيقى (MP3/M4A/WAV)")
-        if not data:
-            raise MediaError("الملف فارغ")
-        if len(data) > MAX_BYTES:
-            raise MediaError("الملف أكبر من 300 ميجابايت")
         mid = uuid.uuid4().hex
         d = self._dir(mid)
         d.mkdir(parents=True, exist_ok=True)
         kind = "image" if ext in IMAGE_EXT else ("audio" if ext in AUDIO_EXT else "video")
         src = d / f"source{ext}"
-        src.write_bytes(data)
         try:
+            size = 0
+            with src.open("wb") as out:
+                while chunk := fileobj.read(CHUNK):
+                    size += len(chunk)
+                    if size > MAX_BYTES:
+                        raise MediaError("الملف أكبر من 300 ميجابايت")
+                    out.write(chunk)
+            if size == 0:
+                raise MediaError("الملف فارغ")
             if kind == "image":
-                with Image.open(io.BytesIO(data)) as im:
+                with Image.open(src) as im:
                     im = im.convert("RGB")
                     width, height = im.size
                     im.thumbnail((540, 1200))
@@ -127,10 +137,11 @@ class MediaLibrary:
                 width, height, duration_ms = 0, 0, _probe_audio(src)
             else:
                 width, height, duration_ms = _probe_video(src, d / "poster.jpg")
-        except Exception as exc:  # noqa: BLE001 - unreadable upload
-            for p in d.iterdir():
-                p.unlink()
-            d.rmdir()
+        except MediaError:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        except Exception as exc:  # noqa: BLE001 - unreadable upload (the content, not the extension, decides)
+            shutil.rmtree(d, ignore_errors=True)
             raise MediaError(f"تعذّر قراءة الملف: {exc}") from exc
         meta = {"id": mid, "kind": kind, "file": src.name, "filename": Path(filename).name[:200],
                 "description": description.strip()[:300], "width": width, "height": height,

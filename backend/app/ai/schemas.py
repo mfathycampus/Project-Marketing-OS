@@ -92,13 +92,15 @@ VIDEO_SCENES_MAX = 6
 
 
 class CampaignRequest(BaseModel):
-    objective: str = Field(examples=["increase_orders"])
+    objective: str = Field(examples=["increase_orders"], min_length=1, max_length=60)
     duration_days: int = Field(default=7, ge=1, le=60)
     post_count: int = Field(default=5, ge=1, le=30)
     platforms: list[Platform] = Field(min_length=1)
-    tone: str | None = None
+    tone: str | None = Field(default=None, max_length=200)
     start_date: date | None = None  # defaults to today
-    brief: str = ""  # free-text from the user, e.g. "weekend offer targeting families in Riyadh"
+    # free text from the user, e.g. "weekend offer targeting families in Riyadh". The ceiling leaves room for
+    # the autopilot's brief (angle + guidance + top/weak/recent headlines) but stops pasted documents.
+    brief: str = Field(default="", max_length=6000)
     video_count: int = Field(default=0, ge=0, le=30, description="How many of the posts should be short videos")
 
 

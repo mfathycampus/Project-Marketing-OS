@@ -164,3 +164,17 @@ def test_hand_posting_downloads_the_platform_layout_not_the_base_design():
     assert li["url"].endswith("/design/image?platform=linkedin") and (li["width"], li["height"]) == (1200, 1200)
     assert _image(item, "facebook")["url"].endswith("?platform=instagram_feed")
     assert _image(item, "x") == {"url": f"/api/v1/content-items/{item.id}/design/image", "width": None, "height": None}
+
+
+def test_publication_list_filters_by_period_and_loads_in_bulk(client, approved, engine):
+    from sqlalchemy import event
+
+    pid, body = approved
+    client.post(f"/api/v1/projects/{pid}/campaigns/{body['id']}/schedule-all", json={"time": "19:00"})
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda *a: statements.append(a[2]))
+    everything = client.get(f"/api/v1/projects/{pid}/publications").json()
+    item_selects = [s for s in statements if s.lstrip().upper().startswith("SELECT") and "FROM content_items" in s]
+    assert len(everything) == 2 and len(item_selects) == 1  # one bulk load, not one query per publication
+    assert client.get(f"/api/v1/projects/{pid}/publications?since=2031-01-01T00:00:00Z").json() == []
+    assert len(client.get(f"/api/v1/projects/{pid}/publications?until=2031-01-01T00:00:00Z&limit=1").json()) == 1

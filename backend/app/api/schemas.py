@@ -2,7 +2,9 @@ from typing import Literal
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ORM(BaseModel):
@@ -54,14 +56,30 @@ class RuleOut(RuleIn, ORM):
     id: uuid.UUID
 
 
+def _valid_timezone(v: str | None) -> str | None:
+    """An unknown zone used to be stored and then break scheduling and the autopilot for that project."""
+    if v is None:
+        return v
+    v = v.strip()
+    try:
+        ZoneInfo(v)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"منطقة زمنية غير معروفة: {v} (مثال صحيح: Asia/Riyadh)") from exc
+    return v
+
+
 class ProjectIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    timezone: str = "Asia/Riyadh"
+    timezone: str = Field(default="Asia/Riyadh", max_length=64)
+
+    _tz = field_validator("timezone")(_valid_timezone)
 
 
 class ProjectPatch(BaseModel):
-    name: str | None = None
-    timezone: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    timezone: str | None = Field(default=None, max_length=64)
+
+    _tz = field_validator("timezone")(_valid_timezone)
 
 
 class ProjectOut(ORM):
@@ -125,7 +143,7 @@ class CampaignSummary(ORM):
 
 class ContentPatch(BaseModel):
     headline: str | None = Field(default=None, max_length=60)
-    caption: str | None = None
+    caption: str | None = Field(default=None, max_length=5000)  # the longest platform limit (Facebook)
     cta: str | None = Field(default=None, max_length=100)
     planned_date: date | None = None
     media_type: Literal["image", "video"] | None = None
@@ -136,7 +154,7 @@ class ContentPatch(BaseModel):
     video_stats: list[str] | None = Field(default=None, max_length=6)  # "value|label" per scene ('' = none)
     video_compare: list[str] | None = Field(default=None, max_length=6)  # "before|after" per scene ('' = none)
     look: Literal["paper", "cream", "tint", "sun", "frame", "classic"] | None = None  # the post's visual look
-    fields: dict[str, str] | None = None  # words on the design: description, price, label, before/after, steps
+    fields: dict[str, str] | None = Field(default=None, max_length=20)  # words on the design: description, price, label, before/after, steps
     template_key: Literal["offer_square", "quote_square", "announcement_story", "problem_solution_square",
                           "steps_square"] | None = None
 

@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useState, useEffect, useRef } from "preact/hooks";
 import { html, API, STATUS, PSTATUS, PLATFORMS, OBJECTIVES, TEMPLATE_LABELS, toastSetter, currentUser, can, api,
-  upload, postBlob, DesignEngine, useFetch, mediaPath, useHash, LOC, fmtTime, iso, addDays, arDate, Badge, Busy, MediaPicker,
+  upload, postBlob, DesignEngine, useFetch, LoadErrors, mediaPath, useHash, LOC, fmtTime, iso, addDays, arDate, Badge, Busy, MediaPicker,
   LogoPicker, session } from "./lib.js";
 import { Studio } from "./pages/studio.js";
 import { MediaLibraryPage } from "./pages/media.js";
@@ -116,21 +116,48 @@ function Campaigns({ pid }) {
   const set = (k, v) => setF((o) => ({ ...o, [k]: v }));
   const togglePlat = (p) => set("platforms", f.platforms.includes(p) ? f.platforms.filter((x) => x !== p) : [...f.platforms, p]);
   const suggest = async () => { setSuggesting(true); try { const s = await api(`/projects/${pid}/campaign-suggestion`); setF((old) => ({ ...old, tone: s.tone, brief: s.brief })); toastSetter(`تم اقتراح زاوية جديدة: ${s.angle}`, true); } catch {} finally { setSuggesting(false); } };
+  /* A campaign job keeps running on the server even if the browser stops waiting, so the page never calls it a
+     failure on its own clock: it follows the job, survives a reload (job id kept per project), and after a long
+     wait says "still running" instead of inviting a second, paid, submission. */
+  const pendingKey = `mos.pendingCampaign.${pid}`;
+  const remember = (id) => { try { id ? localStorage.setItem(pendingKey, id) : localStorage.removeItem(pendingKey); } catch {} };
+  const [waitNote, setWaitNote] = useState("");
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);  // leaving the page stops waiting; the id stays for later
+  const follow = async (jobId, resumed = false) => {
+    setBusy(true);
+    const started = Date.now();
+    try {
+      while (mounted.current && Date.now() - started < 15 * 60 * 1000) {
+        let state = null;
+        try { state = await api(`/projects/${pid}/campaign-jobs/${jobId}`); } catch (err) {
+          if (/not found|غير موجود/i.test(err.message || "")) { remember(null); return; }  // stale id from an old session
+        }
+        if (!mounted.current) return;
+        if (state && state.status === "completed" && state.campaign_id) {
+          remember(null);
+          if (resumed) toastSetter("اكتملت الحملة التي كانت قيد الإنشاء، وهي الآن في «الحملات السابقة».", true);
+          else location.hash = `#/p/${pid}/c/${state.campaign_id}`;
+          return;
+        }
+        if (state && state.status === "failed") { remember(null); toastSetter(state.error || "تعذر إنشاء الحملة", false); return; }
+        if (Date.now() - started > 90 * 1000) setWaitNote("ما زالت الحملة قيد الإنشاء على الخادم. يمكنك مغادرة الصفحة؛ ستظهر في «الحملات السابقة» عند اكتمالها.");
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      if (mounted.current) toastSetter("ما زالت الحملة قيد الإنشاء؛ ستظهر في «الحملات السابقة» عند اكتمالها. لا داعي لإعادة الإرسال.", true);
+    } finally { if (mounted.current) { setBusy(false); setWaitNote(""); reload(); } }
+  };
+  useEffect(() => { let id = null; try { id = localStorage.getItem(pendingKey); } catch {} if (id) follow(id, true); }, [pid]);
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
+    let job;
     try {
       const body = { ...f, duration_days: +f.duration_days, post_count: +f.post_count, video_count: Math.min(+f.video_count || 0, +f.post_count), tone: f.tone || null };
-      const key = crypto.randomUUID();
-      const job = await api(`/projects/${pid}/campaigns`, { method: "POST", headers: { "X-Async": "true", "Idempotency-Key": key }, body });
-      let state = job;
-      for (let i = 0; i < 180 && state.status !== "completed" && state.status !== "failed"; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        state = await api(`/projects/${pid}/campaign-jobs/${job.job_id}`);
-      }
-      if (state.status !== "completed" || !state.campaign_id) throw new Error(state.error || "انتهت مهلة إنشاء الحملة");
-      location.hash = `#/p/${pid}/c/${state.campaign_id}`;
-    } catch (err) { toastSetter(err.message || "تعذر إنشاء الحملة", false); } finally { setBusy(false); }
+      job = await api(`/projects/${pid}/campaigns`, { method: "POST", headers: { "X-Async": "true", "Idempotency-Key": crypto.randomUUID() }, body });
+    } catch (err) { toastSetter(err.message || "تعذر إنشاء الحملة", false); setBusy(false); return; }
+    remember(job.job_id);
+    await follow(job.job_id);
   };
   return html`<form class="card" onSubmit=${submit}>
       <h2>إنشاء حملة</h2>
@@ -149,6 +176,7 @@ function Campaigns({ pid }) {
       <p class="muted" style="max-height:none">يقرأ الاقتراح الحملات السابقة لهذا المشروع ويختار زاوية ونبرة لم تُستخدم سابقًا قدر الإمكان.</p>
       <button type="button" disabled=${busy || suggesting} onClick=${suggest}>${suggesting ? "جارٍ البحث عن زاوية غير مكررة..." : "✨ املأ الوصف والنبرة باقتراح جديد"}</button>
       <button class="primary" disabled=${busy || !f.platforms.length}>${busy ? "جارٍ إنشاء الحملة (قد تستغرق دقيقة)..." : "إنشاء الحملة"}</button>
+      ${waitNote && html`<p class="muted">${waitNote}</p>`}
     </form>
     <h2>الحملات السابقة</h2>
     ${list === null ? html`<${Busy} text="تحميل..." />` : list.length === 0 ? html`<p class="muted">لا توجد حملات.</p>` : html`<div class="grid">${list.map((c) => html`
@@ -691,7 +719,7 @@ function App() {
       ${admin.length > 0 && html`<hr />`}${admin.map(([href, label]) => html`<a href=${href}>${label}</a>`)}
       <hr />${me ? html`<a href="#/account">👤 ${who}</a><button onClick=${logout}>خروج</button>` : ""}
     </nav></div>`}
-    <main>${view}</main>
+    <main><${LoadErrors} />${view}</main>
     <nav class="bottom-nav mob">${links.map(([href, label, icon, on]) => html`<a href=${href} class=${on ? "on" : ""}><span>${icon}</span>${label.split(" ")[0]}</a>`)}
       <a href="#" onClick=${(e) => { e.preventDefault(); setMenu(true); }}><span>☰</span>المزيد</a></nav>
     ${toast && html`<div class=${"toast" + (toast.ok ? " ok" : "")} onClick=${() => setToast(null)}>${toast.m}</div>`}`;

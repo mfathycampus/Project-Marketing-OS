@@ -3,16 +3,16 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.content.state_machine import ContentStatus
 from app.db import utcnow
 from app.models import Campaign, ContentItem, DesignAsset, Project, Publication, PublicationAttempt, VideoAsset
+from app.models.publication import ACTIVE_STATUSES as ACTIVE  # one list for the code and the DB unique index
 from app.social.provider import ManualProvider, PermanentPublishError, PublishPayload, get_social_provider
 from app.storage.local import LocalStorage
-
-ACTIVE = ("scheduled", "publishing", "needs_check", "awaiting_manual", "published")
 
 
 class PublishingError(ValueError):
@@ -64,7 +64,7 @@ def schedule_campaign(session: Session, campaign: Campaign, hhmm: str | None = N
     hhmm = hhmm or settings.publish_default_time
     created, skipped = [], []
     for item in campaign.items:
-        result = schedule_item(session, item, hhmm)
+        result = schedule_item_committed(session, item, hhmm)
         created.extend(result["created"])
         skipped.extend(result["skipped"])
     return {"scheduled": len(created), "skipped": skipped}
@@ -86,6 +86,32 @@ def schedule_item(session: Session, item: ContentItem, hhmm: str | None = None) 
         except PublishingError as exc:
             skipped.append({"id": item.id, "reason": f"{platform}: {exc}"})
     return {"created": created, "skipped": skipped}
+
+
+def schedule_item_committed(session: Session, item: ContentItem, hhmm: str | None = None) -> dict:
+    """schedule_item + commit, safe against a concurrent writer (web approval vs. autopilot worker).
+
+    The unique index rejects a second live publication for the same item and platform. If another
+    process got there first, roll back and run again: the second pass sees its row and skips."""
+    result = schedule_item(session, item, hhmm)
+    try:
+        session.commit()
+        return result
+    except IntegrityError:
+        session.rollback()
+        session.refresh(item)
+    result = schedule_item(session, item, hhmm)
+    session.commit()
+    return result
+
+
+def commit_or_conflict(session: Session) -> None:
+    """Commit a publication change; a clash with another live publication becomes a PublishingError."""
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise PublishingError("هذا المنشور مجدول أو منشور بالفعل على هذه المنصة") from exc
 
 
 def reschedule(pub: Publication, when: datetime) -> Publication:

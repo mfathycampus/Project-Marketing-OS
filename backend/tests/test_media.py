@@ -112,3 +112,18 @@ def test_campaign_video_uses_library_media(client, fake_llm, session, tmp_path, 
     # the media of a scene can be changed from the edit dialog (positional, empty slots kept)
     r = client.patch(f"/api/v1/content-items/{item['id']}", json={"video_media": ["", m["id"]]})
     assert r.json()["design"]["video_media"] == ["", m["id"]]
+
+
+def test_oversized_or_fake_upload_is_refused_without_leftovers(client, monkeypatch):
+    from app.media import library
+
+    monkeypatch.setattr(library, "MAX_BYTES", 3 * 1024 * 1024)
+    monkeypatch.setattr(library, "CHUNK", 64 * 1024)
+    before = {m["id"] for m in client.get("/api/v1/media").json()}
+    big = client.post("/api/v1/media", files={"file": ("big.png", b"\0" * (4 * 1024 * 1024), "image/png")})
+    assert big.status_code == 422 and "300" in big.json()["detail"]
+    fake = client.post("/api/v1/media", files={"file": ("fake.png", b"not an image at all", "image/png")})
+    assert fake.status_code == 422 and "تعذّر قراءة" in fake.json()["detail"]
+    empty = client.post("/api/v1/media", files={"file": ("e.png", b"", "image/png")})
+    assert empty.status_code == 422
+    assert {m["id"] for m in client.get("/api/v1/media").json()} == before

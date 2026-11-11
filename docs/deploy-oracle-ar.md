@@ -69,7 +69,7 @@
 - **Canva** (إن كنت تستخدمه): `https://marketing-os.duckdns.org/api/v1/canva/callback`
 
 الحسابات المربوطة سابقًا تبقى تعمل (التوكنات مشفّرة بنفس `ENCRYPTION_KEY` الذي انتقل مع `.env`).
-لم تعد تحتاج `start_tunnel.bat` ولا `set_public_url.bat`.
+سكربتات النفق القديمة (`start_tunnel.bat` و`set_public_url.bat`) حُذفت من المستودع؛ السيرفر هو الرابط العام الوحيد.
 
 **تحقق:** افتح `https://marketing-os.duckdns.org/health/ready` — يجب أن يظهر `"status": "ok"` لكل العمّال.
 
