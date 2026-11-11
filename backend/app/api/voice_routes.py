@@ -244,6 +244,22 @@ def try_voice(project_id: uuid.UUID, body: TryIn, session: Session = Depends(get
     return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
+@router.get("/projects/{project_id}/voice/revoice")
+def revoice_preview(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """Which videos are not in his voice: the ones that will be redone, and the ones already published."""
+    _project(session, project_id)
+    return vs.revoice_plan(session, project_id)
+
+
+@router.post("/projects/{project_id}/voice/revoice")
+def revoice(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    _project(session, project_id)
+    try:
+        return vs.revoice(session, project_id)
+    except vs.VoiceError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.get("/voice/notebook")
 def notebook():
     """The training notebook to open in Google Colab (File -> Upload notebook)."""

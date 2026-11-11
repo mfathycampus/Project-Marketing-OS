@@ -70,6 +70,7 @@ export function VoiceStudio({ pid, ui }) {
       <button class=${tab === "qa" ? "on" : ""} onClick=${() => setTab("qa")}>أسئلة عن مشروعك</button>
       <button class=${tab === "train" ? "on" : ""} onClick=${() => setTab("train")}>تدريب صوتي</button></div>
     ${tab === "train" && html`<${Training} pid=${pid} ui=${ui} clone=${d.clone} mode=${d.mode} reload=${reload} />`}
+    ${tab === "lines" && can("admin") && html`<${Revoice} pid=${pid} ui=${ui} onDone=${reload} />`}
     ${tab === "lines" && html`
       ${d.mode === "clone" && html`<p class="check ok">🤖 الفيديوهات بتتولد بصوتك تلقائيًا. السطور اللي عليها «مولّد» اتعملت من غير تسجيل، وأي سطر تسجله بنفسك بياخد مكانه.</p>`}
       ${d.mode !== "mine" && d.mode !== "clone" ? html`<div class="card"><p>فيديوهات المشروع دلوقتي ${d.mode === "off" ? "بموسيقى ونص من غير كلام" : "بصوت آلي"}.
@@ -100,6 +101,36 @@ export function VoiceStudio({ pid, ui }) {
           <audio controls preload="none" src=${`/api/v1/projects/${pid}/voice/notes/${n.id}/audio`}></audio>
           <textarea placeholder="نص الإجابة (اكتبه أو عدّله: ده اللي الحملات بتستخدمه)" value=${n.transcript} onBlur=${(e) => e.target.value !== n.transcript && saveText(n, e.target.value)}></textarea>
           <button class="danger" onClick=${() => delNote(n)}>حذف</button></div>`)}</div>`}`}`;
+}
+
+/* Videos already made with the automatic voice (or silent): redo the unpublished ones in his generated voice.
+   Their open publications are cancelled, and each one comes back for approval once it is rendered again. */
+function Revoice({ pid, ui, onDone }) {
+  const { api, useFetch, Busy, toast } = ui;
+  const [plan, reload] = useFetch(`/projects/${pid}/voice/revoice`);
+  const [busy, setBusy] = useState(false);
+  if (!plan || (!plan.redo.length && !plan.published.length)) return null;
+  const run = async () => {
+    if (!confirm(`هيتلغى نشر ${plan.redo.length} فيديو مش بصوتك (لو كان متجدول)، ويتعملوا من جديد بصوتك المولّد، ` +
+                 "ويرجعوا لك للاعتماد تاني. نكمّل؟")) return;
+    setBusy(true);
+    try {
+      const r = await api(`/projects/${pid}/voice/revoice`, { method: "POST" });
+      toast(`تمام: ${r.queued} فيديو بيتعمل بصوتك دلوقتي` + (r.cancelled_publications ? `، واتلغى ${r.cancelled_publications} نشر متجدول` : "") +
+            (r.failed.length ? ` (${r.failed.length} ما نفعش، شوف «حالة النظام»)` : "") + ". هيوصلوك للاعتماد لما يخلصوا.", true);
+      reload(); onDone();
+    } catch {} finally { setBusy(false); }
+  };
+  return html`<div class="card">
+    <h2>فيديوهات اتعملت مش بصوتك</h2>
+    ${plan.redo.length > 0 && html`<p>${plan.redo.length} فيديو لسه ما اتنشرش، اتعمل ${plan.mode === "off" ? "من غير صوت" : "بالصوت الآلي"} أو قبل ما صوتك يجهز.
+      نقدر نعيد إنتاجهم بصوتك المولّد: النشر المتجدول ليهم هيتلغى، وكل فيديو يرجعلك للاعتماد بعد ما يخلص.</p>
+      <ul class="muted">${plan.redo.slice(0, 8).map((r) => html`<li key=${r.id}>${r.headline}${r.date ? ` · ${r.date}` : ""}</li>`)}${plan.redo.length > 8 ? html`<li>و${plan.redo.length - 8} غيرهم</li>` : ""}</ul>`}
+    ${plan.published.length > 0 && html`<p class="muted">${plan.published.length} فيديو اتنشر فعلًا على المنصات، ودول مش هيتغيروا (المنصات ما بتسمحش باستبدال فيديو منشور).</p>`}
+    ${plan.redo.length > 0 && (plan.ready
+      ? html`<button class="primary" disabled=${busy} onClick=${run}>${busy ? "جارٍ..." : `أعد إنتاج ${plan.redo.length} فيديو بصوتي`}</button>`
+      : html`<p class="check">قبل إعادة الإنتاج: ${plan.why}</p>`)}
+  </div>`;
 }
 
 /* Training: read sentences aloud (the more minutes, the closer the generated voice), try the voice, upload the

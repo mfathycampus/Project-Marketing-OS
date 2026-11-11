@@ -440,3 +440,74 @@ def dataset_zip(session: Session, project_id, storage: LocalStorage | None = Non
     if n == 0:
         raise VoiceError("لسه مفيش تسجيلات للتدريب")
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- redo old videos in his voice
+GONE_OUT = ("published", "publishing", "needs_check")  # on the platform (or maybe): a new render cannot replace it
+OPEN_PUB = ("scheduled", "awaiting_manual", "failed")
+_SKIP_STATUS = ("archived", "rejected")
+
+
+def _not_in_his_voice(session: Session, project_id) -> list[ContentItem]:
+    """Video posts whose current video has lines without his voice (made with the automatic voice or silent)."""
+    items = session.scalars(select(ContentItem).where(
+        ContentItem.project_id == project_id, ContentItem.media_type == "video",
+        ContentItem.status.not_in(_SKIP_STATUS))).all()
+    return [it for it in items if it.has_video and missing(it)]
+
+
+def revoice_plan(session: Session, project_id) -> dict:
+    from app.models import Publication
+
+    redo, gone = [], []
+    for it in _not_in_his_voice(session, project_id):
+        statuses = set(session.scalars(select(Publication.status).where(Publication.content_item_id == it.id)))
+        (gone if statuses & set(GONE_OUT) else redo).append(it)
+    ready, why = clone_ready(session, project_id)
+    row = lambda it: {"id": str(it.id), "headline": it.headline, "status": it.status,  # noqa: E731
+                      "date": it.planned_date.isoformat() if it.planned_date else None}
+    return {"ready": ready, "why": why, "mode": voice_mode(session, project_id),
+            "redo": [row(it) for it in redo], "published": [row(it) for it in gone]}
+
+
+def revoice(session: Session, project_id) -> dict:
+    """Withdraw every unpublished video post that is not in his voice, cancel its open publications, switch the
+    project to his generated voice, and queue a new render; each one comes back to him for approval."""
+    from app.content.service import move
+    from app.content.state_machine import ContentStatus as S
+    from app.designs.factory import get_design_provider
+    from app.designs.service import DesignService
+    from app.models import Publication
+
+    ready, why = clone_ready(session, project_id)
+    if not ready:
+        raise VoiceError(why)
+    brand = session.scalar(select(BrandProfile).where(BrandProfile.project_id == project_id))
+    if brand is None:
+        raise VoiceError("املأ هوية العلامة الأول")
+    plan = revoice_plan(session, project_id)
+    brand.video_voice = "clone"  # every later render (and every new video) uses his generated voice
+    session.commit()
+    svc = DesignService(session, get_design_provider(session))
+    queued, cancelled, failed = 0, 0, []
+    for row in plan["redo"]:
+        item = session.get(ContentItem, uuid.UUID(row["id"]))
+        try:
+            for pub in session.scalars(select(Publication).where(Publication.content_item_id == item.id,
+                                                                Publication.status.in_(OPEN_PUB))):
+                pub.status, pub.last_error = "cancelled", "أُلغي لإعادة إنتاج الفيديو بصوت صاحب العلامة"
+                cancelled += 1
+            if item.status in ("approved", "pending_approval"):
+                move(session, item, S.DRAFT, "withdrawn: video redone in the owner's voice")
+            if item.status == "draft":
+                move(session, item, S.AI_GENERATED, "video redone in the owner's voice")
+            item.design = {**(item.design or {}), "resubmit": True}  # back to approval as soon as it is rendered
+            session.commit()
+            svc.enqueue(item.id, force=True)
+            queued += 1
+        except Exception as exc:  # noqa: BLE001 - one bad item must not stop the others
+            session.rollback()
+            log.exception("revoice failed for %s", row["id"])
+            failed.append({"id": row["id"], "error": str(exc)[:200]})
+    return {"queued": queued, "cancelled_publications": cancelled, "published_kept": len(plan["published"]),
+            "failed": failed}

@@ -25,7 +25,7 @@ TRANSITIONS: dict[ContentStatus, frozenset[ContentStatus]] = {
     S.AI_GENERATED: frozenset({S.DESIGN_PENDING, S.PENDING_APPROVAL, S.DRAFT, S.ARCHIVED}),
     S.DESIGN_PENDING: frozenset({S.DESIGN_READY, S.AI_GENERATED}),  # back on design failure
     S.DESIGN_READY: frozenset({S.PENDING_APPROVAL, S.DESIGN_PENDING, S.ARCHIVED}),
-    S.PENDING_APPROVAL: frozenset({S.APPROVED, S.REJECTED}),
+    S.PENDING_APPROVAL: frozenset({S.APPROVED, S.REJECTED, S.DRAFT}),  # draft: withdrawn for a new render
     S.REJECTED: frozenset({S.DRAFT, S.ARCHIVED}),
     S.APPROVED: frozenset({S.ARCHIVED, S.DRAFT}),
     S.ARCHIVED: frozenset(),
