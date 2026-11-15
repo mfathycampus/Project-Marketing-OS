@@ -43,7 +43,22 @@ export function MediaLibraryPage({ fromUrl }) {
   };
   const clearFocus = async (m) => { await api(`/media/${m.id}`, { method: "PATCH", body: { clear_focus: true } }); reload(); };
   const save = async (m, description) => { if (description !== m.description) { await api(`/media/${m.id}`, { method: "PATCH", body: { description } }); reload(); } };
-  const del = async (m) => { if (confirm("حذف هذه اللقطة من المكتبة؟")) { await api(`/media/${m.id}`, { method: "DELETE" }); reload(); } };
+  const del = async (m) => {
+    if (!confirm("حذف هذه اللقطة من المكتبة؟")) return;
+    const res = await fetch(`${API}/media/${m.id}`, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken } });
+    if (res.status === 409) {
+      const body = await res.json().catch(() => ({}));
+      const refs = body?.detail?.references || [];
+      const msg = refs.length ? `هذه اللقطة مستخدمة في ${refs.length} موضع (شعار مشروع أو منشور). حذفها سيزيلها من هناك أيضًا. تأكيد الحذف؟`
+                               : "هذه اللقطة مستخدمة في مكان آخر. حذفها سيزيلها من هناك أيضًا. تأكيد الحذف؟";
+      if (!confirm(msg)) return;
+      const res2 = await fetch(`${API}/media/${m.id}?force=true`, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken } });
+      if (!res2.ok) { let d = res2.statusText; try { d = (await res2.json()).detail; } catch {} toastSetter(typeof d === "string" ? d : JSON.stringify(d)); return; }
+    } else if (!res.ok) {
+      let d = res.statusText; try { d = (await res.json()).detail; } catch {} toastSetter(typeof d === "string" ? d : JSON.stringify(d)); return;
+    }
+    reload();
+  };
   const projectName = (projects || []).find((p) => p.id === pid)?.name || "";
   if (projects && projects.length === 0) return html`<h1>مكتبة الوسائط</h1><p class="muted">أنشئ مشروعًا أولًا من <a href="#/">المشاريع</a>؛ لكل مشروع مكتبة وسائط خاصة به.</p>`;
   return html`<h1>مكتبة الوسائط</h1>
