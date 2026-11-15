@@ -10,8 +10,6 @@ import hashlib
 import hmac
 import re
 import secrets
-import time
-from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -147,25 +145,36 @@ def bootstrap_admin(session: Session, username: str, password: str) -> bool:
 
 
 # ---------------------------------------------------------------- login throttling
+# Kept in the database, not a process-local dict: a restart (or, later, more than one web
+# process) must not reset the counter, and an attacker cycling through many ip|username keys
+# must not be able to grow this without bound. Every write sweeps rows past the window first.
 
-_failures: dict[str, deque] = defaultdict(deque)
 MAX_FAILURES, WINDOW_S = 5, 15 * 60
 
 
-def login_blocked(key: str, now: float | None = None) -> bool:
-    now = now or time.monotonic()
-    q = _failures[key]
-    while q and now - q[0] > WINDOW_S:
-        q.popleft()
-    return len(q) >= MAX_FAILURES
+def login_blocked(session: Session, key: str) -> bool:
+    from app.models import LoginFailure
+
+    cutoff = _aware(datetime.now(timezone.utc)) - timedelta(seconds=WINDOW_S)
+    count = session.scalar(select(func.count()).select_from(LoginFailure)
+                           .where(LoginFailure.key == key, LoginFailure.at > cutoff))
+    return (count or 0) >= MAX_FAILURES
 
 
-def login_failed(key: str) -> None:
-    _failures[key].append(time.monotonic())
+def login_failed(session: Session, key: str) -> None:
+    from app.models import LoginFailure
+
+    cutoff = _aware(datetime.now(timezone.utc)) - timedelta(seconds=WINDOW_S)
+    session.query(LoginFailure).filter(LoginFailure.at <= cutoff).delete(synchronize_session=False)
+    session.add(LoginFailure(key=key))
+    session.commit()
 
 
-def login_ok(key: str) -> None:
-    _failures.pop(key, None)
+def login_ok(session: Session, key: str) -> None:
+    from app.models import LoginFailure
+
+    session.query(LoginFailure).filter(LoginFailure.key == key).delete(synchronize_session=False)
+    session.commit()
 
 
 # ---------------------------------------------------------------- permissions

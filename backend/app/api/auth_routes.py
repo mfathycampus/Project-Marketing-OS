@@ -55,14 +55,14 @@ def _log(session: Session, request: Request, action: str, status: int, user: Use
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response, session: Session = Depends(get_session, scope="function")):
     key = f"{client_ip(request)}|{body.username.lower()}"
-    if security.login_blocked(key):
+    if security.login_blocked(session, key):
         raise HTTPException(429, "محاولات كثيرة خاطئة؛ انتظر 15 دقيقة ثم حاول مرة أخرى")
     user = session.scalar(select(User).where(User.username == body.username.strip()))
     if user is None or not user.active or not security.verify_password(body.password, user.password_hash):
-        security.login_failed(key)
+        security.login_failed(session, key)
         _log(session, request, "login_failed", 401, username=body.username)
         raise HTTPException(401, "اسم المستخدم أو كلمة المرور غير صحيحة")
-    security.login_ok(key)
+    security.login_ok(session, key)
     token, csrf = security.create_session(session, user, client_ip(request), request.headers.get("user-agent", ""))
     secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https" \
         or settings.public_base_url.startswith("https")
