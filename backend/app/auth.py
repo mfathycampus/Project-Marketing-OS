@@ -75,9 +75,16 @@ def _identify(request) -> tuple[security.Principal | None, Response | None]:
         has_users = security.users_exist(s)
         if not has_users and not settings.app_password:
             return security.Principal(id=None, username="", role="admin", via="open"), None
-        if not has_users:  # legacy single password
-            if credentials_ok(request.headers.get("authorization")):
+        if not has_users:  # legacy single password: same lockout as the login form, keyed by IP
+            header = request.headers.get("authorization")
+            key = f"{client_ip(request)}|basic"
+            if security.login_blocked(s, key):
+                return None, _deny(429, "محاولات كثيرة. حاول بعد 15 دقيقة")
+            if credentials_ok(header):
+                security.login_ok(s, key)
                 return security.Principal(id=None, username=settings.app_user, role="admin", via="basic"), None
+            if header:  # a wrong password, not a browser's first unauthenticated request
+                security.login_failed(s, key)
             return None, _deny(401, "سجّل الدخول أولًا")
         token = request.cookies.get(security.SESSION_COOKIE)
         p = security.principal_from_token(s, token) if token else None

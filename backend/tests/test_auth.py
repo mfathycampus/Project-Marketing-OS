@@ -23,6 +23,22 @@ def test_protected_when_password_set(monkeypatch):
     assert c.get("/api/v1/projects", headers=_basic("admin", "s3cret")).status_code != 401
 
 
+def test_legacy_password_locks_after_repeated_failures(monkeypatch):
+    """The single-password mode (before the first user exists) gets the same 5-tries lockout as the login form."""
+    from app import db
+    from app.models import LoginFailure
+    monkeypatch.setattr(settings, "app_password", "s3cret")
+    c = TestClient(app)
+    for _ in range(5):
+        assert c.get("/api/v1/projects", headers=_basic("admin", "bad")).status_code == 401
+    # now even the right password waits out the window
+    assert c.get("/api/v1/projects", headers=_basic("admin", "s3cret")).status_code == 429
+    with db.SessionLocal() as s:
+        s.query(LoginFailure).delete()
+        s.commit()
+    assert c.get("/api/v1/projects", headers=_basic("admin", "s3cret")).status_code != 401
+
+
 def test_public_paths_stay_open(monkeypatch):
     monkeypatch.setattr(settings, "app_password", "s3cret")
     c = TestClient(app)
