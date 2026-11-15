@@ -75,6 +75,22 @@ def test_async_campaign_is_idempotent_and_pollable(client, fake_llm, engine, mon
     assert state["status"] == "completed" and state["campaign_id"]
 
 
+def test_idempotency_key_never_answers_for_another_project(client, engine):
+    """The same key sent for a second project is refused, not answered with the first project's job."""
+    a, b = make_project(client), make_project(client)
+    headers = {"X-Async": "true", "Idempotency-Key": "same-key"}
+    first = client.post(f"/api/v1/projects/{a}/campaigns", json={**REQ, "post_count": 1}, headers=headers)
+    assert first.status_code == 202
+    other = client.post(f"/api/v1/projects/{b}/campaigns", json={**REQ, "post_count": 1}, headers=headers)
+    assert other.status_code == 409 and first.json()["job_id"] not in other.text
+    # the autopilot's key space is not the client's to use
+    spoof = client.post(f"/api/v1/projects/{a}/campaigns", json={**REQ, "post_count": 1},
+                        headers={"X-Async": "true", "Idempotency-Key": "autopilot:x"})
+    assert spoof.status_code == 400
+    with sessionmaker(engine, expire_on_commit=False)() as s:
+        assert s.query(CampaignJob).count() == 1
+
+
 def test_campaign_suggestion_avoids_previous_angle(client, session):
     pid = make_project(client)
     session.add(Campaign(project_id=uuid.UUID(pid), name="حملة قديمة", objective="increase_orders", brief="أنشئ حملة مشكلة وحل للعملاء", strategy="مشكلة وحل"))

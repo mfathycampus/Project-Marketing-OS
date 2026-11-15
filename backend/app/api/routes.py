@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.orchestrator import AIGenerationError, AIOrchestrator
@@ -207,6 +208,15 @@ def campaign_suggestion(project_id: uuid.UUID, session: Session = Depends(get_se
     return {"angle": angle, "tone": tone, "brief": brief + " غيّر الأمثلة والافتتاحية عن الحملات السابقة.", "used_campaigns": len(previous)}
 
 
+def _job_for_key(session: Session, project_id: uuid.UUID, key: str) -> CampaignJob | None:
+    """Keys are unique across the table, but a key only ever answers for its own project: the same key sent
+    for another project is a client error, never that project's job."""
+    job = session.scalar(select(CampaignJob).where(CampaignJob.idempotency_key == key))
+    if job is not None and job.project_id != project_id:
+        raise HTTPException(409, "idempotency-key مستخدم لمشروع آخر")
+    return job
+
+
 @router.post("/projects/{project_id}/campaigns", response_model=None, status_code=201)
 def create_campaign(
     project_id: uuid.UUID,
@@ -217,12 +227,17 @@ def create_campaign(
 ):
     _project(session, project_id)
     if request.headers.get("x-async", "").lower() == "true":
-        key = request.headers.get("idempotency-key") or str(uuid.uuid4())
-        job = session.scalar(select(CampaignJob).where(CampaignJob.idempotency_key == key))
+        key = (request.headers.get("idempotency-key") or "").strip()[:120] or str(uuid.uuid4())
+        if key.startswith("autopilot:"):  # reserved for the autopilot's own jobs
+            raise HTTPException(400, "idempotency-key غير مسموح")
+        job = _job_for_key(session, project_id, key)
         if job is None:
-            job = CampaignJob(project_id=project_id, idempotency_key=key, request=body.model_dump(mode="json"))
-            session.add(job)
-            session.commit()
+            session.add(CampaignJob(project_id=project_id, idempotency_key=key, request=body.model_dump(mode="json")))
+            try:
+                session.commit()
+            except IntegrityError:  # the same key arrived twice at once: the first request's job wins
+                session.rollback()
+            job = _job_for_key(session, project_id, key)
         return JSONResponse(status_code=202, content={"job_id": str(job.id), "status": job.status, "idempotency_key": job.idempotency_key})
     try:
         campaign = AIOrchestrator(session, llm).generate_campaign(project_id, body)
