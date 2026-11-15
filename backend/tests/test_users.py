@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app import db, security
 from app.main import app
-from app.models import AuditEvent, User
+from app.models import AuditEvent, LoginFailure, User
 from tests.test_api import REQ, campaign_payload, make_project
 
 PW = "a-long-password-1"
@@ -13,7 +13,9 @@ PW = "a-long-password-1"
 
 @pytest.fixture(autouse=True)
 def fresh_throttle():
-    security._failures.clear()
+    with db.SessionLocal() as s:
+        s.query(LoginFailure).delete()
+        s.commit()
 
 
 def add_user(username, role, password=PW, active=True):
@@ -76,6 +78,26 @@ def test_wrong_password_and_throttle():
     assert c.post("/api/v1/auth/login", json={"username": "boss", "password": PW}).status_code == 429
     with db.SessionLocal() as s:
         assert s.scalar(select(AuditEvent).where(AuditEvent.action == "login_failed"))
+
+
+def test_throttle_survives_restart_and_sweeps_old_rows():
+    """The lockout lives in the database, not a process-local dict: a fresh process (new TestClient,
+    nothing shared but the DB) still sees the same count, and rows past the window don't linger forever."""
+    add_user("boss", "admin")
+    for _ in range(security.MAX_FAILURES):
+        TestClient(app).post("/api/v1/auth/login", json={"username": "boss", "password": "wrong"})
+    # a brand-new client/process is blocked too: the counter isn't kept in memory
+    assert TestClient(app).post("/api/v1/auth/login", json={"username": "boss", "password": PW}).status_code == 429
+    with db.SessionLocal() as s:
+        assert s.query(LoginFailure).count() == security.MAX_FAILURES
+        # simulate the rows having aged out of the window
+        from datetime import datetime, timedelta, timezone
+        s.query(LoginFailure).update({"at": datetime.now(timezone.utc) - timedelta(seconds=security.WINDOW_S + 1)})
+        s.commit()
+    assert TestClient(app).post("/api/v1/auth/login", json={"username": "boss", "password": PW}).status_code == 200
+    # a successful login (or the next failure anywhere) swept the stale rows away
+    with db.SessionLocal() as s:
+        assert s.query(LoginFailure).count() == 0
 
 
 def test_inactive_user_cannot_log_in():

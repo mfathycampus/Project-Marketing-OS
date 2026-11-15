@@ -35,6 +35,18 @@ class UserSession(Base, IdMixin):
     user_agent: Mapped[str] = mapped_column(String(300), default="")
 
 
+class LoginFailure(Base, IdMixin):
+    """One row per failed login attempt, keyed by "ip|username". Kept in the database (not memory) so the
+    lockout survives a restart and is correct if the web process is ever scaled past one. Rows older than the
+    lockout window are swept out on every write, so an attacker cycling through many keys can't grow this
+    table without bound."""
+
+    __tablename__ = "login_failures"
+
+    key: Mapped[str] = mapped_column(String(150), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 class AuditEvent(Base, IdMixin):
     """Who did what: every change made through the API, plus logins."""
 
