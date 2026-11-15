@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.media.library import MediaError, MediaLibrary, get_library
+from app.media.library import MediaError, MediaLibrary, clear_references, get_library, references
 from app.models import Project
 
 router = APIRouter(prefix="/media")
@@ -59,11 +59,23 @@ def update(mid: str, body: MediaPatch, lib: MediaLibrary = Depends(get_library),
 
 
 @router.delete("/{mid}", status_code=204)
-def delete(mid: str, lib: MediaLibrary = Depends(get_library)):
+def delete(mid: str, force: bool = False, lib: MediaLibrary = Depends(get_library),
+           session: Session = Depends(get_session, scope="function")):
     try:
-        lib.delete(mid)
+        lib.get(mid)
     except LookupError as exc:
         raise HTTPException(404, "media not found") from exc
+    refs = references(session, mid)
+    if refs and not force:
+        # still used by a logo or a post: block by default, let the caller confirm and force the unlink
+        raise HTTPException(409, {
+            "message": "هذه اللقطة مستخدمة في شعار مشروع أو منشور؛ أعد المحاولة بتأكيد الحذف لإزالتها من كل مكان.",
+            "references": refs,
+        })
+    if refs:
+        clear_references(session, mid)
+        session.commit()
+    lib.delete(mid)
     return Response(status_code=204)
 
 

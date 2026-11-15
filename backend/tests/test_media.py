@@ -127,3 +127,41 @@ def test_oversized_or_fake_upload_is_refused_without_leftovers(client, monkeypat
     empty = client.post("/api/v1/media", files={"file": ("e.png", b"", "image/png")})
     assert empty.status_code == 422
     assert {m["id"] for m in client.get("/api/v1/media").json()} == before
+
+
+def test_delete_blocks_on_reference_then_force_clears_it(client, isolated_media_library):
+    pid = make_project(client)
+    m = isolated_media_library.add("home.png", png(), "الشاشة الرئيسية", project_id=pid)
+
+    # used as a brand logo -> blocked, reports the reference, then force clears it
+    assert client.put(f"/api/v1/projects/{pid}/brand", json={"name": "ب", "logo_media_id": m["id"]}).status_code == 200
+    r = client.delete(f"/api/v1/media/{m['id']}")
+    assert r.status_code == 409
+    refs = r.json()["detail"]["references"]
+    assert any(x["kind"] == "logo" for x in refs)
+    r = client.delete(f"/api/v1/media/{m['id']}?force=true")
+    assert r.status_code == 204
+    assert client.get(f"/api/v1/projects/{pid}/brand-brain").json()["brand"]["logo_media_id"] in (None, "")
+
+
+def test_delete_blocks_on_content_item_reference(client, isolated_media_library, fake_llm):
+    pid = make_project(client)
+    m = isolated_media_library.add("home.png", png(), "الشاشة الرئيسية", project_id=pid)
+    data = campaign_payload(n=1)
+    it = data["content_items"][0]
+    it["media_type"] = "video"
+    it["design"] = {**it["design"], "video_scenes": ["أ", "ب"], "video_media": [m["id"], "bogus"]}
+    fake_llm.responses.append(data)
+    body = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1, "video_count": 1}).json()
+    item = body["items"][0]
+    campaign_id = item["campaign_id"]
+
+    r = client.delete(f"/api/v1/media/{m['id']}")
+    assert r.status_code == 409
+    refs = r.json()["detail"]["references"]
+    assert any(x["kind"] == "content_item" and x["content_item_id"] == item["id"] for x in refs)
+
+    r = client.delete(f"/api/v1/media/{m['id']}?force=true")
+    assert r.status_code == 204
+    reloaded = client.get(f"/api/v1/projects/{pid}/campaigns/{campaign_id}").json()["items"][0]
+    assert m["id"] not in (reloaded["design"].get("video_media") or [])

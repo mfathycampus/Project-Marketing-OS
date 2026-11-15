@@ -185,6 +185,61 @@ class MediaLibrary:
         d.rmdir()
 
 
+def references(session, mid: str) -> list[dict]:
+    """Where mid is still used: a project's logo, or a content item's picture or a video scene.
+    Checked before delete so removing a screenshot never leaves a dangling id behind."""
+    from sqlalchemy import select
+
+    from app.models import BrandProfile, ContentItem
+
+    out: list[dict] = []
+    for project_id, logo, logo_light in session.execute(
+            select(BrandProfile.project_id, BrandProfile.logo_media_id, BrandProfile.logo_light_media_id)):
+        if mid == logo:
+            out.append({"kind": "logo", "project_id": str(project_id)})
+        if mid == logo_light:
+            out.append({"kind": "logo_light", "project_id": str(project_id)})
+    for item_id, project_id, campaign_id, status, design in session.execute(
+            select(ContentItem.id, ContentItem.project_id, ContentItem.campaign_id, ContentItem.status, ContentItem.design)):
+        design = design or {}
+        if mid == (design.get("fields") or {}).get("image_media_id") or mid in (design.get("video_media") or []):
+            out.append({"kind": "content_item", "project_id": str(project_id), "campaign_id": str(campaign_id),
+                        "content_item_id": str(item_id), "status": status})
+    return out
+
+
+def clear_references(session, mid: str) -> int:
+    """Unlink mid everywhere it's used (brand logo, a post's picture or a video scene) instead of leaving a
+    dangling id behind after a forced delete. Returns how many records changed."""
+    from sqlalchemy import select
+
+    from app.models import BrandProfile, ContentItem
+
+    changed = 0
+    for brand in session.scalars(select(BrandProfile).where(
+            (BrandProfile.logo_media_id == mid) | (BrandProfile.logo_light_media_id == mid))):
+        if brand.logo_media_id == mid:
+            brand.logo_media_id = None
+        if brand.logo_light_media_id == mid:
+            brand.logo_light_media_id = None
+        changed += 1
+    for item in session.scalars(select(ContentItem)):
+        design = item.design or {}
+        fields = design.get("fields") or {}
+        video_media = design.get("video_media") or []
+        touched = False
+        if fields.get("image_media_id") == mid:
+            fields = {**fields, "image_media_id": ""}
+            touched = True
+        if mid in video_media:
+            video_media = ["" if v == mid else v for v in video_media]
+            touched = True
+        if touched:
+            item.design = {**design, "fields": fields, "video_media": video_media}
+            changed += 1
+    return changed
+
+
 def _probe_video(src: Path, poster: Path) -> tuple[int, int, int | None]:
     """Size as displayed (phone recordings carry a rotation flag; FFmpeg applies it when decoding) + duration."""
     from app.video.renderer import ffmpeg_exe
