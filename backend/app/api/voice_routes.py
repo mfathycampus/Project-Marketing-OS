@@ -236,7 +236,7 @@ def try_voice(project_id: uuid.UUID, body: TryIn, session: Session = Depends(get
     st = vs.clone_settings(project_id)
     try:
         wav = clone.generate([body.text], str(LocalStorage()._path(ref["key"])), ref["text"], vs.model_path(project_id),
-                             st.get("pronunciations") or {})[0]
+                             st.get("pronunciations") or {}, rate=vs.speaking_rate(session, project_id))[0]
     except clone.CloneError as exc:
         raise HTTPException(503, str(exc))
     if not wav:

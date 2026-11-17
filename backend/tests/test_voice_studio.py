@@ -250,3 +250,91 @@ def test_more_training_sentences_come_from_my_posts(client, fake_llm, session):
     t = client.get(f"/api/v1/projects/{pid}/voice/training").json()
     assert next(s for s in t["sentences"] if s["own"])["recorded"]
     assert client.get(f"/api/v1/projects/{pid}/voice/training/{own[0]['index']}/audio").status_code == 200
+
+
+def _worker():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("silma_worker", Path(vs.__file__).parents[1] / "voice_engine" / "silma_worker.py")
+    w = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(w)
+    return w
+
+
+def _silma_seconds(gen, ref_text, ref_seconds, speed):
+    """How long SILMA makes a line (silma_tts 1.0.5, infer_process), in seconds."""
+    import re
+
+    ref_text = ref_text + (" " if len(ref_text[-1].encode("utf-8")) == 1 else "")
+    marks = len(re.findall(r"[ً-ْ]", gen))
+    speed = speed * (1.3 if marks and marks / len(gen) > 0.2 else 1)
+    if len(gen) < 25:
+        speed = max(speed / 1.3, 0.3)
+    return ref_seconds / len(ref_text) * len(gen) / speed
+
+
+def test_generated_lines_follow_my_own_pace():
+    """The real case: his 7 s reference, a fully diacritised line. Left to SILMA, a line was given about twice the
+    time he takes to say it (checked by running silma_tts 1.0.5's own infer_process with a stand-in model), so it
+    came out slow and flat, unlike him; with speed_for it lasts letters / his pace."""
+    w = _worker()
+    ref_text = "كل فريق عنده تسجيلات اجتماعات وشروحات أنظمة محفوظة وما أحد يرجع لها. "  # as SILMA leaves it
+    ref_seconds = 7.85  # 7.05 s of his speech, edges trimmed, + the second of silence SILMA appends
+    rate = 11.7  # letters per second in his recordings
+    gen = "دَلِيلٌ وَاحِدٌ سِتُّ سَاعَاتٍ؟ كَانَ هَذَا وَاقِعَنَا"
+    target = sum(ch.isalpha() for ch in gen) / rate
+    assert _silma_seconds(gen, ref_text, ref_seconds, 1.0) > target * 1.3  # the bug
+    speed = w.speed_for(gen, ref_text, ref_seconds, rate)
+    assert abs(_silma_seconds(gen, ref_text, ref_seconds, speed) - target) < 0.05
+    short = "جَرِّبْ الْآنَ"  # under 25 characters: SILMA slows it down by another 1.3
+    assert abs(_silma_seconds(short, ref_text, ref_seconds, w.speed_for(short, ref_text, ref_seconds, rate))
+               - sum(ch.isalpha() for ch in short) / rate) < 0.05
+    # nothing measured yet, or nothing to say: SILMA's own estimate, never a wild speed
+    assert w.speed_for(gen, ref_text, ref_seconds, None) == 1.0 and w.speed_for("...", ref_text, ref_seconds, rate) == 1.0
+    assert 0.7 <= w.speed_for(gen, ref_text, 60.0, rate) <= 3.0
+
+
+def test_my_pace_is_measured_from_my_recordings(client, fake_llm, session):
+    pid = make_project(client)
+    assert vs.speaking_rate(session, uuid.UUID(pid)) is None  # nothing recorded yet
+    sentences = client.get(f"/api/v1/projects/{pid}/voice/training").json()["sentences"]
+    picks = [s for s in sentences if not any(ch.isdigit() for ch in s["text"])][:3]
+    for s in picks:
+        r = client.post(f"/api/v1/projects/{pid}/voice/training/{s['index']}",
+                        files={"file": ("a.webm", recording(4), "audio/webm")})
+        assert r.status_code == 200
+    notes = {n.transcript: n.duration_ms for n in session.query(VoiceNote).all()}
+    expected = sorted(sum(ch.isalpha() for ch in t) / (ms / 1000) for t, ms in notes.items())[1]
+    assert vs.speaking_rate(session, uuid.UUID(pid)) == round(min(18.0, max(6.0, expected)), 2)
+
+
+def test_a_reference_longer_than_silma_takes_is_not_used(client, fake_llm, session):
+    """SILMA cuts references over 8 s and swaps our exact words for its own transcription of the cut."""
+    pid = make_project(client)
+    client.post(f"/api/v1/projects/{pid}/voice/training/0", files={"file": ("a.webm", recording(10), "audio/webm")})
+    assert vs.references(session, uuid.UUID(pid)) == []
+    client.post(f"/api/v1/projects/{pid}/voice/training/1", files={"file": ("a.webm", recording(6), "audio/webm")})
+    assert [r["text"] for r in vs.references(session, uuid.UUID(pid))] == [vs.SENTENCES[1]]
+
+
+def test_lines_generated_by_the_old_setup_are_generated_again(client, fake_llm, session, monkeypatch):
+    from app.video import clone
+
+    pid, iid = video_campaign(client, fake_llm, mode="clone")
+    for i in range(3):  # enough of his voice to measure his pace
+        client.post(f"/api/v1/projects/{pid}/voice/training/{i}", files={"file": ("a.webm", recording(5), "audio/webm")})
+    fake_engine.jobs.clear()
+    monkeypatch.setattr(clone, "_run", fake_engine)
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert vs.fill_clone_takes(session, item) == len(vs.lines_for(item))
+    job = fake_engine.jobs[0]
+    assert job["steps"] == 32 and job["rate"] == vs.speaking_rate(session, uuid.UUID(pid))
+    assert vs.fill_clone_takes(session, item) == 0  # up to date: nothing generated again
+    takes = copy.deepcopy(item.design["voice_takes"])
+    first = vs.line_key(vs.lines_for(item)[0])
+    takes[first].pop("v")  # made before this fix
+    item.design = {**item.design, "voice_takes": takes}
+    session.commit()
+    assert vs.fill_clone_takes(session, item) == 1
+    assert [ln["text"] for ln in fake_engine.jobs[-1]["lines"]] == [vs.lines_for(item)[0]]

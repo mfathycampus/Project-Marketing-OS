@@ -14,7 +14,8 @@ from app.config import settings
 
 log = logging.getLogger(__name__)
 WORKER = Path(__file__).resolve().parents[2] / "voice_engine" / "silma_worker.py"
-TIMEOUT_BASE, TIMEOUT_PER_LINE = 240, 180  # CPU: model load ~30 s, then roughly 10x real time per line
+TIMEOUT_BASE, TIMEOUT_PER_LINE = 240, 360  # CPU: model load ~30 s, then roughly 20x real time per line
+STEPS = 32  # SILMA defaults to 16: faster, but the voice comes out duller and less like him
 
 
 class CloneError(RuntimeError):
@@ -26,8 +27,9 @@ def available() -> bool:
 
 
 def generate(lines: list[str], ref: str, ref_text: str, ckpt: str = "", pronunciations: dict | None = None,
-             runner=None) -> list[bytes | None]:
-    """WAV bytes per line (None for a line that failed), in the narration format (24 kHz mono, trimmed)."""
+             runner=None, rate: float | None = None) -> list[bytes | None]:
+    """WAV bytes per line (None for a line that failed), in the narration format (24 kHz mono, trimmed).
+    `rate`: his speaking pace in letters per second (voice_studio.speaking_rate); lines are sized to it."""
     if not lines:
         return []
     from app.video import voice
@@ -35,7 +37,8 @@ def generate(lines: list[str], ref: str, ref_text: str, ckpt: str = "", pronunci
     with tempfile.TemporaryDirectory() as tmp:
         outs = [str(Path(tmp) / f"l{i}.wav") for i in range(len(lines))]
         job = {"ref": ref, "ref_text": ref_text, "ckpt": ckpt or "", "pronunciations": pronunciations or {},
-               "threads": settings.voice_clone_threads, "lines": [{"text": t, "out": o} for t, o in zip(lines, outs)]}
+               "threads": settings.voice_clone_threads, "steps": STEPS, "rate": rate,
+               "lines": [{"text": t, "out": o} for t, o in zip(lines, outs)]}
         (runner or _run)(job, TIMEOUT_BASE + TIMEOUT_PER_LINE * len(lines))
         result = []
         for o in outs:

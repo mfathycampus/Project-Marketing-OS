@@ -252,7 +252,9 @@ def get_note(session: Session, project_id, note_id: uuid.UUID) -> VoiceNote:
 # ---------------------------------------------------------------- generated voice ("clone" mode)
 from app.voice_training import SENTENCES  # noqa: E402
 
-REF_MIN, REF_MAX, REF_BEST = 3.0, 12.0, 7.0  # a clean clip of a few seconds clones best
+REF_MIN, REF_MAX, REF_BEST = 3.0, 8.0, 7.0  # a clean clip of a few seconds clones best; SILMA cuts anything
+# over 8.05 s and then replaces our exact words with its own transcription of the cut
+CLONE_VERSION = 2  # generated lines from an older engine setup are generated again (2: his pace, 32 steps)
 
 
 def _settings_key(project_id) -> str:
@@ -301,13 +303,30 @@ def references(session: Session, project_id, storage: LocalStorage | None = None
     return sorted(out, key=lambda r: (r["id"] != chosen, abs(r["ms"] / 1000 - REF_BEST)))
 
 
+def speaking_rate(session: Session, project_id) -> float | None:
+    """His own pace in letters per second (diacritics and spaces not counted), the median over his recordings:
+    generated lines are sized to it. None until there are a few recordings to measure."""
+    rates = []
+    for n in session.scalars(select(VoiceNote).where(VoiceNote.project_id == project_id,
+                                                     VoiceNote.question_key.startswith(TRAIN))):
+        rates.append((n.transcript, n.duration_ms))
+    for it in session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
+                                                        ContentItem.media_type == "video")):
+        rates += [(t.get("line"), t.get("ms", 0)) for t in takes_of(it).values() if not t.get("auto")]
+    rates = sorted(sum(ch.isalpha() for ch in text) / (ms / 1000) for text, ms in rates
+                   if text and ms and ms >= 1000 and not re.search(r"\d", text))
+    if len(rates) < 3:
+        return None
+    return round(min(18.0, max(6.0, rates[len(rates) // 2])), 2)
+
+
 def clone_ready(session: Session, project_id) -> tuple[bool, str]:
     from app.video import clone
 
     if not clone.available():
         return False, "محرك صوتك غير مثبت على السيرفر بعد (deploy/setup-voice-clone.sh)"
     if not references(session, project_id):
-        return False, "سجّل جملة واحدة على الأقل (3 لـ 12 ثانية) من «تدريب صوتي» أو من سطور فيديو"
+        return False, "سجّل جملة واحدة على الأقل (3 لـ 8 ثواني) من «تدريب صوتي» أو من سطور فيديو"
     return True, ""
 
 
@@ -319,7 +338,8 @@ def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage 
     storage = storage or LocalStorage()
     lines = lines_for(item)
     takes = takes_of(item)
-    todo = [(i, t) for i, t in enumerate(lines) if line_key(t) not in takes]
+    stale = {k for k, t in takes.items() if t.get("auto") and t.get("v") != CLONE_VERSION}
+    todo = [(i, t) for i, t in enumerate(lines) if line_key(t) not in takes or line_key(t) in stale]
     if not todo:
         return 0
     refs = references(session, item.project_id, storage)
@@ -328,7 +348,8 @@ def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage 
     ref = refs[0]
     wavs = clone.generate([t for _, t in todo], str(storage._path(ref["key"])), ref["text"],
                           model_path(item.project_id, storage),
-                          clone_settings(item.project_id, storage).get("pronunciations") or {}, runner=runner)
+                          clone_settings(item.project_id, storage).get("pronunciations") or {}, runner=runner,
+                          rate=speaking_rate(session, item.project_id))
     from app.video import voice
 
     made = 0
@@ -338,7 +359,7 @@ def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage 
         k = line_key(t)
         key = f"voice/{item.project_id}/{item.id}/{k}.auto.wav"
         storage.put(key, wav)
-        takes[k] = {"key": key, "ms": int(voice.wav_seconds(wav) * 1000), "line": t, "auto": True}
+        takes[k] = {"key": key, "ms": int(voice.wav_seconds(wav) * 1000), "line": t, "auto": True, "v": CLONE_VERSION}
         made += 1
     item.design = {**(item.design or {}), "voice_takes": takes}
     session.commit()
