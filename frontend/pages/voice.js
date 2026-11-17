@@ -124,8 +124,9 @@ function Revoice({ pid, ui, onDone }) {
   return html`<div class="card">
     <h2>فيديوهات اتعملت مش بصوتك</h2>
     ${plan.redo.length > 0 && html`<p>${plan.redo.length} فيديو لسه ما اتنشرش، اتعمل ${plan.mode === "off" ? "من غير صوت" : "بالصوت الآلي"} أو قبل ما صوتك يجهز.
-      نقدر نعيد إنتاجهم بصوتك المولّد: النشر المتجدول ليهم هيتلغى، وكل فيديو يرجعلك للاعتماد بعد ما يخلص.</p>
-      <ul class="muted">${plan.redo.slice(0, 8).map((r) => html`<li key=${r.id}>${r.headline}${r.date ? ` · ${r.date}` : ""}</li>`)}${plan.redo.length > 8 ? html`<li>و${plan.redo.length - 8} غيرهم</li>` : ""}</ul>`}
+      نقدر نعيد إنتاجهم بصوتك المولّد: النشر المتجدول ليهم هيتلغى، وكل فيديو يرجعلك للاعتماد بعد ما يخلص.
+      الفيديوهات اللي حوّلتها صور (ولسه ما جاش يومها) بترجع فيديو.</p>
+      <ul class="muted">${plan.redo.slice(0, 8).map((r) => html`<li key=${r.id}>${r.headline}${r.date ? ` · ${r.date}` : ""}${r.back_to_video ? " · (اتحوّل صورة: هيرجع فيديو)" : ""}</li>`)}${plan.redo.length > 8 ? html`<li>و${plan.redo.length - 8} غيرهم</li>` : ""}</ul>`}
     ${plan.published.length > 0 && html`<p class="muted">${plan.published.length} فيديو اتنشر فعلًا على المنصات، ودول مش هيتغيروا (المنصات ما بتسمحش باستبدال فيديو منشور).</p>`}
     ${plan.redo.length > 0 && (plan.ready
       ? html`<button class="primary" disabled=${busy} onClick=${run}>${busy ? "جارٍ..." : `أعد إنتاج ${plan.redo.length} فيديو بصوتي`}</button>`
