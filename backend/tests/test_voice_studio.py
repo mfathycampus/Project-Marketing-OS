@@ -338,3 +338,31 @@ def test_lines_generated_by_the_old_setup_are_generated_again(client, fake_llm, 
     session.commit()
     assert vs.fill_clone_takes(session, item) == 1
     assert [ln["text"] for ln in fake_engine.jobs[-1]["lines"]] == [vs.lines_for(item)[0]]
+
+
+def test_training_notebook_is_built_from_its_source():
+    """The app serves tools/train_my_voice.ipynb; tools/train_my_voice.py is what gets edited and reviewed."""
+    import importlib.util
+    import json
+    from pathlib import Path
+
+    tools = Path(vs.__file__).resolve().parents[2] / "tools"
+    spec = importlib.util.spec_from_file_location("build_notebook", tools / "build_notebook.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    built = b.notebook((tools / "train_my_voice.py").read_text(encoding="utf-8"))
+    served = json.loads((tools / "train_my_voice.ipynb").read_text(encoding="utf-8"))
+    assert served["cells"] == built["cells"], "run: python tools/build_notebook.py"
+
+
+def test_training_notebook_really_trains():
+    """Three things that made the first notebook produce SILMA unchanged (found by running it end to end):
+    SILMA's model.pt is a full training state, so F5's trainer resumed it (every epoch skipped, learning rate ~0,
+    EMA frozen at step 646330); F5 1.1.7 drops the last <100 rows of the dataset; and its data script takes a
+    folder, not a csv."""
+    from pathlib import Path
+
+    src = (Path(vs.__file__).resolve().parents[2] / "tools" / "train_my_voice.py").read_text(encoding="utf-8")
+    assert "--pretrain {WORK}/model_init.pt" in src and "--pretrain {SILMA}/model.pt" not in src
+    assert 'torch.save({"ema_model_state_dict": ema}, dst)' in src and 'ema["step"] = torch.zeros_like' in src
+    assert "writer.finalize()" in src and "prepare_csv_wavs.py {DS} {OUT}" not in src
