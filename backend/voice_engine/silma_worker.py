@@ -4,7 +4,11 @@ Runs in its own Python environment (deploy/setup-voice-clone.sh), never imported
 as JSON on stdin and reads one JSON line per finished line on stdout.
 
     {"ref": "/path/ref.wav", "ref_text": "exact words of ref", "ckpt": "/path/model_mine.pt" | "",
-     "pronunciations": {"جرب": "جَرِّبْ"}, "lines": [{"text": "...", "out": "/path/out.wav"}], "steps": 16}
+     "pronunciations": {"جرب": "جَرِّبْ"}, "lines": [{"text": "...", "out": "/path/out.wav"}], "steps": 32,
+     "rate": 11.7}
+
+`rate` is the owner's own speaking pace (letters per second, measured from his recordings): every line is sized
+to it (speed_for), instead of SILMA's estimate, which made generated lines a third slower than he speaks.
 
 A fine-tuned checkpoint (trained on the owner's recordings, tools/train_my_voice.ipynb) replaces the base
 weights; without one, the voice is cloned from the reference clip alone.
@@ -15,6 +19,7 @@ import sys
 import time
 
 DIACRITICS = re.compile(r"[ً-ْٰ]")
+TASHKEEL = re.compile(r"[\u064B-\u0652]")  # what SILMA counts as diacritics (infer_process)
 
 ONES = ["صفر", "واحد", "اثنين", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة", "عشرة", "أحد عشر",
         "اثنا عشر", "ثلاثة عشر", "أربعة عشر", "خمسة عشر", "ستة عشر", "سبعة عشر", "ثمانية عشر", "تسعة عشر"]
@@ -66,6 +71,47 @@ def prepare(text: str, fixes: dict, tashkeel) -> str:
     return " ".join(out)
 
 
+def silma_batches(text: str) -> list[str]:
+    """The texts SILMA actually sizes for a line (infer_process): chunks of up to 120 characters, the last word
+    normalised and ". " appended at the end. Taken from the installed library so they always match it."""
+    try:
+        from silma_tts.infer.utils_infer import chunk_text, normalize_last_word
+    except Exception:  # noqa: BLE001 - the line itself is a close enough stand-in
+        return [text]
+    batches = chunk_text(text, max_chars=120) or [text]
+    last = normalize_last_word(batches[-1])
+    if last and last[-1] not in ".,،؟؛:!?;":
+        last = last.strip() + ". "
+    return batches[:-1] + [last]
+
+
+def speed_for(gen: str, ref_text: str, ref_seconds: float, rate: float | None, batches: list[str] | None = None) -> float:
+    """The `speed` that makes a line last as long as the owner would take to say it.
+
+    SILMA sizes a line from the reference's seconds per character: it counts every diacritic as a character (a
+    fully diacritised line is ~1.8x longer than its letters) but only divides by a flat 1.3 for that, it counts the
+    second of silence it appends to the reference as speech, and it slows chunks under 25 characters by another
+    1.3. Run through the library itself, that asked for about twice his duration for every line, and the voice
+    came out slow and flat, unlike him. Same arithmetic as infer_process, solved for `letters / rate` seconds."""
+    letters = sum(ch.isalpha() for ch in gen)
+    if not rate or rate <= 0 or not letters or not ref_text or ref_seconds <= 0:
+        return 1.0
+    ref_len = len(ref_text) + (1 if len(ref_text[-1].encode("utf-8")) == 1 else 0)  # it appends a space
+    factor = 1.3 if TASHKEEL.search(gen) and len(TASHKEEL.findall(gen)) / len(gen) > 0.2 else 1.0
+    estimate = sum(ref_seconds / ref_len * len(b) * (1.3 if len(b) < 25 else 1.0) for b in (batches or [gen]))
+    return round(max(0.7, min(3.0, estimate / factor / (letters / rate))), 3)
+
+
+def _reference(path: str, text: str):
+    """The reference as SILMA will use it (silence trimmed, a second appended; cached by the library), and its
+    length in seconds, so speed_for sees the same numbers as the model."""
+    from pydub import AudioSegment
+    from silma_tts.infer.utils_infer import preprocess_ref_audio_text
+
+    ref, ref_text = preprocess_ref_audio_text(path, text, show_info=lambda *a: None)
+    return ref_text, AudioSegment.from_file(ref).duration_seconds
+
+
 def main() -> int:
     job = json.loads(sys.stdin.read())
     import torch
@@ -90,16 +136,21 @@ def main() -> int:
 
     model = utils_infer.load_tashkeel_model()
     fixes = {bare(k): v for k, v in (job.get("pronunciations") or {}).items()}
+    try:
+        ref_text, ref_seconds = _reference(job["ref"], job["ref_text"])
+    except Exception:  # noqa: BLE001 - without it the line keeps SILMA's own estimate
+        ref_text, ref_seconds = "", 0.0
     for ln in job["lines"]:
         t = time.time()
         text = prepare(ln["text"], fixes, lambda s: model.do_tashkeel(s))
+        speed = speed_for(text, ref_text, ref_seconds, job.get("rate"), silma_batches(text)) * float(job.get("speed") or 1.0)
         try:
             wav, sr, _ = tts.infer(ref_file=job["ref"], ref_text=job["ref_text"], gen_text=text, file_wave=ln["out"],
-                                   seed=int(job.get("seed") or 7), speed=float(job.get("speed") or 1.0),
-                                   nfe_step=int(job.get("steps") or 16), remove_silence=True, show_info=lambda *a: None,
+                                   seed=int(job.get("seed") or 7), speed=speed,
+                                   nfe_step=int(job.get("steps") or 32), remove_silence=True, show_info=lambda *a: None,
                                    normalize_numbers=False)
             print(json.dumps({"out": ln["out"], "ok": True, "text": text, "seconds": round(time.time() - t, 1),
-                              "audio": round(len(wav) / sr, 2)}, ensure_ascii=False), flush=True)
+                              "audio": round(len(wav) / sr, 2), "speed": speed}, ensure_ascii=False), flush=True)
         except Exception as exc:  # noqa: BLE001 - one bad line must not lose the others
             print(json.dumps({"out": ln["out"], "ok": False, "error": str(exc)[:300]}, ensure_ascii=False), flush=True)
     return 0
