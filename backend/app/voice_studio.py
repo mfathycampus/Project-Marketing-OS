@@ -303,6 +303,34 @@ def references(session: Session, project_id, storage: LocalStorage | None = None
     return sorted(out, key=lambda r: (r["id"] != chosen, abs(r["ms"] / 1000 - REF_BEST)))
 
 
+def _model_tag(project_id, storage: LocalStorage | None = None) -> str:
+    """Which weights generate his voice: a new upload starts its own record of how it behaves."""
+    p = model_path(project_id, storage)
+    if not p:
+        return "base"
+    st = Path(p).stat()
+    return f"mine:{st.st_size}:{int(st.st_mtime)}"
+
+
+def clone_fill(project_id, storage: LocalStorage | None = None) -> float | None:
+    """The median share of its time the current model fills with speech, from the lines it made (None until seen)."""
+    rec = clone_settings(project_id, storage).get("fill") or {}
+    seen = (rec.get("seen") or []) if rec.get("model") == _model_tag(project_id, storage) else []
+    return sorted(seen)[len(seen) // 2] if seen else None
+
+
+def learn_fill(project_id, report: list[dict], storage: LocalStorage | None = None) -> None:
+    """Keep the last 10 measurements the engine reported (clone.generate(report=...))."""
+    new = [r["fill_seen"] for r in report if r.get("ok") and isinstance(r.get("fill_seen"), (int, float))
+           and 0.1 <= r["fill_seen"] <= 5]
+    if not new:
+        return
+    tag = _model_tag(project_id, storage)
+    rec = clone_settings(project_id, storage).get("fill") or {}
+    seen = (rec.get("seen") or []) if rec.get("model") == tag else []
+    save_clone_settings(project_id, {"fill": {"model": tag, "seen": (seen + new)[-10:]}}, storage)
+
+
 def speaking_rate(session: Session, project_id) -> float | None:
     """His own pace in letters per second (diacritics and spaces not counted), the median over his recordings:
     generated lines are sized to it. None until there are a few recordings to measure."""
@@ -346,10 +374,13 @@ def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage 
     if not refs:
         raise clone.CloneError("مفيش تسجيل مرجعي لصوتك: سجّل جملة من «تدريب صوتي»")
     ref = refs[0]
+    report: list[dict] = []
     wavs = clone.generate([t for _, t in todo], str(storage._path(ref["key"])), ref["text"],
                           model_path(item.project_id, storage),
                           clone_settings(item.project_id, storage).get("pronunciations") or {}, runner=runner,
-                          rate=speaking_rate(session, item.project_id))
+                          rate=speaking_rate(session, item.project_id), fill=clone_fill(item.project_id, storage),
+                          report=report)
+    learn_fill(item.project_id, report, storage)
     from app.video import voice
 
     made = 0

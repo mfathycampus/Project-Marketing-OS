@@ -1,4 +1,6 @@
 """Voice studio API: record the lines of video posts in your own voice, and answer questions by voice."""
+import re
+import time
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
@@ -223,25 +225,96 @@ class TryIn(BaseModel):
     text: str = Field(min_length=2, max_length=200)
 
 
+TRY_STALE = 45 * 60  # a sample still "running" after this was lost (e.g. the server restarted mid-way)
+
+
+def _try_key(project_id) -> str:
+    return f"voice/{project_id}/try/current.json"
+
+
+def _try_status(project_id) -> dict:
+    import json
+
+    try:
+        st = json.loads(LocalStorage().get(_try_key(project_id)).decode("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if st.get("status") == "running" and time.time() - st.get("started", 0) > TRY_STALE:
+        st = {**st, "status": "error", "error": "التوليد وقف قبل ما يخلص؛ جرّب تاني"}
+    return st
+
+
+def _save_try(project_id, st: dict) -> dict:
+    import json
+
+    LocalStorage().put(_try_key(project_id), json.dumps(st, ensure_ascii=False).encode("utf-8"))
+    return st
+
+
+def _make_try(project_id, job_id: str, text: str) -> None:
+    """In the background: one sentence in his generated voice (a few minutes on the server's CPU)."""
+    from app import db
+    from app.video import clone
+
+    st = _try_status(project_id)
+    try:
+        with db.SessionLocal() as session:
+            ref = vs.references(session, project_id)[0]
+            rate = vs.speaking_rate(session, project_id)
+        settings_ = vs.clone_settings(project_id)
+        report: list[dict] = []
+        wav = clone.generate([text], str(LocalStorage()._path(ref["key"])), ref["text"], vs.model_path(project_id),
+                             settings_.get("pronunciations") or {}, rate=rate, fill=vs.clone_fill(project_id),
+                             report=report)[0]
+        vs.learn_fill(project_id, report)
+        if not wav:
+            raise clone.CloneError("تعذّر توليد الجملة")
+        LocalStorage().put(f"voice/{project_id}/try/{job_id}.wav", wav)
+        _save_try(project_id, {**st, "status": "done", "seconds": round(time.time() - st.get("started", time.time()))})
+    except Exception as exc:  # noqa: BLE001 - the page shows why
+        _save_try(project_id, {**st, "status": "error", "error": str(exc)[:300]})
+
+
 @router.post("/projects/{project_id}/voice/try")
 def try_voice(project_id: uuid.UUID, body: TryIn, session: Session = Depends(get_session, scope="function")):
-    """Say one sentence in his generated voice, to hear it before switching the videos to it (~1 minute on CPU)."""
-    from app.video import clone
+    """Start saying one sentence in his generated voice, to hear it before switching the videos to it. Returns at
+    once; the page polls GET .../voice/try/{id}. A second click while one is running gets the running one."""
+    import threading
 
     _project(session, project_id)
     ready, why = vs.clone_ready(session, project_id)
     if not ready:
         raise HTTPException(409, why)
-    ref = vs.references(session, project_id)[0]
-    st = vs.clone_settings(project_id)
+    cur = _try_status(project_id)
+    if cur.get("status") == "running":
+        return cur
+    if re.fullmatch(r"[0-9a-f]{32}", cur.get("id", "")):  # only the latest sample is kept
+        LocalStorage()._path(f"voice/{project_id}/try/{cur['id']}.wav").unlink(missing_ok=True)
+    job_id = uuid.uuid4().hex
+    st = _save_try(project_id, {"id": job_id, "status": "running", "text": body.text, "started": time.time()})
+    threading.Thread(target=_make_try, args=(project_id, job_id, body.text), daemon=True).start()
+    return st
+
+
+@router.get("/projects/{project_id}/voice/try/{job_id}")
+def try_status(project_id: uuid.UUID, job_id: str, session: Session = Depends(get_session, scope="function")):
+    _project(session, project_id)
+    st = _try_status(project_id)
+    if st.get("id") != job_id:
+        raise HTTPException(404, "التجربة دي مش موجودة")
+    return {**st, "elapsed": round(time.time() - st.get("started", time.time()))}
+
+
+@router.get("/projects/{project_id}/voice/try/{job_id}/audio")
+def try_audio(project_id: uuid.UUID, job_id: str, session: Session = Depends(get_session, scope="function")):
+    _project(session, project_id)
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(404)
     try:
-        wav = clone.generate([body.text], str(LocalStorage()._path(ref["key"])), ref["text"], vs.model_path(project_id),
-                             st.get("pronunciations") or {}, rate=vs.speaking_rate(session, project_id))[0]
-    except clone.CloneError as exc:
-        raise HTTPException(503, str(exc))
-    if not wav:
-        raise HTTPException(500, "تعذّر توليد الجملة")
-    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        data = LocalStorage().get(f"voice/{project_id}/try/{job_id}.wav")
+    except OSError:
+        raise HTTPException(404, "لسه ما خلصش")
+    return Response(data, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/projects/{project_id}/voice/revoice")

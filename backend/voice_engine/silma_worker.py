@@ -137,6 +137,16 @@ def speak(infer, text: str, out: str, speed: float, target: float | None, second
     return tries
 
 
+def fill_seen(tries: list[dict], target: float | None, base: float) -> float | None:
+    """How much of the time it was given (at speed `base` the line is given exactly its target length) the model
+    filled with speech: audio = target * base / speed * fill. The app keeps the recent values and passes their
+    median back as `fill`, so later lines start at the right speed and rarely need a second try."""
+    if not target or not base:
+        return None
+    seen = sorted(t["audio"] / target * t["speed"] / base for t in tries if t.get("audio"))
+    return round(seen[len(seen) // 2], 3) if seen else None
+
+
 def _reference(path: str, text: str):
     """The reference as SILMA will use it (silence trimmed, a second appended; cached by the library), and its
     length in seconds, so speed_for sees the same numbers as the model."""
@@ -178,7 +188,8 @@ def main() -> int:
     for ln in job["lines"]:
         t = time.time()
         text = prepare(ln["text"], fixes, lambda s: model.do_tashkeel(s))
-        speed = speed_for(text, ref_text, ref_seconds, job.get("rate"), silma_batches(text)) * float(job.get("speed") or 1.0)
+        base = speed_for(text, ref_text, ref_seconds, job.get("rate"), silma_batches(text)) * float(job.get("speed") or 1.0)
+        speed = round(max(0.3, min(3.0, base * float(job.get("fill") or 1.0))), 3)  # what this model was seen to do
         rate = job.get("rate")
         target = sum(ch.isalpha() for ch in text) / rate if rate else None
 
@@ -189,7 +200,8 @@ def main() -> int:
         try:
             tries = speak(infer, text, ln["out"], speed, target)
             print(json.dumps({"out": ln["out"], "ok": True, "text": text, "seconds": round(time.time() - t, 1),
-                              "target": target and round(target, 2), "tries": tries}, ensure_ascii=False), flush=True)
+                              "target": target and round(target, 2), "tries": tries,
+                              "fill_seen": fill_seen(tries, target, base)}, ensure_ascii=False), flush=True)
         except Exception as exc:  # noqa: BLE001 - one bad line must not lose the others
             print(json.dumps({"out": ln["out"], "ok": False, "error": str(exc)[:300]}, ensure_ascii=False), flush=True)
     return 0
