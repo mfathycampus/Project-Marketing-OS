@@ -20,9 +20,24 @@ def sh(cmd):
     print("$", cmd, flush=True); subprocess.run(cmd, shell=True, check=True)
 if not os.path.isdir(F5):
     sh(f"git clone -q --depth 1 --branch 1.1.7 https://github.com/SWivid/F5-TTS.git {F5}")
-sh(f"cd {F5} && {PY} -m pip install -q -e .")
-# F5-TTS pins numpy 1.26: the newest pyarrow / datasets need numpy 2 and would stop the data step
-sh(f"{PY} -m pip install -q catt_tashkeel==1.0.2 'huggingface_hub>=0.23' 'pyarrow>=15,<20' 'datasets>=3,<4'")
+# F5-TTS 1.1.7 pins numpy 1.26 (no build for Colab's Python 3.13), an old gradio and pydantic: install it without
+# its pins and keep Colab's own torch and numpy. gradio (its web UI) is not needed to train.
+sh(f"cd {F5} && {PY} -m pip install -q --no-deps -e .")
+sh(f"{PY} -m pip install -q accelerate cached_path click datasets 'ema_pytorch>=0.5.2' 'hydra-core>=1.3.0' jieba librosa "
+   f"matplotlib pydub pypinyin safetensors soundfile tomli torchdiffeq 'tqdm>=4.65.0' transformers "
+   f"transformers_stream_generator unidecode vocos wandb 'x_transformers>=1.31.14' "
+   f"catt_tashkeel==1.0.2 'huggingface_hub>=0.23'")
+# Read the recordings with soundfile: newer torchaudio needs an extra decoder (torchcodec) matched to the torch build
+for path, old, new in [
+        (f"{F5}/src/f5_tts/model/dataset.py", "audio, source_sample_rate = torchaudio.load(audio_path)",
+         "import soundfile as _sf; _a, source_sample_rate = _sf.read(audio_path, dtype='float32', always_2d=True); "
+         "audio = torch.from_numpy(_a.T.copy())"),
+        (f"{F5}/src/f5_tts/train/datasets/prepare_csv_wavs.py", "audio, sample_rate = torchaudio.load(audio_path)",
+         "import soundfile as _sf, torch; _a, sample_rate = _sf.read(audio_path, dtype='float32', always_2d=True); "
+         "audio = torch.from_numpy(_a.T.copy())")]:
+    code = open(path, encoding="utf-8").read()
+    if old in code:
+        open(path, "w", encoding="utf-8").write(code.replace(old, new, 1))
 sh(f"{PY} -c \"from huggingface_hub import snapshot_download; snapshot_download('silma-ai/silma-tts', local_dir='{SILMA}', "
    f"allow_patterns=['model.pt', 'vocab.txt', 'finetune_cli.py', 'config.yaml'])\"")
 print("تمام: الأدوات اتثبتت")
