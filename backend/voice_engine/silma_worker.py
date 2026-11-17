@@ -112,6 +112,9 @@ def spoken_seconds(path: str) -> float:
     return (loud[-1] - loud[0]) / sr if loud else 0.0
 
 
+RESPONSE = 1.5  # length ~ speed ** -1.5: his trained model at speed s gave 0.43 of the target, at 0.43*s 1.53 of it
+
+
 def speak(infer, text: str, out: str, speed: float, target: float | None, seconds=spoken_seconds) -> list[dict]:
     """Generate a line; when it comes out far from the owner's own length for it (`target` seconds), generate it
     once more with the speed scaled by what came out, and keep the closer of the two.
@@ -126,7 +129,7 @@ def speak(infer, text: str, out: str, speed: float, target: float | None, second
     import shutil
 
     shutil.copy(out, out + ".first")
-    second = round(max(0.4, min(3.0, speed * tries[0]["audio"] / target)), 3)
+    second = round(max(0.3, min(3.0, speed * (tries[0]["audio"] / target) ** (1 / RESPONSE))), 3)
     infer(text, out, second)
     tries.append({"speed": second, "audio": round(seconds(out), 2)})
     if abs(tries[0]["audio"] / target - 1) < abs(tries[1]["audio"] / target - 1):
@@ -135,6 +138,17 @@ def speak(infer, text: str, out: str, speed: float, target: float | None, second
     else:
         tries[1]["kept"] = True
     return tries
+
+
+def fill_seen(tries: list[dict], target: float | None, base: float) -> float | None:
+    """The speed factor (on `base`, which gives a line exactly its target length on paper) at which this model
+    would hit the target, from what each try gave: audio / target = (speed / (base * fill)) ** -RESPONSE. The app
+    keeps the recent values and passes their median back as `fill`, so later lines start at the right speed and
+    rarely need a second try."""
+    if not target or not base:
+        return None
+    seen = sorted(t["speed"] / base * (t["audio"] / target) ** (1 / RESPONSE) for t in tries if t.get("audio"))
+    return round(seen[len(seen) // 2], 3) if seen else None
 
 
 def _reference(path: str, text: str):
@@ -178,7 +192,8 @@ def main() -> int:
     for ln in job["lines"]:
         t = time.time()
         text = prepare(ln["text"], fixes, lambda s: model.do_tashkeel(s))
-        speed = speed_for(text, ref_text, ref_seconds, job.get("rate"), silma_batches(text)) * float(job.get("speed") or 1.0)
+        base = speed_for(text, ref_text, ref_seconds, job.get("rate"), silma_batches(text)) * float(job.get("speed") or 1.0)
+        speed = round(max(0.3, min(3.0, base * float(job.get("fill") or 1.0))), 3)  # what this model was seen to do
         rate = job.get("rate")
         target = sum(ch.isalpha() for ch in text) / rate if rate else None
 
@@ -189,7 +204,8 @@ def main() -> int:
         try:
             tries = speak(infer, text, ln["out"], speed, target)
             print(json.dumps({"out": ln["out"], "ok": True, "text": text, "seconds": round(time.time() - t, 1),
-                              "target": target and round(target, 2), "tries": tries}, ensure_ascii=False), flush=True)
+                              "target": target and round(target, 2), "tries": tries,
+                              "fill_seen": fill_seen(tries, target, base)}, ensure_ascii=False), flush=True)
         except Exception as exc:  # noqa: BLE001 - one bad line must not lose the others
             print(json.dumps({"out": ln["out"], "ok": False, "error": str(exc)[:300]}, ensure_ascii=False), flush=True)
     return 0

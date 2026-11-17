@@ -4,6 +4,8 @@ import copy
 import subprocess
 import uuid
 
+from app.config import settings
+
 import pytest
 
 from app import voice_studio as vs
@@ -375,17 +377,17 @@ def test_a_generated_line_far_from_my_length_is_generated_again(tmp_path):
     out = str(tmp_path / "l.wav")
     made = []
 
-    def model(fills):  # a stand-in model that fills `fills` of the time it is given, at speed 1 -> 2 s
+    def model(fills):  # a stand-in that answers speed like his model (length ~ speed ** -1.5): 2 s * fills at 1
         def infer(text, path, speed):
             made.append(speed)
-            open(path, "w").write(str(round(2.0 / speed * fills, 3)))
+            open(path, "w").write(str(round(2.0 * fills * speed ** -1.5, 3)))
         return infer
 
     seconds = lambda p: float(open(p).read())  # noqa: E731
     assert w.speak(model(1.0), "سطر", out, 1.0, 2.1, seconds) == [{"speed": 1.0, "audio": 2.0}]  # close enough
     made.clear()
     tries = w.speak(model(0.5), "سطر", out, 1.0, 2.0, seconds)  # comes out at half its length
-    assert made == [1.0, 0.5] and tries[1] == {"speed": 0.5, "audio": 2.0, "kept": True} and seconds(out) == 2.0
+    assert made == [1.0, 0.63] and tries[1]["kept"] and abs(seconds(out) - 2.0) < 0.02
 
     calls = iter([1.6, 9.0])  # the second try is worse: the first one stays
     def erratic(text, path, speed):
@@ -404,3 +406,79 @@ def test_spoken_seconds_ignores_the_silence_around_the_line(tmp_path):
     x[sr // 2: sr // 2 + int(1.5 * sr)] = (8000 * np.sin(np.arange(int(1.5 * sr)) / 7)).astype(np.int16)
     sf.write(tmp_path / "l.wav", x, sr, subtype="PCM_16")
     assert abs(_worker().spoken_seconds(str(tmp_path / "l.wav")) - 1.5) < 0.02
+
+
+def test_how_much_the_model_fills_is_learned_per_model(tmp_path, monkeypatch):
+    """What the engine measured on each line is kept (last 10, per uploaded model) and its median given back, so
+    the next lines start at the right speed instead of needing a second try."""
+    monkeypatch.setattr(settings, "storage_dir", str(tmp_path))
+    pid = uuid.uuid4()
+    assert vs.clone_fill(pid) is None
+    vs.learn_fill(pid, [{"ok": True, "fill_seen": 0.5}, {"ok": True, "fill_seen": 0.6}, {"ok": False},
+                        {"ok": True, "fill_seen": 40}, {"ok": True, "fill_seen": 0.4}])
+    assert vs.clone_fill(pid) == 0.5
+    vs.learn_fill(pid, [{"ok": True, "fill_seen": 0.55}] * 12)
+    assert len(vs.clone_settings(pid)["fill"]["seen"]) == 10 and vs.clone_fill(pid) == 0.55
+    model = tmp_path / "voice" / str(pid) / "model_mine.pt"
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_bytes(b"x" * 100)  # newly trained weights: their own record
+    assert vs.clone_fill(pid) is None
+
+
+def test_the_engine_reports_how_much_it_filled():
+    w = _worker()
+    # what his trained model really did with "مع معين تسجّل مرة وحدة بس" (target 1.8 s): 0.43 of it at the base
+    # speed, then 1.53 of it at 0.43 x base. Both tries point at the same speed factor, ~0.57
+    tries = [{"speed": 1.8, "audio": 0.774}, {"speed": 0.774, "audio": 2.754, "kept": True}]
+    assert abs(w.fill_seen(tries, 1.8, 1.8) - 0.57) < 0.01
+    assert all(abs(w.fill_seen([t], 1.8, 1.8) - 0.57) < 0.01 for t in tries)
+    assert w.fill_seen(tries, None, 1.8) is None
+
+
+def test_my_voice_sample_runs_in_the_background(client, fake_llm, session, tmp_path, monkeypatch):
+    """The sample takes minutes on the server: the click returns at once, the page asks for the result, and a
+    second click while it runs gets the same one instead of starting another."""
+    import time
+    from app.video import clone
+
+    monkeypatch.setattr(settings, "storage_dir", str(tmp_path))
+    monkeypatch.setattr(clone, "available", lambda: True)
+    pid = make_project(client)
+    client.post(f"/api/v1/projects/{pid}/voice/training/0", files={"file": ("a.webm", recording(5), "audio/webm")})
+    started = []
+    gate = __import__("threading").Event()
+
+    def engine(job, timeout):
+        started.append(job)
+        gate.wait(5)
+        fake_engine(job, timeout)
+        return [{"out": job["lines"][0]["out"], "ok": True, "fill_seen": 0.5}]
+
+    monkeypatch.setattr(clone, "_run", engine)
+    first = client.post(f"/api/v1/projects/{pid}/voice/try", json={"text": "جملة تجربة"}).json()
+    assert first["status"] == "running"
+    again = client.post(f"/api/v1/projects/{pid}/voice/try", json={"text": "جملة تانية"}).json()
+    assert again["id"] == first["id"]
+    gate.set()
+    for _ in range(100):
+        st = client.get(f"/api/v1/projects/{pid}/voice/try/{first['id']}").json()
+        if st["status"] != "running":
+            break
+        time.sleep(0.1)
+    assert st["status"] == "done", st
+    audio = client.get(f"/api/v1/projects/{pid}/voice/try/{first['id']}/audio")
+    assert audio.status_code == 200 and audio.content[:4] == b"RIFF"
+    assert len(started) == 1 and vs.clone_fill(uuid.UUID(pid)) == 0.5  # learned from the sample
+    assert client.get(f"/api/v1/projects/{pid}/voice/try/{'0' * 32}").status_code == 404
+
+
+def test_voice_generations_wait_for_each_other(tmp_path, monkeypatch):
+    from app.video import clone
+
+    monkeypatch.setattr(settings, "storage_dir", str(tmp_path))
+    with clone._OneAtATime():
+        with pytest.raises(clone.CloneError):
+            with clone._OneAtATime(wait=0.3):
+                pass
+    with clone._OneAtATime(wait=0.3):  # free again
+        pass

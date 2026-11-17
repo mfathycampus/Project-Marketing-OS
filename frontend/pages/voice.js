@@ -136,11 +136,12 @@ function Revoice({ pid, ui, onDone }) {
 /* Training: read sentences aloud (the more minutes, the closer the generated voice), try the voice, upload the
    model trained in Google Colab, fix how words are pronounced. */
 function Training({ pid, ui, clone, mode, reload }) {
-  const { api, useFetch, Busy, toast, upload, postBlob, can } = ui;
+  const { api, useFetch, Busy, toast, upload, can } = ui;
   const [t, reloadT] = useFetch(`/projects/${pid}/voice/training`);
   const [busy, setBusy] = useState("");
   const [sample, setSample] = useState("سجّل الشاشة مرة وحدة، ومعين يكتب لك الدليل كامل.");
   const [audio, setAudio] = useState("");
+  const [waited, setWaited] = useState(0);  // seconds the sample has been generating
   const [pron, setPron] = useState(Object.entries(clone?.pronunciations || {}).map(([k, v]) => `${k} = ${v}`).join("\n"));
   if (!t) return html`<${Busy} text="تحميل..." />`;
   const pct = Math.min(100, Math.round((100 * t.minutes) / t.target_minutes));
@@ -150,10 +151,17 @@ function Training({ pid, ui, clone, mode, reload }) {
     try { const fd = new FormData(); fd.append("file", blob, "rec.webm"); await upload(`/projects/${pid}/voice/training/${x.index}`, fd); reloadT(); reload(); }
     catch {} finally { setBusy(""); }
   };
-  const tryVoice = async () => {
-    setBusy("try"); setAudio("");
+  const tryVoice = async () => {  // the server generates in the background (a few minutes); the page asks every 4 s
+    setBusy("try"); setAudio(""); setWaited(0);
     try {
-      setAudio(URL.createObjectURL(await postBlob(`/projects/${pid}/voice/try`, { text: sample })));
+      let st = await api(`/projects/${pid}/voice/try`, { method: "POST", body: { text: sample } });
+      while (st.status === "running") {
+        await new Promise((r) => setTimeout(r, 4000));
+        st = await api(`/projects/${pid}/voice/try/${st.id}`);
+        setWaited(st.elapsed || 0);
+      }
+      if (st.status === "done") setAudio(`/api/v1/projects/${pid}/voice/try/${st.id}/audio`);
+      else toast(st.error || "تعذّر توليد الجملة");
     } catch {} finally { setBusy(""); }
   };
   const useClone = async () => {
@@ -184,7 +192,7 @@ function Training({ pid, ui, clone, mode, reload }) {
     <div class="card"><h2>2) اسمع صوتك المولّد</h2>
       ${clone?.ready ? html`<p class="muted">اكتب أي جملة، والنظام يقولها بصوتك (بتاخد حوالي دقيقة).${clone.has_model ? " (بالنموذج المدرّب على صوتك)" : ""}</p>
         <textarea value=${sample} onInput=${(e) => setSample(e.target.value)}></textarea>
-        <div class="actions"><button class="primary" disabled=${!!busy} onClick=${tryVoice}>${busy === "try" ? html`<${Busy} text="بيتولد..." />` : "▶ قولها بصوتي"}</button>
+        <div class="actions"><button class="primary" disabled=${!!busy} onClick=${tryVoice}>${busy === "try" ? html`<${Busy} text=${`بيتولد... ${Math.floor(waited / 60)}:${String(waited % 60).padStart(2, "0")} (عادةً 3–6 دقايق)`} />` : "▶ قولها بصوتي"}</button>
           ${audio && html`<audio controls autoplay src=${audio}></audio>`}</div>
         ${mode !== "clone" && can("edit") && html`<p><button onClick=${useClone}>استخدم صوتي المولّد في كل الفيديوهات</button></p>`}`
       : html`<p class="muted">${clone?.why || ""}</p>`}
