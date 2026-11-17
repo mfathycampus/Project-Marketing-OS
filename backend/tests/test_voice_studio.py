@@ -366,3 +366,41 @@ def test_training_notebook_really_trains():
     assert "--pretrain {WORK}/model_init.pt" in src and "--pretrain {SILMA}/model.pt" not in src
     assert 'torch.save({"ema_model_state_dict": ema}, dst)' in src and 'ema["step"] = torch.zeros_like' in src
     assert "writer.finalize()" in src and "prepare_csv_wavs.py {DS} {OUT}" not in src
+
+
+def test_a_generated_line_far_from_my_length_is_generated_again(tmp_path):
+    """His trained model spoke a 1.6 s line in 0.8 s: the length is measured and the line made once more with the
+    speed scaled by what came out; the closer of the two is kept."""
+    w = _worker()
+    out = str(tmp_path / "l.wav")
+    made = []
+
+    def model(fills):  # a stand-in model that fills `fills` of the time it is given, at speed 1 -> 2 s
+        def infer(text, path, speed):
+            made.append(speed)
+            open(path, "w").write(str(round(2.0 / speed * fills, 3)))
+        return infer
+
+    seconds = lambda p: float(open(p).read())  # noqa: E731
+    assert w.speak(model(1.0), "سطر", out, 1.0, 2.1, seconds) == [{"speed": 1.0, "audio": 2.0}]  # close enough
+    made.clear()
+    tries = w.speak(model(0.5), "سطر", out, 1.0, 2.0, seconds)  # comes out at half its length
+    assert made == [1.0, 0.5] and tries[1] == {"speed": 0.5, "audio": 2.0, "kept": True} and seconds(out) == 2.0
+
+    calls = iter([1.6, 9.0])  # the second try is worse: the first one stays
+    def erratic(text, path, speed):
+        open(path, "w").write(str(next(calls)))
+    tries = w.speak(erratic, "سطر", out, 1.0, 2.0, seconds)
+    assert tries[0].get("kept") and seconds(out) == 1.6
+    assert w.speak(model(0.5), "سطر", out, 1.0, None, seconds) == [{"speed": 1.0, "audio": 1.0}]  # no pace known yet
+
+
+def test_spoken_seconds_ignores_the_silence_around_the_line(tmp_path):
+    import numpy as np
+    sf = pytest.importorskip("soundfile")
+
+    sr = 24000
+    x = np.zeros(sr * 3, dtype=np.int16)
+    x[sr // 2: sr // 2 + int(1.5 * sr)] = (8000 * np.sin(np.arange(int(1.5 * sr)) / 7)).astype(np.int16)
+    sf.write(tmp_path / "l.wav", x, sr, subtype="PCM_16")
+    assert abs(_worker().spoken_seconds(str(tmp_path / "l.wav")) - 1.5) < 0.02

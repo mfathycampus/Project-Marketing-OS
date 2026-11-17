@@ -102,6 +102,41 @@ def speed_for(gen: str, ref_text: str, ref_seconds: float, rate: float | None, b
     return round(max(0.7, min(3.0, estimate / factor / (letters / rate))), 3)
 
 
+def spoken_seconds(path: str) -> float:
+    """Seconds from the first to the last sound of a generated line, the way the app trims it afterwards
+    (app/video/voice.trim_silence: samples louder than 500, checked every 240)."""
+    import soundfile as sf
+
+    x, sr = sf.read(path, dtype="int16", always_2d=True)
+    loud = [i for i in range(0, len(x), 240) if abs(int(x[i, 0])) > 500]
+    return (loud[-1] - loud[0]) / sr if loud else 0.0
+
+
+def speak(infer, text: str, out: str, speed: float, target: float | None, seconds=spoken_seconds) -> list[dict]:
+    """Generate a line; when it comes out far from the owner's own length for it (`target` seconds), generate it
+    once more with the speed scaled by what came out, and keep the closer of the two.
+
+    How much of the time it is given the model fills with speech depends on the reference and the weights:
+    measured 100% with SILMA's sample voice, ~65% with the base model on his reference and ~50% with the model
+    trained on his recordings (it spoke a 1.6 s line in 0.8 s). So the length is measured, not assumed."""
+    infer(text, out, speed)
+    tries = [{"speed": speed, "audio": round(seconds(out), 2)}]
+    if not target or not tries[0]["audio"] or 0.85 <= tries[0]["audio"] / target <= 1.2:
+        return tries
+    import shutil
+
+    shutil.copy(out, out + ".first")
+    second = round(max(0.4, min(3.0, speed * tries[0]["audio"] / target)), 3)
+    infer(text, out, second)
+    tries.append({"speed": second, "audio": round(seconds(out), 2)})
+    if abs(tries[0]["audio"] / target - 1) < abs(tries[1]["audio"] / target - 1):
+        shutil.copy(out + ".first", out)
+        tries[0]["kept"] = True
+    else:
+        tries[1]["kept"] = True
+    return tries
+
+
 def _reference(path: str, text: str):
     """The reference as SILMA will use it (silence trimmed, a second appended; cached by the library), and its
     length in seconds, so speed_for sees the same numbers as the model."""
@@ -144,13 +179,17 @@ def main() -> int:
         t = time.time()
         text = prepare(ln["text"], fixes, lambda s: model.do_tashkeel(s))
         speed = speed_for(text, ref_text, ref_seconds, job.get("rate"), silma_batches(text)) * float(job.get("speed") or 1.0)
+        rate = job.get("rate")
+        target = sum(ch.isalpha() for ch in text) / rate if rate else None
+
+        def infer(gen, out, sp):
+            tts.infer(ref_file=job["ref"], ref_text=job["ref_text"], gen_text=gen, file_wave=out,
+                      seed=int(job.get("seed") or 7), speed=sp, nfe_step=int(job.get("steps") or 32),
+                      remove_silence=True, show_info=lambda *a: None, normalize_numbers=False)
         try:
-            wav, sr, _ = tts.infer(ref_file=job["ref"], ref_text=job["ref_text"], gen_text=text, file_wave=ln["out"],
-                                   seed=int(job.get("seed") or 7), speed=speed,
-                                   nfe_step=int(job.get("steps") or 32), remove_silence=True, show_info=lambda *a: None,
-                                   normalize_numbers=False)
+            tries = speak(infer, text, ln["out"], speed, target)
             print(json.dumps({"out": ln["out"], "ok": True, "text": text, "seconds": round(time.time() - t, 1),
-                              "audio": round(len(wav) / sr, 2), "speed": speed}, ensure_ascii=False), flush=True)
+                              "target": target and round(target, 2), "tries": tries}, ensure_ascii=False), flush=True)
         except Exception as exc:  # noqa: BLE001 - one bad line must not lose the others
             print(json.dumps({"out": ln["out"], "ok": False, "error": str(exc)[:300]}, ensure_ascii=False), flush=True)
     return 0
