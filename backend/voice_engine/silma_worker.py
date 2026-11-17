@@ -112,6 +112,9 @@ def spoken_seconds(path: str) -> float:
     return (loud[-1] - loud[0]) / sr if loud else 0.0
 
 
+RESPONSE = 1.5  # length ~ speed ** -1.5: his trained model at speed s gave 0.43 of the target, at 0.43*s 1.53 of it
+
+
 def speak(infer, text: str, out: str, speed: float, target: float | None, seconds=spoken_seconds) -> list[dict]:
     """Generate a line; when it comes out far from the owner's own length for it (`target` seconds), generate it
     once more with the speed scaled by what came out, and keep the closer of the two.
@@ -126,7 +129,7 @@ def speak(infer, text: str, out: str, speed: float, target: float | None, second
     import shutil
 
     shutil.copy(out, out + ".first")
-    second = round(max(0.4, min(3.0, speed * tries[0]["audio"] / target)), 3)
+    second = round(max(0.3, min(3.0, speed * (tries[0]["audio"] / target) ** (1 / RESPONSE))), 3)
     infer(text, out, second)
     tries.append({"speed": second, "audio": round(seconds(out), 2)})
     if abs(tries[0]["audio"] / target - 1) < abs(tries[1]["audio"] / target - 1):
@@ -138,12 +141,13 @@ def speak(infer, text: str, out: str, speed: float, target: float | None, second
 
 
 def fill_seen(tries: list[dict], target: float | None, base: float) -> float | None:
-    """How much of the time it was given (at speed `base` the line is given exactly its target length) the model
-    filled with speech: audio = target * base / speed * fill. The app keeps the recent values and passes their
-    median back as `fill`, so later lines start at the right speed and rarely need a second try."""
+    """The speed factor (on `base`, which gives a line exactly its target length on paper) at which this model
+    would hit the target, from what each try gave: audio / target = (speed / (base * fill)) ** -RESPONSE. The app
+    keeps the recent values and passes their median back as `fill`, so later lines start at the right speed and
+    rarely need a second try."""
     if not target or not base:
         return None
-    seen = sorted(t["audio"] / target * t["speed"] / base for t in tries if t.get("audio"))
+    seen = sorted(t["speed"] / base * (t["audio"] / target) ** (1 / RESPONSE) for t in tries if t.get("audio"))
     return round(seen[len(seen) // 2], 3) if seen else None
 
 

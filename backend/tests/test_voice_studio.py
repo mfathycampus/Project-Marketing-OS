@@ -377,17 +377,17 @@ def test_a_generated_line_far_from_my_length_is_generated_again(tmp_path):
     out = str(tmp_path / "l.wav")
     made = []
 
-    def model(fills):  # a stand-in model that fills `fills` of the time it is given, at speed 1 -> 2 s
+    def model(fills):  # a stand-in that answers speed like his model (length ~ speed ** -1.5): 2 s * fills at 1
         def infer(text, path, speed):
             made.append(speed)
-            open(path, "w").write(str(round(2.0 / speed * fills, 3)))
+            open(path, "w").write(str(round(2.0 * fills * speed ** -1.5, 3)))
         return infer
 
     seconds = lambda p: float(open(p).read())  # noqa: E731
     assert w.speak(model(1.0), "سطر", out, 1.0, 2.1, seconds) == [{"speed": 1.0, "audio": 2.0}]  # close enough
     made.clear()
     tries = w.speak(model(0.5), "سطر", out, 1.0, 2.0, seconds)  # comes out at half its length
-    assert made == [1.0, 0.5] and tries[1] == {"speed": 0.5, "audio": 2.0, "kept": True} and seconds(out) == 2.0
+    assert made == [1.0, 0.63] and tries[1]["kept"] and abs(seconds(out) - 2.0) < 0.02
 
     calls = iter([1.6, 9.0])  # the second try is worse: the first one stays
     def erratic(text, path, speed):
@@ -427,9 +427,11 @@ def test_how_much_the_model_fills_is_learned_per_model(tmp_path, monkeypatch):
 
 def test_the_engine_reports_how_much_it_filled():
     w = _worker()
-    # given exactly its target at speed 1.8 (base), it spoke half of it; a second try at 0.9 hit the target
-    tries = [{"speed": 1.8, "audio": 0.8}, {"speed": 0.9, "audio": 1.6, "kept": True}]
-    assert w.fill_seen(tries, 1.6, 1.8) == 0.5
+    # what his trained model really did with "مع معين تسجّل مرة وحدة بس" (target 1.8 s): 0.43 of it at the base
+    # speed, then 1.53 of it at 0.43 x base. Both tries point at the same speed factor, ~0.57
+    tries = [{"speed": 1.8, "audio": 0.774}, {"speed": 0.774, "audio": 2.754, "kept": True}]
+    assert abs(w.fill_seen(tries, 1.8, 1.8) - 0.57) < 0.01
+    assert all(abs(w.fill_seen([t], 1.8, 1.8) - 0.57) < 0.01 for t in tries)
     assert w.fill_seen(tries, None, 1.8) is None
 
 
