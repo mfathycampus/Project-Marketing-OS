@@ -135,9 +135,9 @@ def save_take(session: Session, item: ContentItem, index: int, data: bytes,
     storage.put(key, wav)
     takes = takes_of(item)
     takes[k] = {"key": key, "ms": int(secs * 1000), "line": lines[index]}
-    item.design = {**(item.design or {}), "voice_takes": takes}
+    item.design = {**(item.design or {}), "voice_takes": takes, **({"voice_changed": True} if item.has_video else {})}
     session.commit()
-    return {"index": index, "ms": int(secs * 1000), "remaining": len(missing(item))}
+    return {"index": index, "ms": int(secs * 1000), "remaining": len(missing(item)), "voice_changed": item.has_video}
 
 
 def delete_take(session: Session, item: ContentItem, index: int) -> None:
@@ -145,7 +145,7 @@ def delete_take(session: Session, item: ContentItem, index: int) -> None:
     if 0 <= index < len(lines):
         takes = takes_of(item)
         takes.pop(line_key(lines[index]), None)
-        item.design = {**(item.design or {}), "voice_takes": takes}
+        item.design = {**(item.design or {}), "voice_takes": takes, **({"voice_changed": True} if item.has_video else {})}
         session.commit()
 
 
@@ -165,6 +165,28 @@ def design_when_ready(session: Session, item: ContentItem) -> bool:
     return True
 
 
+RERECORDABLE = WAITING + ("design_pending", "design_ready", "pending_approval")
+
+
+def rerender(session: Session, item: ContentItem) -> None:
+    """Make the video again with the lines as they are now (his new recordings; generated lines for the rest)
+    and send it back for approval. Only before approval: an approved post is rejected first."""
+    from app.content.service import move
+    from app.content.state_machine import ContentStatus as S
+    from app.designs.factory import get_design_provider
+    from app.designs.service import DesignService
+
+    if item.media_type != "video" or item.status not in ("design_ready", "pending_approval"):
+        raise VoiceError("الفيديو ده مش في مرحلة تسمح بإعادة إنتاجه")
+    if item.status == "pending_approval":
+        move(session, item, S.DRAFT, "withdrawn: video made again with the owner's new recordings")
+        move(session, item, S.AI_GENERATED, "video made again with the owner's new recordings")
+    design = {k: v for k, v in (item.design or {}).items() if k != "voice_changed"}
+    item.design = {**design, "resubmit": True}
+    session.commit()
+    DesignService(session, get_design_provider(session)).enqueue(item.id, force=True)
+
+
 def queue(session: Session, project_id) -> list[dict]:
     """Video posts of this project that are waiting for (or have) the owner's recordings, newest first."""
     items = session.scalars(select(ContentItem).join(Campaign, Campaign.id == ContentItem.campaign_id).where(
@@ -181,7 +203,8 @@ def queue(session: Session, project_id) -> list[dict]:
             continue  # designed before the owner's voice was switched on: not this studio's business
         out.append({"id": str(it.id), "headline": it.headline, "platform": it.platform, "status": it.status,
                     "date": it.planned_date.isoformat() if it.planned_date else None, "lines": rows,
-                    "remaining": sum(not r["recorded"] for r in rows)})
+                    "remaining": sum(not r["recorded"] for r in rows),
+                    "voice_changed": bool((it.design or {}).get("voice_changed"))})
     return out
 
 
@@ -434,7 +457,22 @@ def training_status(session: Session, project_id) -> dict:
              "own": not k[len(TRAIN):].isdigit()} for i, (k, t) in enumerate(training_sentences(session, project_id))]
     total = sum(n.duration_ms for n in done.values()) + takes_ms
     return {"sentences": rows, "recorded": len(done), "minutes": round(total / 60000, 1),
-            "target_minutes": 30, "has_model": bool(model_path(project_id))}
+            "target_minutes": 30, "has_model": bool(model_path(project_id)),
+            "new_minutes": _since_model(session, project_id, done.values())}
+
+
+def _since_model(session: Session, project_id, notes) -> float:
+    """Minutes of his voice recorded after the uploaded model was trained (training sentences and video lines he
+    read himself): what a new training would learn from. 0 without a model."""
+    storage = LocalStorage()
+    model = model_path(project_id, storage)
+    if not model:
+        return 0.0
+    since = Path(model).stat().st_mtime
+    newer = lambda key: storage._path(key).is_file() and storage._path(key).stat().st_mtime > since  # noqa: E731
+    ms = sum(n.duration_ms for n in notes if newer(n.storage_key))
+    ms += sum(r["ms"] for r in references_all(session, project_id) if newer(r["key"]))
+    return round(ms / 60000, 1)
 
 
 def references_all(session: Session, project_id) -> list[dict]:

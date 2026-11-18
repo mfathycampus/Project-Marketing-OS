@@ -127,7 +127,7 @@ function MultiPlatformPreview({ it, onClose }) {
 }
 
 /* ---------- Campaign review ---------- */
-function ItemCard({ it, pubs, reload, onEdit }) {
+function ItemCard({ it, pubs, reload, onEdit, pid }) {
   const [busy, setBusy] = useState(false);
   const [platOpen, setPlatOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -151,6 +151,8 @@ function ItemCard({ it, pubs, reload, onEdit }) {
       ${!["archived"].includes(it.status) && html`<button disabled=${busy} onClick=${() => setPlatOpen(true)}>المنصات</button>`}
       ${!["approved", "archived"].includes(it.status) && html`<button disabled=${busy} title="بعد التغيير أعد توليد التصميم"
         onClick=${() => act(`/content-items/${it.id}`, { method: "PATCH", body: { media_type: it.media_type === "video" ? "image" : "video" } })}>${it.media_type === "video" ? "تحويل إلى صورة" : "🎬 تحويل إلى فيديو"}</button>`}
+      ${it.media_type === "video" && it.status === "pending_approval" && html`<a class="btn" href=${`#/p/${pid}/voice`}
+        title="لو كلمة مش واضحة: سجّل سطرها بصوتك من «صوتي» وأعد إنتاج الفيديو">🎙 سجّل سطوره بصوتي</a>`}
     </div>
     <div class="actions">
       <${Badge} status=${it.status} />
@@ -339,7 +341,7 @@ export function CampaignPage({ pid, cid }) {
           <button class="primary" disabled=${busy || !toSchedule} onClick=${scheduleAll}>جدولة المعتمد (${toSchedule})</button></span>
         <button onClick=${() => (location.hash = `#/p/${pid}/calendar`)}>عرض في التقويم</button>
       </div></div>
-    <div class="grid">${c.items.map((it) => html`<${ItemCard} key=${it.id} it=${it} pubs=${pubsOf(it.id)} reload=${reload} onEdit=${setEdit} />`)}</div>
+    <div class="grid">${c.items.map((it) => html`<${ItemCard} key=${it.id} it=${it} pubs=${pubsOf(it.id)} reload=${reload} onEdit=${setEdit} pid=${pid} />`)}</div>
     ${edit && html`<${EditModal} it=${edit} pid=${pid} onClose=${() => setEdit(null)} onSaved=${() => { setEdit(null); reload(); }} />`}`;
 }
 
@@ -354,6 +356,6 @@ export function Approvals({ pid }) {
   const pubsOf = (id) => (pubs || []).filter((p) => p.content_item_id === id && p.status !== "cancelled");
   return html`<p class="muted">${items.length} منشور مستني قرارك، الأقرب موعدًا الأول. بعد الاعتماد بيتجدول تلقائيًا.</p>
     <div class="grid">${items.map((it) => html`<div key=${it.id}><p class="muted" style="margin:0 0 4px;font-size:13px">${it.campaign_name}</p>
-      <${ItemCard} it=${it} pubs=${pubsOf(it.id)} reload=${reload} onEdit=${setEdit} /></div>`)}</div>
+      <${ItemCard} it=${it} pubs=${pubsOf(it.id)} reload=${reload} onEdit=${setEdit} pid=${pid} /></div>`)}</div>
     ${edit && html`<${EditModal} it=${edit} pid=${pid} onClose=${() => setEdit(null)} onSaved=${() => { setEdit(null); reload(); }} />`}`;
 }

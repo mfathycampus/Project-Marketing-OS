@@ -61,8 +61,8 @@ def _clone_info(session: Session, project_id) -> dict:
 async def record_line(item_id: uuid.UUID, index: int, file: UploadFile = File(...),
                       session: Session = Depends(get_session, scope="function")):
     item = _item(session, item_id)
-    if item.status not in vs.WAITING + ("design_pending", "design_ready"):
-        raise HTTPException(409, "المنشور ده عند الاعتماد أو اتعتمد: ارفضه الأول لو عايز تسجّل صوته من جديد")
+    if item.status not in vs.RERECORDABLE:
+        raise HTTPException(409, "المنشور ده اتعتمد: ارفضه الأول لو عايز تسجّل صوته من جديد")
     try:
         out = vs.save_take(session, item, index, await _read(file))
     except vs.VoiceError as exc:
@@ -70,6 +70,17 @@ async def record_line(item_id: uuid.UUID, index: int, file: UploadFile = File(..
     if out["remaining"] == 0 and vs.voice_mode(session, item.project_id) == "mine":
         out["designing"] = vs.design_when_ready(session, item)  # designed (again) with the new recording
     return out
+
+
+@router.post("/content-items/{item_id}/voice/rerender")
+def rerender_video(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """After he re-recorded some lines of a video waiting for approval: make it again with them."""
+    item = _item(session, item_id)
+    try:
+        vs.rerender(session, item)
+    except vs.VoiceError as exc:
+        raise HTTPException(409, str(exc))
+    return {"status": item.status}
 
 
 @router.get("/content-items/{item_id}/voice-takes/{index}")
