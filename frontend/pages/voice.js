@@ -47,7 +47,14 @@ export function VoiceStudio({ pid, ui }) {
   const recordLine = (it, ln) => async (blob) => {
     setBusy(`${it.id}:${ln.index}`);
     try { const r = await send(`/content-items/${it.id}/voice-takes/${ln.index}`, blob);
-      toast(r.remaining ? `اتسجّل ✓ — باقي ${r.remaining}` : r.designing ? "كل السطور اتسجّلت ✓ الفيديو بيتصمم دلوقتي بصوتك" : "اتسجّل ✓", true); reload(); }
+      toast(r.remaining ? `اتسجّل ✓ — باقي ${r.remaining}` : r.designing ? "كل السطور اتسجّلت ✓ الفيديو بيتصمم دلوقتي بصوتك"
+        : r.voice_changed ? "اتسجّل ✓ — لما تخلص السطور اللي عايزها اضغط «أعد إنتاج الفيديو بتسجيلاتك»" : "اتسجّل ✓", true); reload(); }
+    catch {} finally { setBusy(""); }
+  };
+  const rerender = async (it) => {  // the video again with his new recordings, then back to approval
+    setBusy(`${it.id}:render`);
+    try { await api(`/content-items/${it.id}/voice/rerender`, { method: "POST" });
+      toast("الفيديو بيتعمل من جديد بتسجيلاتك، وهيرجعلك للاعتماد لما يخلص ✓", true); reload(); }
     catch {} finally { setBusy(""); }
   };
   const answer = (q) => async (blob) => {
@@ -83,11 +90,14 @@ export function VoiceStudio({ pid, ui }) {
           <ol class="voice-lines">${it.lines.map((ln) => html`<li class=${ln.recorded ? "done" : ""}>
             <p class="line">${ln.text}${ln.auto ? html` <span class="badge">🤖 مولّد</span>` : ""}</p>
             <div class="actions">
-              ${["ai_generated", "draft", "design_pending", "design_ready"].includes(it.status) && html`<${Recorder} label=${ln.auto ? "سجّله بصوتي" : ln.recorded ? "أعد التسجيل" : "سجّل"} busy=${!!busy} onDone=${recordLine(it, ln)} />`}
+              ${["ai_generated", "draft", "design_pending", "design_ready", "pending_approval"].includes(it.status) && html`<${Recorder} label=${ln.auto ? "سجّله بصوتي" : ln.recorded ? "أعد التسجيل" : "سجّل"} busy=${!!busy} onDone=${recordLine(it, ln)} />`}
               ${busy === `${it.id}:${ln.index}` && html`<${Busy} text="بيترفع..." />`}
               ${ln.recorded && html`<audio controls preload="none" src=${`/api/v1/content-items/${it.id}/voice-takes/${ln.index}?v=${ln.ms}`}></audio>`}
             </div></li>`)}</ol>
-          ${it.remaining === 0 && html`<p class="muted">${it.status === "design_pending" ? "الفيديو بيتصمم بصوتك..." : it.status === "pending_approval" ? "الفيديو جاهز ومستني اعتمادك." : "اتسجّل كله."}</p>`}
+          ${it.voice_changed && ["design_ready", "pending_approval"].includes(it.status)
+            ? html`<div class="actions"><button class="primary" disabled=${!!busy} onClick=${() => rerender(it)}>🎬 أعد إنتاج الفيديو بتسجيلاتك</button>
+                ${busy === `${it.id}:render` && html`<${Busy} text="جارٍ..." />`}</div>`
+            : it.remaining === 0 && html`<p class="muted">${it.status === "design_pending" ? "الفيديو بيتصمم بصوتك..." : it.status === "pending_approval" ? "الفيديو جاهز ومستني اعتمادك. لو كلمة مش واضحة: سجّل سطرها بصوتك وأعد إنتاج الفيديو." : "اتسجّل كله."}</p>`}
         </div>`)}`}`}
     ${tab === "qa" && html`
       <p class="muted">جاوب بصوتك زي ما بتكلم عميل قدامك. الإجابات بتتحفظ وبتدخل في توليد الحملات علشان المنشورات تبقى بقصصك وكلامك الحقيقي.</p>
@@ -191,7 +201,7 @@ function Training({ pid, ui, clone, mode, reload }) {
         <div class="actions"><${Recorder} busy=${!!busy} onDone=${rec(x)} />${busy === `s${x.index}` && html`<${Busy} text="بيترفع..." />`}</div></li>`)}</ol>`}
     </div>
     <div class="card"><h2>2) اسمع صوتك المولّد</h2>
-      ${clone?.ready ? html`<p class="muted">اكتب أي جملة، والنظام يقولها بصوتك (بتاخد حوالي دقيقة).${clone.has_model ? " (بالنموذج المدرّب على صوتك)" : ""}</p>
+      ${clone?.ready ? html`<p class="muted">اكتب أي جملة، والنظام يقولها بصوتك (بتاخد من 4 لـ 7 دقايق).${clone.has_model ? " (بالنموذج المدرّب على صوتك)" : ""}</p>
         <textarea value=${sample} onInput=${(e) => setSample(e.target.value)}></textarea>
         <div class="actions"><button class="primary" disabled=${!!busy} onClick=${tryVoice}>${busy === "try" ? html`<${Busy} text=${`بيتولد... ${Math.floor(waited / 60)}:${String(waited % 60).padStart(2, "0")} (عادةً 3–6 دقايق)`} />` : "▶ قولها بصوتي"}</button>
           ${audio && html`<audio controls autoplay src=${audio}></audio>`}</div>
@@ -209,6 +219,8 @@ function Training({ pid, ui, clone, mode, reload }) {
       <p><label>رفع النموذج المدرّب (model_mine.pt)</label><input type="file" accept=".pt" disabled=${!!busy} onChange=${uploadModel} />
         ${busy === "model" && html`<${Busy} text="بيترفع (ممكن ياخد دقايق)..." />`}</p>
       ${t.has_model && html`<p class="check ok">✓ النموذج المدرّب على صوتك شغّال</p>`}
+      ${t.has_model && t.new_minutes >= 1 && html`<p class="check">سجّلت ${t.new_minutes} دقيقة جديدة بصوتك من آخر تدريب (جمل وسطور فيديوهات).
+        النموذج بيتعلم منها لما تدرّبه تاني بنفس الخطوات: نزّل التسجيلات من جديد، شغّل الدفتر، وارفع النموذج الجديد.</p>`}
     </div>
     <div class="card"><h2>نطق الكلمات</h2>
       <p class="muted">لو كلمة اتنطقت غلط (زي «جرّب» أو اسم منتجك)، اكتبها بالتشكيل الصح: سطر لكل كلمة بالشكل <code>جرب = جَرِّبْ</code></p>

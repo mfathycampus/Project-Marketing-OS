@@ -9,6 +9,7 @@ from app.models import ContentItem, DesignJob, Publication
 from app.storage.local import LocalStorage
 from app.video import clone, renderer
 from tests.test_designs import StubProvider
+from tests.test_api import make_project
 from tests.test_voice_studio import fake_engine, recording, video_campaign
 
 
@@ -119,3 +120,61 @@ def test_videos_turned_into_images_come_back_as_videos_in_my_voice(client, fake_
     assert fake_engine.jobs and all(t.get("v") == vs.CLONE_VERSION for t in vs.takes_of(item).values())
     assert item.status == "pending_approval"
     assert client.get(f"/api/v1/projects/{pid}/voice/revoice").json()["redo"] == []
+
+
+def test_a_line_i_record_replaces_the_generated_one_in_a_video_waiting_for_approval(client, fake_llm, session,
+                                                                                    monkeypatch):
+    """A word the generated voice does not say clearly: he records that line himself on the video waiting for his
+    approval (no need to reject it), then has the video made again; it comes back for approval with his line."""
+    seen = []
+    monkeypatch.setattr(clone, "available", lambda: True)
+    monkeypatch.setattr(clone, "_run", fake_engine)
+    pid, iid = video_campaign(client, fake_llm, mode="clone")
+    client.post(f"/api/v1/projects/{pid}/voice/training/3", files={"file": ("a.webm", recording(5), "audio/webm")})
+    _fake_render(monkeypatch, seen)
+    DesignService(session, StubProvider(), LocalStorage()).generate(uuid.UUID(iid))
+    assert client.post(f"/api/v1/content-items/{iid}/submit").status_code == 200
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert item.status == "pending_approval" and all(t.get("auto") for t in vs.takes_of(item).values())
+
+    r = client.post(f"/api/v1/content-items/{iid}/voice-takes/1", files={"file": ("a.webm", recording(3), "audio/webm")})
+    assert r.status_code == 200 and r.json()["voice_changed"]
+    q = client.get(f"/api/v1/projects/{pid}/voice").json()["queue"]
+    row = next(x for x in q if x["id"] == iid)
+    assert row["voice_changed"] and not row["lines"][1]["auto"] and row["lines"][0]["auto"]
+
+    fake_engine.jobs.clear()
+    assert client.post(f"/api/v1/content-items/{iid}/voice/rerender").status_code == 200
+    session.expire_all()
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert item.status == "design_pending"
+    job = session.scalar(select(DesignJob).where(DesignJob.content_item_id == item.id, DesignJob.status == "pending"))
+    DesignService(session, StubProvider(), LocalStorage()).run_job(job.id)
+    session.expire_all()
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert item.status == "pending_approval" and "voice_changed" not in item.design
+    assert not fake_engine.jobs  # the other generated lines are kept as they were: nothing generated again
+    assert all(seen[-1]["takes"])
+
+    # once approved, a line is recorded again only after rejecting it
+    assert client.post(f"/api/v1/content-items/{iid}/approve", params={"force": True}).status_code == 200
+    assert client.post(f"/api/v1/content-items/{iid}/voice-takes/0",
+                       files={"file": ("a.webm", recording(3), "audio/webm")}).status_code == 409
+    assert client.post(f"/api/v1/content-items/{iid}/voice/rerender").status_code == 409
+
+
+def test_the_training_page_counts_what_i_recorded_since_the_model(client, fake_llm, session):
+    import os
+    import time
+
+    pid = make_project(client)
+    client.post(f"/api/v1/projects/{pid}/voice/training/0", files={"file": ("a.webm", recording(5), "audio/webm")})
+    assert client.get(f"/api/v1/projects/{pid}/voice/training").json()["new_minutes"] == 0  # no model yet
+    model = LocalStorage()._path(f"voice/{pid}/model_mine.pt")
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_bytes(b"x")
+    os.utime(model, (time.time() - 60, time.time() - 60))  # trained before the next recordings
+    for i in (1, 2):
+        client.post(f"/api/v1/projects/{pid}/voice/training/{i}", files={"file": ("a.webm", recording(30), "audio/webm")})
+    t = client.get(f"/api/v1/projects/{pid}/voice/training").json()
+    assert t["has_model"] and 0.9 <= t["new_minutes"] <= 1.1  # the two new recordings, not the one before
