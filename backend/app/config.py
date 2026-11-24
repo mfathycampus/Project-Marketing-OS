@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     whisper_model: str = "small"  # speech-to-text for "your face" videos: tiny | base | small | medium (bigger = better, slower)
     pexels_api_key: str = ""  # free key from pexels.com/api -> real footage behind video scenes
     pixabay_api_key: str = ""  # alternative footage source (free key: pixabay.com/api/docs) when Pexels is unavailable
+    google_places_api_key: str = ""  # Google Places API (New) -> entertainment places page (docs/places-ar.md)
     public_base_url: str = ""  # optional; without it Instagram images are hosted via the linked Facebook Page
     publish_provider: str = "manual"  # manual | dryrun (real platform providers plug in here)
     publish_poll_interval_s: float = 5.0
@@ -91,7 +92,7 @@ class Settings(BaseSettings):
                 return prefix + (_BACKEND / path).as_posix()
         return v
 
-    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", "telegram_bot_token", "telegram_chat_id", mode="before")
+    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "google_places_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", "telegram_bot_token", "telegram_chat_id", mode="before")
     @classmethod
     def _clean_secret(cls, v):
         """Tolerate quotes, stray whitespace and inline '# comments' pasted into .env."""

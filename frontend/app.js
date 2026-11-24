@@ -5,6 +5,7 @@ import { Login, Users, Audit, Account } from "./pages/account.js";
 import { CampaignPage } from "./pages/campaigns.js";
 import { Home } from "./pages/home.js";
 import { MediaLibraryPage } from "./pages/media.js";
+import { PlacesPage } from "./pages/places.js";
 import { Projects, Project } from "./pages/projects.js";
 import { Studio } from "./pages/studio.js";
 import { SystemStatus } from "./pages/system.js";
@@ -28,6 +29,7 @@ function App() {
   let view;
   if (parts[0] === "p" && parts[1]) view = parts[2] === "c" && parts[3] ? html`<${CampaignPage} pid=${parts[1]} cid=${parts[3]} />` : html`<${Project} id=${parts[1]} tab=${parts[2]} key=${parts[1]} />`;
   else if (parts[0] === "studio") view = html`<${Studio} />`;
+  else if (parts[0] === "places") view = html`<${PlacesPage} />`;
   else if (parts[0] === "users" && can("admin")) view = html`<${Users} ui=${ui} />`;
   else if (parts[0] === "audit" && can("admin")) view = html`<${Audit} ui=${ui} />`;
   else if (parts[0] === "system" && can("admin")) view = html`<${SystemStatus} ui=${ui} />`;
@@ -39,7 +41,7 @@ function App() {
   else view = html`<${Home} /><${Projects} />`;
   const here = parts[0] || "";
   const links = [["#/", "الرئيسية", "⌂", here === "" || here === "p"], ["#/studio", "استوديو الفيديو", "🎬", here === "studio"],
-    ["#/media", "مكتبة الوسائط", "🖼", here.startsWith("media")]];
+    ["#/media", "مكتبة الوسائط", "🖼", here.startsWith("media")], ["#/places", "أماكن من جوجل", "📍", here === "places"]];
   const admin = me && can("admin") ? [["#/system", "حالة النظام"], ["#/users", "المستخدمون"], ["#/audit", "السجل"]] : [];
   const who = me ? `${me.name || me.username} · ${{ admin: "مدير", reviewer: "مراجع", editor: "كاتب" }[me.role]}` : "";
   return html`<header class="top">
