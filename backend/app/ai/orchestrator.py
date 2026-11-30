@@ -66,7 +66,7 @@ class AIOrchestrator:
         self.provider = provider
 
     def generate_campaign(self, project_id: uuid.UUID, req: CampaignRequest, before_commit=None,
-                          prompt: str = "campaign.v8") -> Campaign:
+                          prompt: str = "campaign.v9") -> Campaign:
         """`before_commit(campaign)` runs inside the same transaction that saves the campaign, so a caller
         (the campaign worker) can record the result atomically: a crash can never leave a saved campaign
         whose job still looks unfinished and gets generated again."""
@@ -85,9 +85,18 @@ class AIOrchestrator:
             f"tone: {req.tone or 'per brand'}\nbrief: {req.brief}\n"
             f"allowed_template_keys: {', '.join(ALLOWED_TEMPLATES)}\n</request>"
         )
+        from app.content.variety import FORMAT_TEXT, media_usage, novelty_issues, pick_formats, recent_phrases
+
+        formats = pick_formats(self.session, project_id, req.post_count, seed=uuid.uuid4().hex)
+        user_message += ("\n\n<item_formats>\n" + "\n".join(f"item {i + 1}: {FORMAT_TEXT[f]}"
+                                                          for i, f in enumerate(formats)) + "\n</item_formats>")
+        said = recent_phrases(self.session, project_id)
+        if said:
+            user_message += "\n\n<recent_video_lines>\n" + "\n".join(f"- {x}" for x in said) + "\n</recent_video_lines>"
         library = get_library().list(project_id=str(project_id))  # this project's media only
         if library:
-            user_message += f"\n\n<media_library>\n{describe_for_ai(library)}\n</media_library>"
+            usage = media_usage(self.session, project_id)
+            user_message += f"\n\n<media_library>\n{describe_for_ai(library, usage=usage)}\n</media_library>"
         known_media = {m["id"] for m in library}
         llm_req = LLMRequest(
             instructions=instructions,
@@ -95,10 +104,26 @@ class AIOrchestrator:
             user_message=user_message,
             output_model=CampaignOut,
         )
+        images = {m["id"] for m in library if m["kind"] == "image"}
+        valid_first: list[CampaignOut] = []
+
+        def validate(data: dict) -> CampaignOut:
+            out = self._validate(data, req, forbidden, images)
+            # a campaign that repeats itself (or the last weeks) goes back once to be rewritten. The first valid
+            # answer is kept as the fallback, so a campaign is never lost over repetition alone.
+            if not valid_first:
+                issues = novelty_issues(out.content_items, self.session, project_id)
+                picked = [it.design.fields.image_media_id for it in out.content_items if it.design.fields.image_media_id]
+                if len(picked) != len(set(picked)):
+                    issues.append("the same image_media_id is used by two items: give each item a different picture")
+                if issues:
+                    valid_first.append(out)
+                    raise ValueError("too repetitive; rewrite these parts with new ideas and new wording: "
+                                     + "; ".join(issues[:8]))
+            return out
 
         parsed, run = self._run(project_id, "generate_campaign", prompt_version, llm_req,
-                                req.model_dump(mode="json"), lambda data: self._validate(data, req, forbidden,
-                                                                           {m["id"] for m in library if m["kind"] == "image"}))
+                                req.model_dump(mode="json"), validate, fallback=valid_first)
         run_ok = run
         start = req.start_date or date.today()
         campaign = Campaign(
@@ -112,7 +137,7 @@ class AIOrchestrator:
         )
         self.session.flush()
         campaign.ai_run_id = run_ok.id
-        for item in parsed.content_items:
+        for n, item in enumerate(parsed.content_items):
             campaign.items.append(
                 ContentItem(
                     project_id=project_id,
@@ -124,7 +149,8 @@ class AIOrchestrator:
                     caption=item.caption,
                     cta=item.cta,
                     design={**item.design.model_dump(),
-                            "video_media": [m if m in known_media else "" for m in item.design.video_media]},
+                            "video_media": [m if m in known_media else "" for m in item.design.video_media],
+                            "story_format": formats[n % len(formats)]},
                     media_type=item.media_type,
                 )
             )
@@ -136,8 +162,9 @@ class AIOrchestrator:
         return campaign
 
     def _run(self, project_id: uuid.UUID, operation: str, prompt_version: str, llm_req: LLMRequest,
-             request_dump: dict, validate):
-        """Call the model with one repair retry, validate, and audit the run in `ai_runs`."""
+             request_dump: dict, validate, fallback: list | None = None):
+        """Call the model with one repair retry, validate, and audit the run in `ai_runs`. `fallback`: a valid
+        result the validator set aside while asking for a better one; used when the retry does not give one."""
         from app.ai.costs import BudgetExceeded, check_budget
 
         try:
@@ -172,6 +199,9 @@ class AIOrchestrator:
             except Exception as exc:  # provider/network failure
                 error = str(exc)
                 break
+        if parsed is None and fallback:
+            parsed = fallback[0]
+            run.error = f"kept the first answer; the rewrite failed: {error}"[:2000]
         if parsed is None:
             run.status = "invalid_output" if result is not None else "error"
             run.error = error

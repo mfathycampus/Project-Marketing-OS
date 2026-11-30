@@ -5,7 +5,8 @@ Modes
 - legacy: APP_PASSWORD set but no users yet (before the first start-up created the admin) -> HTTP Basic.
 - users:  at least one user -> a browser session (login page, HttpOnly cookie, CSRF header on changes).
 A few paths stay public: /health, the OAuth callbacks (protected by their signed state), the read-only
-picture/video URLs Instagram downloads while publishing, the login itself and the static UI.
+picture/video URLs Instagram downloads while publishing (only with a signature this server made, see
+security/links.py; a signed-in user opens them as usual), the login itself and the static UI.
 """
 import base64
 import hmac
@@ -27,10 +28,8 @@ _PUBLIC = (
     re.compile(r"^/ui(/.*)?$"),
     re.compile(r"^/$"),
 )
-_PUBLIC_GET = (  # read-only media that the platforms fetch while publishing
-    re.compile(r"^/api/v1/content-items/[0-9a-fA-F-]{36}/design/image$"),
-    re.compile(r"^/api/v1/content-items/[0-9a-fA-F-]{36}/video$"),
-)
+_SIGNED_GET = re.compile(  # read-only media that the platforms fetch while publishing, with a signed link
+    r"^/api/v1/content-items/([0-9a-fA-F-]{36})/(design/image|video)$")
 _SAFE = ("GET", "HEAD", "OPTIONS")
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -42,11 +41,14 @@ SECURITY_HEADERS = {
 }
 
 
-def is_public(method: str, path: str) -> bool:
+def is_public(method: str, path: str, query=None) -> bool:
     if method == "OPTIONS":
         return True
-    if method in ("GET", "HEAD") and any(p.match(path) for p in _PUBLIC_GET):
-        return True
+    if method in ("GET", "HEAD") and (m := _SIGNED_GET.match(path)):
+        from app.security import links
+
+        q = query or {}
+        return links.valid(m.group(1).lower(), "video" if m.group(2) == "video" else "design", q.get("exp"), q.get("sig"))
     return any(p.match(path) for p in _PUBLIC)
 
 
@@ -115,7 +117,7 @@ def _audit(request, response_status: int, p: security.Principal | None) -> None:
 
 async def auth_middleware(request, call_next):
     path, method = request.url.path, request.method
-    if is_public(method, path):
+    if is_public(method, path, request.query_params):
         response = await call_next(request)
     else:
         # database work (session lookup, audit row) runs in the thread pool: a SQLite write lock held by a worker

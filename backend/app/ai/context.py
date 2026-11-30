@@ -72,7 +72,7 @@ def build_campaign_context(session: Session, project: Project, brief: str) -> Co
     return ContextPackage(stable="\n\n".join(stable_parts), volatile=volatile)
 
 
-def recent_posts_text(session: Session, project_id, days: int = 30, limit: int = 30) -> str:
+def recent_posts_text(session: Session, project_id, days: int = 45, limit: int = 30) -> str:
     """What this brand posted lately, so a new campaign says something new: the same hook twice in a month reads
     as a bot. Headlines and video hooks, newest first, plus how often each template was used."""
     from datetime import datetime, timedelta, timezone
@@ -91,7 +91,10 @@ def recent_posts_text(session: Session, project_id, days: int = 30, limit: int =
     lines, templates = [], {}
     for it in rows:
         hook = ((it.design or {}).get("video_scenes") or [""])[0].replace("*", "")
-        lines.append(f"- {it.headline}" + (f" | hook: {hook}" if hook else ""))
+        opening = " ".join((it.caption or "").split())[:90]
+        fmt = (it.design or {}).get("story_format")
+        lines.append(f"- {it.headline}" + (f" | hook: {hook}" if hook else "") + (f" | format: {fmt}" if fmt else "")
+                     + (f" | opens: {opening}" if opening else ""))
         key = (it.design or {}).get("template_key")
         if key:
             templates[key] = templates.get(key, 0) + 1

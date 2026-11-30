@@ -93,16 +93,16 @@ def schedule_item_committed(session: Session, item: ContentItem, hhmm: str | Non
 
     The unique index rejects a second live publication for the same item and platform. If another
     process got there first, roll back and run again: the second pass sees its row and skips."""
-    result = schedule_item(session, item, hhmm)
-    try:
-        session.commit()
-        return result
-    except IntegrityError:
-        session.rollback()
-        session.refresh(item)
-    result = schedule_item(session, item, hhmm)
-    session.commit()
-    return result
+    for _ in range(3):
+        result = schedule_item(session, item, hhmm)
+        try:
+            session.commit()
+            return result
+        except IntegrityError:
+            session.rollback()
+            session.refresh(item)
+    # still clashing after three passes: another writer keeps winning; what it created is live, nothing is doubled
+    return {"created": [], "skipped": [{"id": item.id, "reason": "conflict: scheduled by another process"}]}
 
 
 def commit_or_conflict(session: Session) -> None:

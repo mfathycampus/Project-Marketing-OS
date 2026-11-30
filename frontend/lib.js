@@ -37,6 +37,19 @@ export async function api(path, opts = {}) {
   return res.status === 204 ? null : res.json();
 }
 
+/* like api() (headers, CSRF, an expired session goes to the login page) but the caller reads the response:
+   for flows that answer some statuses themselves (e.g. 409 "in use, delete anyway?") */
+export async function apiResponse(path, opts = {}) {
+  const method = (opts.method || "GET").toUpperCase();
+  const res = await fetch(API + path, {
+    ...opts,
+    headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(method !== "GET" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}), ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (res.status === 401) { onUnauthorized(); throw new Error("سجّل الدخول أولًا"); }
+  return res;
+}
+
 /* multipart upload (recordings, files) with the session's CSRF token; same error handling as api() */
 export async function upload(path, formData) {
   const res = await fetch(API + path, { method: "POST", body: formData, headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });

@@ -67,8 +67,19 @@ async def record_line(item_id: uuid.UUID, index: int, file: UploadFile = File(..
         out = vs.save_take(session, item, index, await _read(file))
     except vs.VoiceError as exc:
         raise HTTPException(422, str(exc))
-    if out["remaining"] == 0 and vs.voice_mode(session, item.project_id) == "mine":
+    mine = vs.voice_mode(session, item.project_id) == "mine"
+    if out["remaining"] == 0 and mine:
         out["designing"] = vs.design_when_ready(session, item)  # designed (again) with the new recording
+    if mine:  # his other posts that were waiting only for this sentence are designed now too
+        others = [session.get(ContentItem, uuid.UUID(i)) for i in out.get("shared_with", [])]
+        out["also_designing"] = []
+        for other in others:
+            if other is not None and other.status in vs.WAITING and not vs.missing(other):
+                try:
+                    if vs.design_when_ready(session, other):
+                        out["also_designing"].append(str(other.id))
+                except Exception:  # noqa: BLE001 - his recording is saved; that post is designed on its next pass
+                    vs.log.exception("design after shared take failed for %s", other.id)
     return out
 
 

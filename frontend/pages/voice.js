@@ -47,8 +47,10 @@ export function VoiceStudio({ pid, ui }) {
   const recordLine = (it, ln) => async (blob) => {
     setBusy(`${it.id}:${ln.index}`);
     try { const r = await send(`/content-items/${it.id}/voice-takes/${ln.index}`, blob);
-      toast(r.remaining ? `اتسجّل ✓ — باقي ${r.remaining}` : r.designing ? "كل السطور اتسجّلت ✓ الفيديو بيتصمم دلوقتي بصوتك"
-        : r.voice_changed ? "اتسجّل ✓ — لما تخلص السطور اللي عايزها اضغط «أعد إنتاج الفيديو بتسجيلاتك»" : "اتسجّل ✓", true); reload(); }
+      const shared = (r.shared_with || []).length ? ` — ونفس الجملة في ${r.shared_with.length} منشور تاني اتحط فيها تسجيلك كمان` : "";
+      toast((r.remaining ? `اتسجّل ✓ — باقي ${r.remaining}` : r.designing ? "كل السطور اتسجّلت ✓ الفيديو بيتصمم دلوقتي بصوتك"
+        : r.voice_changed ? "اتسجّل ✓ — لما تخلص السطور اللي عايزها اضغط «أعد إنتاج الفيديو بتسجيلاتك»" : "اتسجّل ✓") + shared, true);
+      reload(); }
     catch {} finally { setBusy(""); }
   };
   const rerender = async (it) => {  // the video again with his new recordings, then back to approval
@@ -88,7 +90,7 @@ export function VoiceStudio({ pid, ui }) {
         ${d.queue.map((it) => html`<div class="card voice-item" key=${it.id}>
           <div class="ap-row"><h2>${it.headline}</h2><span class=${"badge" + (it.remaining ? "" : " p-published")}>${it.remaining ? `باقي ${it.remaining} من ${it.lines.length}` : "اكتمل ✓"}</span></div>
           <ol class="voice-lines">${it.lines.map((ln) => html`<li class=${ln.recorded ? "done" : ""}>
-            <p class="line">${ln.text}${ln.auto ? html` <span class="badge">🤖 مولّد</span>` : ""}</p>
+            <p class="line">${ln.text}${ln.auto ? html` <span class="badge">🤖 مولّد</span>` : ln.reused ? html` <span class="badge" title="سجّلت الجملة دي قبل كده في منشور تاني أو في «تدريب صوتي»">🎙️ من تسجيلك السابق</span>` : ""}</p>
             <div class="actions">
               ${["ai_generated", "draft", "design_pending", "design_ready", "pending_approval"].includes(it.status) && html`<${Recorder} label=${ln.auto ? "سجّله بصوتي" : ln.recorded ? "أعد التسجيل" : "سجّل"} busy=${!!busy} onDone=${recordLine(it, ln)} />`}
               ${busy === `${it.id}:${ln.index}` && html`<${Busy} text="بيترفع..." />`}

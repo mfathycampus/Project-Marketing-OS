@@ -174,5 +174,8 @@ def test_security_headers_and_public_paths():
     assert r.status_code == 200 and r.headers["X-Frame-Options"] == "DENY" and "frame-ancestors" in r.headers["Content-Security-Policy"]
     assert c.get("/health/ready").status_code in (200, 503)  # for an outside uptime monitor
     uid = "12345678-1234-1234-1234-123456789012"
-    assert c.get(f"/api/v1/content-items/{uid}/video").status_code != 401  # Instagram downloads it
+    from app.security.links import sign_query
+
+    assert c.get(f"/api/v1/content-items/{uid}/video?{sign_query(uid, 'video')}").status_code != 401  # Instagram
+    assert c.get(f"/api/v1/content-items/{uid}/video").status_code == 401  # but not anyone with the id
     assert c.post(f"/api/v1/content-items/{uid}/video").status_code == 401

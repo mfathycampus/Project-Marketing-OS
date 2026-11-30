@@ -126,18 +126,37 @@ def speak(infer, text: str, out: str, speed: float, target: float | None, second
     tries = [{"speed": speed, "audio": round(seconds(out), 2)}]
     if not target or not tries[0]["audio"] or 0.85 <= tries[0]["audio"] / target <= 1.2:
         return tries
-    import shutil
+    import os
 
-    shutil.copy(out, out + ".first")
+    # the second try goes to its own file: the first one (a usable line) is replaced only by a better second one,
+    # and a second try that fails or comes out empty leaves it as it was
     second = round(max(0.3, min(3.0, speed * (tries[0]["audio"] / target) ** (1 / RESPONSE))), 3)
-    infer(text, out, second)
-    tries.append({"speed": second, "audio": round(seconds(out), 2)})
-    if abs(tries[0]["audio"] / target - 1) < abs(tries[1]["audio"] / target - 1):
-        shutil.copy(out + ".first", out)
+    other = out + ".second.wav"
+    try:
+        infer(text, other, second)
+        audio = round(seconds(other), 2)
+    except Exception as exc:  # noqa: BLE001 - one failed retry must not lose a good line
+        tries.append({"speed": second, "audio": 0, "error": str(exc)[:200]})
         tries[0]["kept"] = True
+        _remove(other)
+        return tries
+    tries.append({"speed": second, "audio": audio})
+    if not audio or abs(tries[0]["audio"] / target - 1) < abs(audio / target - 1):
+        tries[0]["kept"] = True
+        _remove(other)
     else:
+        os.replace(other, out)
         tries[1]["kept"] = True
     return tries
+
+
+def _remove(path: str) -> None:
+    import os
+
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def fill_seen(tries: list[dict], target: float | None, base: float) -> float | None:

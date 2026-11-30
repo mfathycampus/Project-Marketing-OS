@@ -170,6 +170,30 @@ def login_failed(session: Session, key: str) -> None:
     session.commit()
 
 
+def login_attempt(session: Session, key: str) -> bool:
+    """Reserve one attempt before the password is checked; False when the limit is reached.
+
+    Counting first and recording the failure afterwards let parallel guesses all read the same count and pass
+    together. Here every attempt is written (and committed) first and then counts itself: the k-th committed
+    attempt sees at least k rows, so at most MAX_FAILURES attempts per window get through, however many arrive
+    at once. A refused attempt removes its row (an attacker hammering a blocked key adds nothing); a correct
+    password clears the key (login_ok); a wrong one leaves its row as the recorded failure."""
+    from app.models import LoginFailure
+
+    cutoff = _aware(datetime.now(timezone.utc)) - timedelta(seconds=WINDOW_S)
+    session.query(LoginFailure).filter(LoginFailure.at <= cutoff).delete(synchronize_session=False)
+    row = LoginFailure(key=key)
+    session.add(row)
+    session.commit()
+    count = session.scalar(select(func.count()).select_from(LoginFailure)
+                           .where(LoginFailure.key == key, LoginFailure.at > cutoff))
+    if (count or 0) > MAX_FAILURES:
+        session.delete(row)
+        session.commit()
+        return False
+    return True
+
+
 def login_ok(session: Session, key: str) -> None:
     from app.models import LoginFailure
 
