@@ -59,10 +59,11 @@ def video_look(brand_style: str, design_look: str) -> str:
 
 
 def fill_scene_media(scenes: list[str], chosen: list[str], library: list[dict], cta: str,
-                     stats: list[str], compare: list[str]) -> list[str]:
+                     stats: list[str], compare: list[str], usage: dict | None = None) -> list[str]:
     """One screen recording (or screenshot) per scene: the AI's picks first, and every empty slot filled with the
     library item whose description best matches the scene's words, never the same item twice in one video.
-    Stat / comparison scenes and the closing call-to-action keep their own visuals."""
+    Stat / comparison scenes and the closing call-to-action keep their own visuals. `usage` (recent posts showing
+    each item) breaks ties toward screens the feed has not shown lately, so videos do not all reuse one clip."""
     from app.designs.assets import _tokens, looks_like_logo
 
     pool = [m for m in library if m.get("kind") == "video" or (m.get("kind") == "image" and not looks_like_logo(m))]
@@ -80,8 +81,9 @@ def fill_scene_media(scenes: list[str], chosen: list[str], library: list[dict], 
         free = [m for m in videos_first if m["id"] not in used]
         if not free:
             break
+        usage = usage or {}
         best = max(free, key=lambda m: (len(words & _tokens(f"{m.get('description', '')} {m.get('filename', '')}")),
-                                        m.get("kind") == "video"))
+                                        m.get("kind") == "video", -int(usage.get(m["id"], 0))))
         out[i] = best["id"]
         used.add(best["id"])
     return out
@@ -92,7 +94,9 @@ def choose_look(session: Session, item: ContentItem) -> str:
     never wear the same clothes. A person can still set design["look"] by hand ("classic" = the old dark look)."""
     recent = session.scalars(select(ContentItem.design).where(
         ContentItem.project_id == item.project_id, ContentItem.id != item.id)
-        .order_by(ContentItem.created_at.desc()).limit(12)).all()
+        # posts of one campaign are created in the same instant (Windows' clock ticks every ~15 ms): among them the
+        # later date in the calendar is the nearer neighbour
+        .order_by(ContentItem.created_at.desc(), ContentItem.planned_date.desc().nulls_last()).limit(12)).all()
     used = [(d or {}).get("look") for d in recent]
     last = next((u for u in used if u), None)
     seed = int(hashlib.sha256(str(item.id).encode()).hexdigest(), 16)
@@ -143,10 +147,12 @@ class DesignService:
                 image_media_id = None
                 item.design = {**item.design, "fields": fields, "image_selection": "automatic_excluded_logo"}
         if not image_media_id:
+            from app.content.variety import media_usage
+
             candidate = choose_best_image(
                 [m for m in project_media if usable(m)],
                 " ".join([item.headline, item.caption, str(fields.get("description", ""))]),
-                template_key,
+                template_key, usage=media_usage(self.session, item.project_id, exclude=item.id),
             )
             if candidate:
                 image_media_id = candidate["id"]
@@ -175,7 +181,18 @@ class DesignService:
             image_focus=lib.focus_of(image_media_id, pid),
             look="" if look == "classic" else look,
         )
-        video = self._video_request(item, values, req) if item.media_type == "video" else None
+        if item.media_type == "video" and req.video_voice in ("mine", "clone"):
+            from app.voice_studio import adopt_recorded
+
+            # a sentence he already recorded for another post is spoken in his real voice here too, never
+            # generated again (copied before the request is built, so the digest sees it)
+            adopt_recorded(self.session, item, commit=False)  # same storage take_paths reads
+        if item.media_type == "video":
+            from app.content.variety import media_usage
+
+            video = self._video_request(item, values, req, usage=media_usage(self.session, item.project_id, item.id))
+        else:
+            video = None
         digest = hashlib.sha256(
             json.dumps([RENDER_VERSION, getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color, req.logo, req.logo_light,
                         req.image_path, req.image_focus, req.look,
@@ -185,12 +202,17 @@ class DesignService:
         return item, req, digest
 
     @staticmethod
-    def _video_request(item: ContentItem, values: dict, req: DesignRequest) -> VideoRequest:
+    def _video_request(item: ContentItem, values: dict, req: DesignRequest, usage: dict | None = None) -> VideoRequest:
         scenes = scenes_for(values.get("headline", ""), values.get("description", ""), values.get("price", ""),
                             item.cta, item.design.get("video_scenes"))
-        media_ids = fill_scene_media(scenes, list(item.design.get("video_media") or []),
-                                     get_library().list(project_id=str(item.project_id)), item.cta,
-                                     list(item.design.get("video_stats") or []), list(item.design.get("video_compare") or []))
+        library = get_library().list(project_id=str(item.project_id))
+        known = {m["id"] for m in library}
+        chosen = [m if m in known else "" for m in item.design.get("video_media") or []]  # deleted media: refill
+        media_ids = fill_scene_media(scenes, chosen, library, item.cta, list(item.design.get("video_stats") or []),
+                                     list(item.design.get("video_compare") or []), usage=usage)
+        if media_ids != list(item.design.get("video_media") or []):
+            # kept on the post: the next render shows the same screens, and later posts know these were shown
+            item.design = {**item.design, "video_media": media_ids}
         return VideoRequest(scenes=scenes, cta=item.cta, brand_name=req.brand_name, primary_color=req.primary_color,
                             secondary_color=req.secondary_color, aspect=PLATFORM_ASPECT.get(item.platform, "9:16"),
                             music_seed=str(item.id), music_project=str(item.project_id),

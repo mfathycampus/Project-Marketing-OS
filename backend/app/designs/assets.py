@@ -116,17 +116,27 @@ def _tokens(text: str) -> set[str]:
     return {t for t in re.findall(r"[^\W_]+", (text or "").casefold()) if len(t) > 2}
 
 
-def choose_best_image(items: list[dict], content_text: str, template_key: str) -> dict | None:
-    """Choose a relevant image conservatively; return None when there is no useful signal."""
+USED_PENALTY = 14  # per recent post already showing the picture: one shared word (20) still wins over 1 use
+
+
+def choose_best_image(items: list[dict], content_text: str, template_key: str,
+                      usage: dict | None = None) -> dict | None:
+    """Choose a relevant image conservatively; return None when there is no useful signal.
+    `usage`: how many recent posts already show each image, so among relevant pictures the one the feed has not
+    shown lately wins (otherwise the same best match is on every post)."""
     images = [m for m in items if m.get("kind") == "image" and m.get("id")]
     if not images:
         return None
     wanted = _tokens(content_text)
     vertical = template_key == "announcement_story"
     scored: list[tuple[int, float, dict]] = []
+    usage = usage or {}
     for item in images:
         words = _tokens(f"{item.get('description', '')} {item.get('filename', '')}")
-        score = len(wanted & words) * 20
+        relevance = len(wanted & words)
+        if relevance == 0 and len(images) > 1:
+            continue  # no shared word: no signal that this picture belongs to the post
+        score = relevance * 20 - USED_PENALTY * int(usage.get(item["id"], 0))
         width, height = int(item.get("width") or 0), int(item.get("height") or 0)
         if width and height:
             ratio = height / width
@@ -137,8 +147,7 @@ def choose_best_image(items: list[dict], content_text: str, template_key: str) -
         if item.get("focus"):
             score += 1
         scored.append((score, float(item.get("created_at") or 0), item))
-    scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    best_score, _, best = scored[0]
-    if best_score <= 0 and len(images) > 1:
+    if not scored:
         return None
-    return best
+    scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    return scored[0][2]

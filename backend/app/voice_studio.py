@@ -120,7 +120,107 @@ def take_paths(item: ContentItem, storage: LocalStorage | None = None) -> list[s
 
 
 def needs_voice(session: Session, item: ContentItem) -> bool:
-    return item.media_type == "video" and voice_mode(session, item.project_id) == "mine" and bool(missing(item))
+    if item.media_type != "video" or voice_mode(session, item.project_id) != "mine":
+        return False
+    if missing(item):
+        adopt_recorded(session, item)  # a line he already recorded for another post is not asked again
+    return bool(missing(item))
+
+
+# ---------------------------------------------------------------- his recordings, shared by every post
+_PUNCT = re.compile(r"[^\w\s]|_", re.UNICODE)
+
+
+def bank_key(text: str) -> str:
+    """The words of a line, spelled one way: the same sentence in two posts matches even when one has a
+    diacritic, an emphasis mark or other punctuation the other does not."""
+    from app.ai.orchestrator import normalize_ar
+
+    return " ".join(_PUNCT.sub(" ", normalize_ar((text or "").replace("*", ""))).split())
+
+
+def voice_bank(session: Session, project_id, storage: LocalStorage | None = None,
+               exclude_item=None) -> dict[str, dict]:
+    """Every line he recorded himself in this project (video lines and training sentences), keyed by bank_key;
+    when he read one sentence more than once, the newest recording wins. Generated ("auto") takes and copies
+    of his takes are never a source."""
+    storage = storage or LocalStorage()
+    found: dict[str, tuple[float, dict]] = {}
+
+    def offer(text: str, key: str, ms: int) -> None:
+        k = bank_key(text)
+        if not k or not key or not ms or ms > MAX_TAKE_SECONDS * 1000:
+            return
+        p = storage._path(key)
+        if not p.is_file():
+            return
+        mtime = p.stat().st_mtime
+        if k not in found or mtime > found[k][0]:
+            found[k] = (mtime, {"key": key, "ms": ms, "line": text})
+
+    for it in session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
+                                                        ContentItem.media_type.in_(("video", "image")))):
+        if exclude_item is not None and it.id == exclude_item:
+            continue
+        for t in takes_of(it).values():
+            if not t.get("auto") and not t.get("copy") and t.get("line"):
+                offer(t["line"], t.get("key", ""), int(t.get("ms") or 0))
+    for n in session.scalars(select(VoiceNote).where(VoiceNote.project_id == project_id,
+                                                     VoiceNote.question_key.startswith(TRAIN))):
+        offer(n.transcript or "", n.storage_key, n.duration_ms or 0)
+    return {k: v for k, (_, v) in found.items()}
+
+
+def adopt_recorded(session: Session, item: ContentItem, storage: LocalStorage | None = None,
+                   bank: dict | None = None, commit: bool = True) -> int:
+    """Give this video every line he already recorded elsewhere in the project (another post, a training
+    sentence): the recording is copied to this post (so deleting the other post never silences this one) and
+    replaces a missing or generated take. His own takes on this post are never touched. Returns how many lines
+    were filled."""
+    if item.media_type != "video":
+        return 0
+    storage = storage or LocalStorage()
+    takes = takes_of(item)
+    todo = [t for t in lines_for(item) if (takes.get(line_key(t)) or {"auto": True}).get("auto")]
+    if not todo:
+        return 0
+    bank = voice_bank(session, item.project_id, storage, exclude_item=item.id) if bank is None else bank
+    adopted = 0
+    for text in todo:
+        src = bank.get(bank_key(text))
+        if not src:
+            continue
+        try:
+            wav = storage.get(src["key"])
+        except OSError:
+            continue
+        k = line_key(text)
+        key = f"voice/{item.project_id}/{item.id}/{k}.wav"
+        storage.put(key, wav)
+        takes[k] = {"key": key, "ms": src["ms"], "line": text, "copy": src["key"]}
+        adopted += 1
+    if adopted:
+        item.design = {**(item.design or {}), "voice_takes": takes,
+                       **({"voice_changed": True} if item.has_video else {})}
+        if commit:
+            session.commit()
+    return adopted
+
+
+def share_take(session: Session, item: ContentItem, storage: LocalStorage | None = None) -> list[ContentItem]:
+    """After he recorded a line: every other open video post of the project that says the same line gets it
+    too. Returns the posts that changed (callers design the ones whose lines are now all in)."""
+    storage = storage or LocalStorage()
+    bank = voice_bank(session, item.project_id, storage)
+    changed = []
+    for other in session.scalars(select(ContentItem).where(
+            ContentItem.project_id == item.project_id, ContentItem.media_type == "video",
+            ContentItem.id != item.id, ContentItem.status.in_(RERECORDABLE))):
+        if adopt_recorded(session, other, storage, bank=bank, commit=False):
+            changed.append(other)
+    if changed:
+        session.commit()
+    return changed
 
 
 def save_take(session: Session, item: ContentItem, index: int, data: bytes,
@@ -137,7 +237,9 @@ def save_take(session: Session, item: ContentItem, index: int, data: bytes,
     takes[k] = {"key": key, "ms": int(secs * 1000), "line": lines[index]}
     item.design = {**(item.design or {}), "voice_takes": takes, **({"voice_changed": True} if item.has_video else {})}
     session.commit()
-    return {"index": index, "ms": int(secs * 1000), "remaining": len(missing(item)), "voice_changed": item.has_video}
+    shared = share_take(session, item, storage)  # the same sentence in his other posts: his voice there too
+    return {"index": index, "ms": int(secs * 1000), "remaining": len(missing(item)), "voice_changed": item.has_video,
+            "shared_with": [str(o.id) for o in shared]}
 
 
 def delete_take(session: Session, item: ContentItem, index: int) -> None:
@@ -158,10 +260,13 @@ def design_when_ready(session: Session, item: ContentItem) -> bool:
     from app.designs.factory import get_design_provider
     from app.designs.service import DesignService
 
-    if item.status == "draft":
-        move(session, item, S.AI_GENERATED, "voice recorded")
-        session.commit()
-    DesignService(session, get_design_provider(session)).enqueue(item.id, force=True)
+    try:  # the status change and the design job are saved together (enqueue commits both), or neither is
+        if item.status == "draft":
+            move(session, item, S.AI_GENERATED, "voice recorded")
+        DesignService(session, get_design_provider(session)).enqueue(item.id, force=True)
+    except Exception:
+        session.rollback()
+        raise
     return True
 
 
@@ -178,13 +283,20 @@ def rerender(session: Session, item: ContentItem) -> None:
 
     if item.media_type != "video" or item.status not in ("design_ready", "pending_approval"):
         raise VoiceError("الفيديو ده مش في مرحلة تسمح بإعادة إنتاجه")
-    if item.status == "pending_approval":
-        move(session, item, S.DRAFT, "withdrawn: video made again with the owner's new recordings")
-        move(session, item, S.AI_GENERATED, "video made again with the owner's new recordings")
-    design = {k: v for k, v in (item.design or {}).items() if k != "voice_changed"}
-    item.design = {**design, "resubmit": True}
-    session.commit()
-    DesignService(session, get_design_provider(session)).enqueue(item.id, force=True)
+    try:  # withdrawn and queued in one transaction: a failed enqueue leaves it waiting for approval as it was
+        if item.status == "pending_approval":
+            move(session, item, S.DRAFT, "withdrawn: video made again with the owner's new recordings")
+            move(session, item, S.AI_GENERATED, "video made again with the owner's new recordings")
+        design = {k: v for k, v in (item.design or {}).items() if k != "voice_changed"}
+        item.design = {**design, "resubmit": True}
+        DesignService(session, get_design_provider(session)).enqueue(item.id, force=True)
+    except VoiceError:
+        session.rollback()
+        raise
+    except Exception as exc:
+        session.rollback()
+        log.exception("rerender failed for %s", item.id)
+        raise VoiceError("تعذّر إعادة إنتاج الفيديو الآن: جرّب تاني بعد شوية") from exc
 
 
 def queue(session: Session, project_id) -> list[dict]:
@@ -194,10 +306,14 @@ def queue(session: Session, project_id) -> list[dict]:
         ContentItem.status.in_(WAITING + ("design_pending", "design_ready", "pending_approval")))
         .order_by(ContentItem.planned_date.asc().nulls_last(), ContentItem.created_at.desc())).all()
     out = []
+    bank = voice_bank(session, project_id) if items else {}
+    adopted = False
     for it in items:
+        adopted |= bool(adopt_recorded(session, it, bank=bank, commit=False))
         takes, lines = takes_of(it), lines_for(it)
         rows = [{"index": i, "text": t, "recorded": line_key(t) in takes,
                  "auto": bool((takes.get(line_key(t)) or {}).get("auto")),
+                 "reused": bool((takes.get(line_key(t)) or {}).get("copy")),
                  "ms": (takes.get(line_key(t)) or {}).get("ms", 0)} for i, t in enumerate(lines)]
         if it.status not in WAITING and not takes:
             continue  # designed before the owner's voice was switched on: not this studio's business
@@ -205,6 +321,8 @@ def queue(session: Session, project_id) -> list[dict]:
                     "date": it.planned_date.isoformat() if it.planned_date else None, "lines": rows,
                     "remaining": sum(not r["recorded"] for r in rows),
                     "voice_changed": bool((it.design or {}).get("voice_changed"))})
+    if adopted:
+        session.commit()
     return out
 
 
@@ -318,7 +436,7 @@ def references(session: Session, project_id, storage: LocalStorage | None = None
     for it in session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
                                                         ContentItem.media_type == "video")):
         for k, t in takes_of(it).items():
-            if not t.get("auto") and t.get("line"):
+            if not t.get("auto") and not t.get("copy") and t.get("line"):
                 out.append({"key": t["key"], "text": t["line"], "ms": t.get("ms", 0), "id": f"take:{it.id}:{k}"})
     out = [r for r in out if REF_MIN * 1000 <= r["ms"] <= REF_MAX * 1000 and r["text"]
            and storage._path(r["key"]).is_file()]
@@ -363,7 +481,8 @@ def speaking_rate(session: Session, project_id) -> float | None:
         rates.append((n.transcript, n.duration_ms))
     for it in session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
                                                         ContentItem.media_type == "video")):
-        rates += [(t.get("line"), t.get("ms", 0)) for t in takes_of(it).values() if not t.get("auto")]
+        rates += [(t.get("line"), t.get("ms", 0)) for t in takes_of(it).values()
+                  if not t.get("auto") and not t.get("copy")]
     rates = sorted(sum(ch.isalpha() for ch in text) / (ms / 1000) for text, ms in rates
                    if text and ms and ms >= 1000 and not re.search(r"\d", text))
     if len(rates) < 3:
@@ -387,6 +506,7 @@ def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage 
     from app.video import clone
 
     storage = storage or LocalStorage()
+    adopt_recorded(session, item, storage, commit=False)  # lines he already read for another post: his real voice
     lines = lines_for(item)
     takes = takes_of(item)
     stale = {k for k, t in takes.items() if t.get("auto") and t.get("v") != CLONE_VERSION}
@@ -406,17 +526,23 @@ def fill_clone_takes(session: Session, item: ContentItem, storage: LocalStorage 
     learn_fill(item.project_id, report, storage)
     from app.video import voice
 
-    made = 0
-    for (i, t), wav in zip(todo, wavs):
-        if not wav:
-            continue
+    made, failed = 0, []
+    for (i, t), wav in zip(list(todo), list(wavs) + [None] * (len(todo) - len(wavs))):
         k = line_key(t)
+        if not wav:
+            failed.append(t)
+            if k in stale:  # never let a line from the old engine setup slip into the new video
+                takes.pop(k, None)
+            continue
         key = f"voice/{item.project_id}/{item.id}/{k}.auto.wav"
         storage.put(key, wav)
         takes[k] = {"key": key, "ms": int(voice.wav_seconds(wav) * 1000), "line": t, "auto": True, "v": CLONE_VERSION}
         made += 1
     item.design = {**(item.design or {}), "voice_takes": takes}
-    session.commit()
+    session.commit()  # the lines that worked are kept: a retry generates only the rest
+    if failed:
+        raise clone.CloneError(f"تعذّر توليد {len(failed)} من سطور الفيديو بصوتك: هيتعاد المحاولة، "
+                               "أو سجّلها بنفسك من صفحة «صوتي»")
     return made
 
 
@@ -481,7 +607,7 @@ def references_all(session: Session, project_id) -> list[dict]:
     for it in session.scalars(select(ContentItem).where(ContentItem.project_id == project_id,
                                                         ContentItem.media_type == "video")):
         out += [{"key": t["key"], "text": t["line"], "ms": t.get("ms", 0)}
-                for t in takes_of(it).values() if not t.get("auto") and t.get("line")]
+                for t in takes_of(it).values() if not t.get("auto") and not t.get("copy") and t.get("line")]
     return out
 
 
@@ -606,8 +732,7 @@ def revoice(session: Session, project_id) -> dict:
             if item.media_type == "image":  # it was a video: a video again, in his voice
                 item.media_type = "video"
             item.design = {**(item.design or {}), "resubmit": True}  # back to approval as soon as it is rendered
-            session.commit()
-            svc.enqueue(item.id, force=True)
+            svc.enqueue(item.id, force=True)  # commits the withdrawal, the cancellations and the job together
             queued += 1
         except Exception as exc:  # noqa: BLE001 - one bad item must not stop the others
             session.rollback()

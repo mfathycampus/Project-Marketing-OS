@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -26,6 +27,9 @@ IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".ogg"}
 MAX_BYTES = 300 * 1024 * 1024
+MAX_PARALLEL = 3  # uploads copied to disk at once; more wait for the user to try again (bounded temp space)
+MIN_FREE = 2 * MAX_BYTES  # never fill the disk the database and the renders live on
+_slots = threading.BoundedSemaphore(MAX_PARALLEL)
 CHUNK = 1024 * 1024  # uploads are copied 1 MiB at a time, never held whole in memory
 
 
@@ -111,6 +115,18 @@ class MediaLibrary:
         ext = Path(filename or "").suffix.lower()
         if ext not in IMAGE_EXT | VIDEO_EXT | AUDIO_EXT:
             raise MediaError("نوع الملف غير مدعوم: ارفع صورة (PNG/JPG/WEBP) أو فيديو (MP4/MOV/WEBM) أو موسيقى (MP3/M4A/WAV)")
+        if not _slots.acquire(blocking=False):
+            raise MediaError("فيه ملفات كتير بتترفع دلوقتي: استنى دقيقة وارفع تاني")
+        try:
+            return self._add_stream(filename, fileobj, description, project_id, ext)
+        finally:
+            _slots.release()
+
+    def _add_stream(self, filename: str, fileobj, description: str, project_id: str | None, ext: str) -> dict:
+        root = self.storage._path("media")
+        root.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(root).free < MIN_FREE:
+            raise MediaError("مساحة السيرفر قربت تخلص: احذف ملفات قديمة أو كبّر المساحة قبل رفع ملفات جديدة")
         mid = uuid.uuid4().hex
         d = self._dir(mid)
         d.mkdir(parents=True, exist_ok=True)
@@ -271,14 +287,19 @@ def _probe_audio(src: Path) -> int:
     return int((int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])) * 1000)
 
 
-def describe_for_ai(items: list[dict], limit: int = 30) -> str:
-    """Compact list Claude sees: id, kind, shape and the user's description (screens only, not music)."""
+def describe_for_ai(items: list[dict], limit: int = 30, usage: dict | None = None) -> str:
+    """Compact list Claude sees: id, kind, shape and the user's description (screens only, not music).
+    `usage`: how many recent posts already show each item; the least shown come first (a long library is not cut
+    to the same 30 every time) and each says how often it was shown, so the model can pick what is fresh."""
     lines = []
     items = [m for m in items if m["kind"] != "audio"]
+    if usage:
+        items = sorted(items, key=lambda m: usage.get(m["id"], 0))
     for m in items[:limit]:
         shape = "tall" if m["height"] > m["width"] * 1.2 else ("wide" if m["width"] > m["height"] * 1.2 else "square")
         dur = f", {m['duration_ms'] / 1000:.0f}s" if m.get("duration_ms") else ""
-        lines.append(f"- {m['id']} | {m['kind']} ({shape}{dur}) | {m['description'] or m['filename']}")
+        shown = f" | shown in {usage[m['id']]} recent posts" if usage and usage.get(m["id"]) else ""
+        lines.append(f"- {m['id']} | {m['kind']} ({shape}{dur}) | {m['description'] or m['filename']}{shown}")
     return "\n".join(lines)
 
 
