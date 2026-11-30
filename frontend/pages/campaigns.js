@@ -1,7 +1,7 @@
 /* Campaigns: the list and new-campaign form, a campaign's posts (review, edit, platforms, schedule), approvals. */
 import { useState, useEffect, useRef } from "preact/hooks";
 import { html, API, STATUS, PSTATUS, PLATFORMS, OBJECTIVES, TEMPLATE_LABELS, toastSetter, can, api, postBlob,
-  DesignEngine, useFetch, mediaPath, fmtTime, iso, arDate, Badge, Busy, MediaPicker, session } from "../lib.js";
+  DesignEngine, useFetch, mediaPath, fmtTime, iso, arDate, Badge, Busy, MediaPicker, FocusEditor, session } from "../lib.js";
 import { Quality, approvePath } from "./quality.js";
 
 /* ---------- Campaigns ---------- */
@@ -103,7 +103,7 @@ const PREVIEW_MODES = [
 ];
 
 function MultiPlatformPreview({ it, onClose }) {
-  const [mode, setMode] = useState("square");
+  const [mode, setMode] = useState(PREVIEW_MODES.some((m) => m.key === it.platform) ? it.platform : "instagram_feed");
   const current = PREVIEW_MODES.find((x) => x.key === mode) || PREVIEW_MODES[0];
   const sourceRatio = it.design?.template_key === "announcement_story" ? 9 / 16 : 1;
   const cropSeverity = Math.abs(Math.log(current.ratio / sourceRatio));
@@ -120,7 +120,7 @@ function MultiPlatformPreview({ it, onClose }) {
   return html`<div class="modal" onClick=${(e) => e.target === e.currentTarget && onClose()}><div class="box preview-modal">
     <div class="preview-head"><div><h2>معاينة قبل النشر</h2><p class="muted">تبديل النسبة يكشف القص المتوقع قبل الاعتماد أو الجدولة.</p></div><button onClick=${onClose}>إغلاق</button></div>
     <div class="preview-tabs">${PREVIEW_MODES.map((m) => html`<button class=${m.key === mode ? "primary" : ""} onClick=${() => setMode(m.key)}>${m.label}</button>`)}</div>
-    <div class="preview-stage"><div class="preview-frame" style=${{ aspectRatio: String(current.ratio) }}><img src=${image} alt="" /><span class="safe-zone"></span><span class="preview-ratio">${current.source}</span></div></div>
+    <div class="preview-stage"><div class="preview-frame" style=${{ aspectRatio: String(current.ratio), "--r": String(current.ratio) }}><img src=${image} alt="" /><span class="safe-zone"></span><span class="preview-ratio">${current.source}</span></div></div>
     ${warnings.length ? html`<div class="preview-warnings"><strong>تنبيهات هذه النسبة</strong><ul>${warnings.map((w) => html`<li>${w}</li>`)}</ul></div>` : html`<p class="preview-ok">لا توجد تحذيرات لهذه النسبة.</p>`}
     <div class="preview-meta"><span>القالب: ${TEMPLATE_LABELS[it.design?.template_key] || it.design?.template_key || "افتراضي"}</span><span>العنوان: ${it.headline.length} حرف</span><span>النص: ${it.caption.length} حرف</span></div>
   </div></div>`;
@@ -287,6 +287,7 @@ function EditModal({ it, pid, onClose, onSaved }) {
         ${(TEXTS_OF[f.template_key] || []).map((k) => html`<p><label>${TEXTS[k]}</label><input maxlength="140" value=${f.fields[k] || ""} onInput=${(e) => setText(k, e.target.value)} /></p>`)}
         <p><label>زر الدعوة</label><input maxlength="100" value=${f.cta} onInput=${(e) => setF({ ...f, cta: e.target.value })} /></p>
         ${!isVideo && html`<p><label>الصورة داخل التصميم</label><select value=${f.image_media_id} onChange=${(e) => setF({ ...f, image_media_id: e.target.value })}><option value="">بدون صورة</option>${(media || []).filter((m) => m.kind === "image").map((m) => html`<option value=${m.id}>${(m.description || m.filename).slice(0, 60)} · ${m.width}×${m.height}</option>`)}</select></p>`}
+        ${!isVideo && f.image_media_id && html`<${FocusEditor} media=${(media || []).find((m) => m.id === f.image_media_id)} onSaved=${() => preview()} />`}
         <p><label>نص المنشور</label><textarea value=${f.caption} onInput=${(e) => setF({ ...f, caption: e.target.value })}></textarea></p>
         <p><label>تاريخ النشر</label><input type="date" value=${f.planned_date} onInput=${(e) => setF({ ...f, planned_date: e.target.value })} /></p>
       </div>

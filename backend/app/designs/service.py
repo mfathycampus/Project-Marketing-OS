@@ -111,14 +111,24 @@ class DesignService:
         self.storage = storage or LocalStorage()
         self.last_qa: dict[str, dict | None] = {}  # renderer measurements of the last render, per size
 
-    def _prepare(self, item_id: uuid.UUID):
+    def _prepare(self, item_id: uuid.UUID, strict: bool = False):
+        """`strict`: the person is choosing the layout right now (preview): a layout without its fields is an
+        error to show them, not something to draw another way."""
         item = self.session.get(ContentItem, item_id)
         if item is None:
             raise LookupError("content item not found")
+        if not isinstance(item.design, dict):  # very old rows: no design at all
+            item.design = {}
         project = self.session.get(Project, item.project_id)
         brand = project.brand_profile
-        template_key = item.design.get("template_key", "")
         fields = {**(item.design.get("fields", {}) or {})}
+        from app.designs.registry import legacy_template
+
+        template_key, why = legacy_template(item.design.get("template_key"), item.headline, item.cta, fields)
+        if strict and why == "missing_fields":
+            template_key, why = item.design.get("template_key"), ""
+        if why:  # an older post: drawn with a layout that fits its data; the saved choice is left as it was
+            log.info("post %s drawn as %s (%s)", item.id, template_key, why)
         lib, pid = get_library(), str(item.project_id)  # only this project's media, never another brand's
         image_media_id = fields.get("image_media_id")
         if image_media_id and not lib.belongs(image_media_id, pid):

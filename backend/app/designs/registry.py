@@ -47,6 +47,30 @@ class DesignSpecError(ValueError):
     pass
 
 
+DEFAULT_TEMPLATE = "offer_square"  # what a post saved without a (known) template has always been drawn with
+
+
+def legacy_template(template_key: str | None, headline: str, cta: str, fields: dict | None) -> tuple[str, str]:
+    """(template that can draw this post, why it differs from the saved one or ""): posts saved by older versions
+    keep opening and re-rendering. No template key -> the default layout; a structured layout (problem/solution,
+    steps) whose own fields were never filled -> the default layout with the same headline and description,
+    rather than an error that leaves the post without a design."""
+    key = (template_key or "").strip()
+    if key not in REGISTRY:
+        return DEFAULT_TEMPLATE, ("no_template" if not key else "unknown_template")
+    try:
+        build_values(key, headline, cta, fields or {})
+        return key, ""
+    except DesignSpecError:
+        if key == DEFAULT_TEMPLATE or not headline.strip():
+            return key, ""  # the post itself is incomplete (no headline / cta): the caller reports that
+        try:
+            build_values(DEFAULT_TEMPLATE, headline, cta, fields or {})
+        except DesignSpecError:
+            return key, ""
+        return DEFAULT_TEMPLATE, "missing_fields"
+
+
 def build_values(template_key: str, headline: str, cta: str, fields: dict[str, str]) -> dict[str, str]:
     """Normalise Claude's design.fields (any key case) + item headline/cta into validated values."""
     spec = REGISTRY.get(template_key)

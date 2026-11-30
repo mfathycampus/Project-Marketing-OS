@@ -36,8 +36,12 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Compile backend
         run: python -m compileall -q app
-      - name: Run tests
-        run: timeout 900 python -m pytest tests -q -ra --tb=short
+      - name: Quick Pillow render checks (no browser)
+        run: timeout 300 python -m pytest tests -q -ra --tb=short -m pillow
+      - name: Run tests (without the browser)
+        run: timeout 900 python -m pytest tests -q -ra --tb=short -m "not chromium and not pillow"
+      - name: Chromium render tests (own step, own time limit)
+        run: timeout 600 python -m pytest tests -q -ra --tb=short -m chromium
       - name: Check frontend syntax
         working-directory: .
-        run: for f in frontend/app.js frontend/pages/*.js; do node --check "$f"; done
+        run: for f in frontend/*.js frontend/pages/*.js; do node --check "$f"; done

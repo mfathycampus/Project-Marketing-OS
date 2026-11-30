@@ -93,7 +93,10 @@ def lines_for(item: ContentItem) -> list[str]:
     from app.video.renderer import scenes_for
 
     d = item.design or {}
-    values = build_values(d.get("template_key") or "offer_square", item.headline, item.cta, d.get("fields") or {})
+    from app.designs.registry import legacy_template
+
+    key, _ = legacy_template(d.get("template_key"), item.headline, item.cta, d.get("fields") or {})
+    values = build_values(key, item.headline, item.cta, d.get("fields") or {})
     return [s.replace("*", "").strip() for s in scenes_for(values.get("headline", ""), values.get("description", ""),
                                                           values.get("price", ""), item.cta, d.get("video_scenes"))]
 

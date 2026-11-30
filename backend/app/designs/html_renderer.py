@@ -67,6 +67,10 @@ def render_html(req: DesignRequest) -> str:
     return out.replace("<style>", "<style>" + font_face_css(), 1)
 
 
+LAUNCH_TIMEOUT_MS = 30_000  # a browser that does not start in 30 s is not going to: fail and fall back to Pillow
+PAGE_TIMEOUT_MS = 20_000  # one design page (load, fonts, screenshot); nothing may wait forever
+
+
 class RendererUnavailable(RuntimeError):
     """Playwright or its Chromium is not installed for the Python running the server."""
 
@@ -74,12 +78,12 @@ class RendererUnavailable(RuntimeError):
 def _launch(p):
     """Launch Chromium; fall back to any installed build when Playwright's pinned one is missing."""
     try:
-        return p.chromium.launch()
+        return p.chromium.launch(timeout=LAUNCH_TIMEOUT_MS)
     except Exception as first:
         root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/opt/pw-browsers")
         for pattern in ("chromium-*/chrome-linux*/chrome", "chromium/chrome-linux*/chrome", "chromium/chrome"):
             for exe in sorted(glob.glob(os.path.join(root, pattern)), reverse=True):
-                return p.chromium.launch(executable_path=exe, args=["--no-sandbox"])
+                return p.chromium.launch(executable_path=exe, args=["--no-sandbox"], timeout=LAUNCH_TIMEOUT_MS)
         raise RendererUnavailable(
             "متصفح Chromium غير مثبت لـ playwright. نفّذ: python -m playwright install chromium ثم أعد المحاولة "
             f"({str(first).splitlines()[0][:120]})") from first
@@ -105,12 +109,13 @@ class HtmlRenderer:
             browser = _launch(p)
             try:
                 page = browser.new_page(viewport={"width": w, "height": h})
-                page.set_content(html, wait_until="load")
+                page.set_default_timeout(PAGE_TIMEOUT_MS)
+                page.set_content(html, wait_until="load", timeout=PAGE_TIMEOUT_MS)
                 try:  # the fit script runs once the fonts are loaded, then sets __done
                     page.wait_for_function("window.__done === true", timeout=5000)
                 except Exception:  # noqa: BLE001 - render what is there rather than fail
                     page.wait_for_timeout(50)
-                png = page.screenshot(type="png")
+                png = page.screenshot(type="png", timeout=PAGE_TIMEOUT_MS)
                 try:
                     qa = page.evaluate("window.__qa || null")
                 except Exception:  # noqa: BLE001 - a check must never fail a render
