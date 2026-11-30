@@ -1,6 +1,6 @@
 /* Media library page: each project's screenshots, recordings, logos and music. */
 import { useState, useEffect } from "preact/hooks";
-import { html, API, api, csrfToken, toastSetter, Busy, ProjectPicker, mediaPath, rememberedProject, useFetch, useMediaProject } from "../lib.js";
+import { html, API, api, apiResponse, csrfToken, toastSetter, Busy, ProjectPicker, mediaPath, rememberedProject, useFetch, useMediaProject } from "../lib.js";
 
 export function MediaLibraryPage({ fromUrl }) {
   const [projects] = useFetch("/projects");
@@ -45,14 +45,14 @@ export function MediaLibraryPage({ fromUrl }) {
   const save = async (m, description) => { if (description !== m.description) { await api(`/media/${m.id}`, { method: "PATCH", body: { description } }); reload(); } };
   const del = async (m) => {
     if (!confirm("حذف هذه اللقطة من المكتبة؟")) return;
-    const res = await fetch(`${API}/media/${m.id}`, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken } });
+    const res = await apiResponse(`/media/${m.id}`, { method: "DELETE" });
     if (res.status === 409) {
       const body = await res.json().catch(() => ({}));
       const refs = body?.detail?.references || [];
       const msg = refs.length ? `هذه اللقطة مستخدمة في ${refs.length} موضع (شعار مشروع أو منشور). حذفها سيزيلها من هناك أيضًا. تأكيد الحذف؟`
                                : "هذه اللقطة مستخدمة في مكان آخر. حذفها سيزيلها من هناك أيضًا. تأكيد الحذف؟";
       if (!confirm(msg)) return;
-      const res2 = await fetch(`${API}/media/${m.id}?force=true`, { method: "DELETE", headers: { "X-CSRF-Token": csrfToken } });
+      const res2 = await apiResponse(`/media/${m.id}?force=true`, { method: "DELETE" });
       if (!res2.ok) { let d = res2.statusText; try { d = (await res2.json()).detail; } catch {} toastSetter(typeof d === "string" ? d : JSON.stringify(d)); return; }
     } else if (!res.ok) {
       let d = res.statusText; try { d = (await res.json()).detail; } catch {} toastSetter(typeof d === "string" ? d : JSON.stringify(d)); return;

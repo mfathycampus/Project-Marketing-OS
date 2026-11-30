@@ -1,10 +1,15 @@
-from typing import Literal
+from typing import Annotated, Literal
 import uuid
 from datetime import date, datetime
 
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+FieldKey = Annotated[str, StringConstraints(max_length=40)]
+FieldText = Annotated[str, StringConstraints(max_length=300)]  # one line on a design (description is the longest)
+SceneText = Annotated[str, StringConstraints(max_length=200)]  # one video scene / stat / comparison / search term
+MediaId = Annotated[str, StringConstraints(max_length=40)]
 
 
 class ORM(BaseModel):
@@ -148,13 +153,13 @@ class ContentPatch(BaseModel):
     planned_date: date | None = None
     media_type: Literal["image", "video"] | None = None
     image_media_id: str | None = Field(default=None, max_length=40)
-    video_scenes: list[str] | None = Field(default=None, max_length=6)  # on-screen lines (stored in design)
-    video_broll: list[str] | None = Field(default=None, max_length=6)  # English Pexels search terms per scene
-    video_media: list[str] | None = Field(default=None, max_length=6)  # media-library id per scene ('' = none)
-    video_stats: list[str] | None = Field(default=None, max_length=6)  # "value|label" per scene ('' = none)
-    video_compare: list[str] | None = Field(default=None, max_length=6)  # "before|after" per scene ('' = none)
+    video_scenes: list[SceneText] | None = Field(default=None, max_length=6)  # on-screen lines (stored in design)
+    video_broll: list[SceneText] | None = Field(default=None, max_length=6)  # English Pexels search terms per scene
+    video_media: list[MediaId] | None = Field(default=None, max_length=6)  # media-library id per scene ('' = none)
+    video_stats: list[SceneText] | None = Field(default=None, max_length=6)  # "value|label" per scene ('' = none)
+    video_compare: list[SceneText] | None = Field(default=None, max_length=6)  # "before|after" per scene ('' = none)
     look: Literal["paper", "cream", "tint", "sun", "frame", "classic"] | None = None  # the post's visual look
-    fields: dict[str, str] | None = Field(default=None, max_length=20)  # words on the design: description, price, label, before/after, steps
+    fields: dict[FieldKey, FieldText] | None = Field(default=None, max_length=20)  # words on the design: description, price, label, before/after, steps
     template_key: Literal["offer_square", "quote_square", "announcement_story", "problem_solution_square",
                           "steps_square"] | None = None
 

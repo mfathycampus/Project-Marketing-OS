@@ -227,7 +227,10 @@ def create_campaign(
 ):
     _project(session, project_id)
     if request.headers.get("x-async", "").lower() == "true":
-        key = (request.headers.get("idempotency-key") or "").strip()[:120] or str(uuid.uuid4())
+        key = (request.headers.get("idempotency-key") or "").strip()
+        if len(key) > 120:  # cutting it would make two different keys that share a prefix the same job
+            raise HTTPException(400, "idempotency-key أطول من 120 حرفًا")
+        key = key or str(uuid.uuid4())
         if key.startswith("autopilot:"):  # reserved for the autopilot's own jobs
             raise HTTPException(400, "idempotency-key غير مسموح")
         job = _job_for_key(session, project_id, key)

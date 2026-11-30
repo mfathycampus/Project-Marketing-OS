@@ -222,15 +222,22 @@ EOF
   cat <<EOF
 $DOMAIN {
 	encode gzip
-	# Upload ceilings at the door, before a byte reaches the app: media library 300 MiB (+ form overhead);
-	# the voice model checkpoint is the one large file (the app itself stops it at 3 GiB).
+	# Upload ceilings at the door, before a byte reaches the app, each a little above the app's own limit
+	# (binary units, as the app counts): media library 300 MiB, studio UGC video 1 GiB, voice model 3 GiB.
 	@voice_model path_regexp ^/api/v1/projects/[^/]+/voice/model\$
 	request_body @voice_model {
-		max_size 3200MB
+		max_size 3100MiB
 	}
-	@regular not path_regexp ^/api/v1/projects/[^/]+/voice/model\$
+	@ugc path /api/v1/studio/ugc
+	request_body @ugc {
+		max_size 1050MiB
+	}
+	@regular {
+		not path_regexp ^/api/v1/projects/[^/]+/voice/model\$
+		not path /api/v1/studio/ugc
+	}
 	request_body @regular {
-		max_size 320MB
+		max_size 310MiB
 	}
 	reverse_proxy 127.0.0.1:$PORT {
 		transport http {

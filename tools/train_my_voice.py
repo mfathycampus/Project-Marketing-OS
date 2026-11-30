@@ -11,22 +11,24 @@
 # %%
 # 1) الأدوات: كود تدريب F5-TTS 1.1.7 (اللي SILMA مبني عليه)، وأوزان SILMA، ونموذج التشكيل اللي SILMA بيستخدمه.
 # كل الشغل التقيل بيتعمل في عمليات منفصلة (sh) عشان المكتبات اللي بتتثبت هنا ما تتعارضش مع اللي محمّل في الصفحة.
-import os, subprocess, sys
+import os, shlex, subprocess, sys
 WORK = os.environ.get("WORK", "/content")
 F5 = f"{WORK}/F5-TTS"
 SILMA = f"{WORK}/silma-tts-weights"
 PY = sys.executable
-def sh(cmd):
-    print("$", cmd, flush=True); subprocess.run(cmd, shell=True, check=True)
+def sh(args, cwd=None):
+    """Run one program with its arguments as a list (no shell): a file name with spaces or ; $ ` in it stays a
+    file name and can never become a command."""
+    print("$", shlex.join(args), flush=True); subprocess.run(args, cwd=cwd, check=True)
 if not os.path.isdir(F5):
-    sh(f"git clone -q --depth 1 --branch 1.1.7 https://github.com/SWivid/F5-TTS.git {F5}")
+    sh(["git", "clone", "-q", "--depth", "1", "--branch", "1.1.7", "https://github.com/SWivid/F5-TTS.git", F5])
 # F5-TTS 1.1.7 pins numpy 1.26 (no build for Colab's Python 3.13), an old gradio and pydantic: install it without
 # its pins and keep Colab's own torch and numpy. gradio (its web UI) is not needed to train.
-sh(f"cd {F5} && {PY} -m pip install -q --no-deps -e .")
-sh(f"{PY} -m pip install -q accelerate cached_path click datasets 'ema_pytorch>=0.5.2' 'hydra-core>=1.3.0' jieba librosa "
-   f"matplotlib pydub pypinyin safetensors soundfile tomli torchdiffeq 'tqdm>=4.65.0' transformers "
-   f"transformers_stream_generator unidecode vocos wandb 'x_transformers>=1.31.14' "
-   f"catt_tashkeel==1.0.2 'huggingface_hub>=0.23'")
+sh([PY, "-m", "pip", "install", "-q", "--no-deps", "-e", "."], cwd=F5)
+sh([PY, "-m", "pip", "install", "-q", "accelerate", "cached_path", "click", "datasets", "ema_pytorch>=0.5.2",
+    "hydra-core>=1.3.0", "jieba", "librosa", "matplotlib", "pydub", "pypinyin", "safetensors", "soundfile", "tomli",
+    "torchdiffeq", "tqdm>=4.65.0", "transformers", "transformers_stream_generator", "unidecode", "vocos", "wandb",
+    "x_transformers>=1.31.14", "catt_tashkeel==1.0.2", "huggingface_hub>=0.23"])
 # Read the recordings with soundfile: newer torchaudio needs an extra decoder (torchcodec) matched to the torch build
 for path, old, new in [
         (f"{F5}/src/f5_tts/model/dataset.py", "audio, source_sample_rate = torchaudio.load(audio_path)",
@@ -38,8 +40,8 @@ for path, old, new in [
     code = open(path, encoding="utf-8").read()
     if old in code:
         open(path, "w", encoding="utf-8").write(code.replace(old, new, 1))
-sh(f"{PY} -c \"from huggingface_hub import snapshot_download; snapshot_download('silma-ai/silma-tts', local_dir='{SILMA}', "
-   f"allow_patterns=['model.pt', 'vocab.txt', 'finetune_cli.py', 'config.yaml'])\"")
+sh([PY, "-c", "import sys; from huggingface_hub import snapshot_download; snapshot_download('silma-ai/silma-tts', "
+    "local_dir=sys.argv[1], allow_patterns=['model.pt', 'vocab.txt', 'finetune_cli.py', 'config.yaml'])", SILMA])
 print("تمام: الأدوات اتثبتت")
 
 # %%
@@ -63,7 +65,27 @@ from catt_tashkeel import CATTEncoderOnly
 
 ds, data_zip, vocab_path = sys.argv[1:4]
 shutil.rmtree(ds, ignore_errors=True)
-zipfile.ZipFile(data_zip).extractall(ds)
+MAX_FILES, MAX_BYTES = 5000, 3 * 1024 ** 3  # far above any real dataset; a zip bomb stops here
+def safe_extract(path, dest):
+    """Only wavs/<name>.wav and metadata.csv, each inside `dest`: a member named ../x or /x, a link, or an
+    archive that unpacks to more than MAX_BYTES is refused before anything is written."""
+    import os, posixpath
+    os.makedirs(dest, exist_ok=True)
+    root = os.path.realpath(dest)
+    with zipfile.ZipFile(path) as z:
+        members = [m for m in z.infolist() if not m.is_dir()]
+        if len(members) > MAX_FILES or sum(m.file_size for m in members) > MAX_BYTES:
+            sys.exit("الملف أكبر من المتوقع: نزّل my-voice-dataset.zip من جديد من صفحة «صوتي»")
+        for m in members:
+            name = posixpath.normpath(m.filename.replace(chr(92), "/"))
+            ok = name == "metadata.csv" or (name.startswith("wavs/") and name.endswith(".wav") and name.count("/") == 1)
+            link = (m.external_attr >> 16) & 0o170000 == 0o120000
+            target = os.path.realpath(os.path.join(root, name))
+            if not ok or link or not target.startswith(root + os.sep):
+                sys.exit(f"ملف غير متوقع داخل الأرشيف: {m.filename!r}. استخدم الملف اللي نزّلته من صفحة «صوتي»")
+        for m in members:
+            z.extract(m, root)
+safe_extract(data_zip, ds)
 rows = [r for r in csv.reader(open(f"{ds}/metadata.csv", encoding="utf-8-sig"), delimiter="|")][1:]
 rows = [(r[0].strip(), r[1].strip()) for r in rows if len(r) >= 2 and r[1].strip()]
 shutil.copy(f"{ds}/metadata.csv", f"{ds}/metadata_raw.csv")
@@ -108,14 +130,14 @@ if unknown:
 open(f"{ds}/minutes.txt", "w").write(f"{minutes:.2f}")
 '''
 open(f"{WORK}/prep.py", "w", encoding="utf-8").write(PREP)
-sh(f"{PY} {WORK}/prep.py {DS} {DATA_ZIP} {SILMA}/vocab.txt")
+sh([PY, f"{WORK}/prep.py", DS, DATA_ZIP, f"{SILMA}/vocab.txt"])
 # F5-TTS 1.1.7 never flushes its last batch of rows (no writer.finalize()): up to 99 recordings would be lost
 PREPARE = f"{F5}/src/f5_tts/train/datasets/prepare_csv_wavs.py"
 code = open(PREPARE, encoding="utf-8").read()
 if "writer.finalize()" not in code:
     code = code.replace("            writer.write(line)\n", "            writer.write(line)\n        writer.finalize()\n", 1)
     open(PREPARE, "w", encoding="utf-8").write(code)
-sh(f"cd {F5} && {PY} {PREPARE} {DS} {OUT}")
+sh([PY, PREPARE, DS, OUT], cwd=F5)
 import json
 kept = len(json.load(open(f"{OUT}/duration.json"))["duration"])
 print(f"اتجهز للتدريب: {kept} تسجيل")
@@ -144,17 +166,17 @@ ema["step"] = torch.zeros_like(ema["step"])
 torch.save({"ema_model_state_dict": ema}, dst)
 '''
 open(f"{WORK}/init.py", "w", encoding="utf-8").write(INIT)
-sh(f"{PY} {WORK}/init.py {SILMA}/model.pt {WORK}/model_init.pt")
+sh([PY, f"{WORK}/init.py", f"{SILMA}/model.pt", f"{WORK}/model_init.pt"])
 shutil.rmtree(f"{F5}/ckpts/{NAME}", ignore_errors=True)  # a fresh start every time this cell runs
 EPOCHS = int(os.environ.get("EPOCHS") or max(20, min(80, round(1200 / max(minutes, 1)))))  # less data -> more passes
 print("عدد الدورات:", EPOCHS)
-sh(f"cd {F5} && {PY} -m accelerate.commands.launch --num_processes 1 --num_machines 1 --dynamo_backend no "
-   f"--mixed_precision={'no' if os.environ.get('CPU') == '1' else 'fp16'} "
-   f"src/f5_tts/train/finetune_cli.py --exp_name F5TTS_v1_Base --dataset_name {NAME} --finetune "
-   f"--pretrain {WORK}/model_init.pt --tokenizer char --learning_rate 1e-5 --batch_size_per_gpu "
-   f"{os.environ.get('BATCH', '3200')} --batch_size_type frame --max_samples 64 --epochs {EPOCHS} "
-   f"--num_warmup_updates {os.environ.get('WARMUP', '200')} --save_per_updates 100000 "
-   f"--last_per_updates {os.environ.get('LAST_EVERY', '300')} --keep_last_n_checkpoints 0")
+sh([PY, "-m", "accelerate.commands.launch", "--num_processes", "1", "--num_machines", "1", "--dynamo_backend", "no",
+    f"--mixed_precision={'no' if os.environ.get('CPU') == '1' else 'fp16'}",
+    "src/f5_tts/train/finetune_cli.py", "--exp_name", "F5TTS_v1_Base", "--dataset_name", NAME, "--finetune",
+    "--pretrain", f"{WORK}/model_init.pt", "--tokenizer", "char", "--learning_rate", "1e-5", "--batch_size_per_gpu",
+    os.environ.get("BATCH", "3200"), "--batch_size_type", "frame", "--max_samples", "64", "--epochs", str(EPOCHS),
+    "--num_warmup_updates", os.environ.get("WARMUP", "200"), "--save_per_updates", "100000",
+    "--last_per_updates", os.environ.get("LAST_EVERY", "300"), "--keep_last_n_checkpoints", "0"], cwd=F5)
 
 # %%
 # 5) ملف النموذج: أوزان EMA بنصف الحجم، بالشكل اللي السيرفر بيحمّله (voice_engine/silma_worker.py)
@@ -171,7 +193,7 @@ torch.save({"model_state_dict": weights}, dst)
 print(f"تحديثات التدريب: {state.get('update', state.get('step', '?'))}")
 '''
 open(f"{WORK}/export.py", "w", encoding="utf-8").write(EXPORT)
-sh(f"{PY} {WORK}/export.py {F5}/ckpts/{NAME}/model_last.pt {WORK}/model_mine.pt")
+sh([PY, f"{WORK}/export.py", f"{F5}/ckpts/{NAME}/model_last.pt", f"{WORK}/model_mine.pt"])
 print(f"model_mine.pt: {os.path.getsize(f'{WORK}/model_mine.pt') / 1e6:.0f} MB")
 if not os.environ.get("DATA_ZIP"):
     from google.colab import files  # Colab only

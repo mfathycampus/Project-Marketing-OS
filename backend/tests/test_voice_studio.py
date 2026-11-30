@@ -365,7 +365,8 @@ def test_training_notebook_really_trains():
     from pathlib import Path
 
     src = (Path(vs.__file__).resolve().parents[2] / "tools" / "train_my_voice.py").read_text(encoding="utf-8")
-    assert "--pretrain {WORK}/model_init.pt" in src and "--pretrain {SILMA}/model.pt" not in src
+    assert '"--pretrain", f"{WORK}/model_init.pt"' in src and "--pretrain {SILMA}" not in src
+    assert "shell=True" not in src and "extractall" not in src and "safe_extract(data_zip, ds)" in src
     assert 'torch.save({"ema_model_state_dict": ema}, dst)' in src and 'ema["step"] = torch.zeros_like' in src
     assert "writer.finalize()" in src and "prepare_csv_wavs.py {DS} {OUT}" not in src
 
