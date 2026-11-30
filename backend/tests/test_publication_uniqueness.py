@@ -106,3 +106,32 @@ def test_migration_closes_old_duplicates(tmp_path, monkeypatch):
             "INSERT INTO publications (id, content_item_id, project_id, platform, provider, status, scheduled_at, "
             "attempts, created_at, updated_at) VALUES (:id, :item, :p, 'instagram', 'manual', 'scheduled', "
             "'2030-01-01', 0, '2030-02-01', '2030-02-01')"), {"id": uuid.uuid4().hex, "item": item, "p": project})
+
+
+def test_migration_keeps_the_old_error_and_goes_both_ways(tmp_path, monkeypatch):
+    """0025 keeps what a closed duplicate said before; 0025/0026 can be undone and applied again (staging drill)."""
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    monkeypatch.setattr(settings, "database_url", url)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(_BACKEND / "migrations"))
+    command.upgrade(cfg, "0024")
+    eng = sa.create_engine(url)
+    item, project = uuid.uuid4().hex, uuid.uuid4().hex
+    with eng.begin() as c:
+        for i, (status, err) in enumerate((("published", None), ("scheduled", "token expired"))):
+            c.execute(sa.text(
+                "INSERT INTO publications (id, content_item_id, project_id, platform, provider, status, scheduled_at, "
+                "attempts, last_error, created_at, updated_at) VALUES (:id, :item, :p, 'instagram', 'manual', :s, "
+                "'2030-01-01', 0, :e, :t, :t)"), {"id": uuid.uuid4().hex, "item": item, "p": project, "s": status,
+                                                   "e": err, "t": f"2030-01-0{i + 1}"})
+    command.upgrade(cfg, "head")
+    with eng.connect() as c:
+        closed = c.execute(sa.text("SELECT last_error FROM publications WHERE status = 'cancelled'")).scalar_one()
+    assert closed.startswith("duplicate publication record closed by migration 0025") and closed.endswith("token expired")
+    command.downgrade(cfg, "0024")
+    with eng.connect() as c:
+        assert "login_failures" not in sa.inspect(c).get_table_names()
+    command.upgrade(cfg, "head")
+    with eng.connect() as c:
+        assert "login_failures" in sa.inspect(c).get_table_names()
+        assert c.execute(sa.text("SELECT count(*) FROM publications")).scalar_one() == 2  # nothing deleted

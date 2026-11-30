@@ -83,6 +83,25 @@ async def record_line(item_id: uuid.UUID, index: int, file: UploadFile = File(..
     return out
 
 
+@router.get("/projects/{project_id}/voice/jobs")
+def voice_jobs(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """Where each video in his voice is: waiting, generating, done or failed (with why), plus the voice sample."""
+    _project(session, project_id)
+    sample = _try_status(project_id)
+    return {"jobs": vs.jobs(session, project_id),
+            "sample": {k: sample.get(k) for k in ("id", "status", "text", "error", "started")} if sample else None}
+
+
+@router.post("/content-items/{item_id}/voice/retry")
+def retry_voice_video(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    item = _item(session, item_id)
+    try:
+        vs.retry(session, item)
+    except vs.VoiceError as exc:
+        raise HTTPException(409, str(exc))
+    return {"status": item.status}
+
+
 @router.post("/content-items/{item_id}/voice/rerender")
 def rerender_video(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     """After he re-recorded some lines of a video waiting for approval: make it again with them."""

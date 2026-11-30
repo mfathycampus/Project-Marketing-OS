@@ -329,6 +329,49 @@ def queue(session: Session, project_id) -> list[dict]:
     return out
 
 
+def jobs(session: Session, project_id, limit: int = 30) -> list[dict]:
+    """The latest video renders of this project in his voice, one row per post: where each one is (waiting,
+    generating, done, failed), since when, how many tries, and why it failed. Failed ones can be retried."""
+    from app.models import DesignJob
+
+    rows = session.execute(select(DesignJob, ContentItem).join(ContentItem, ContentItem.id == DesignJob.content_item_id)
+                           .where(ContentItem.project_id == project_id, ContentItem.media_type == "video")
+                           .order_by(DesignJob.updated_at.desc()).limit(limit * 3)).all()
+    out, seen = [], set()
+    for job, item in rows:
+        if item.id in seen:
+            continue  # the latest job of each post is its state
+        seen.add(item.id)
+        takes = takes_of(item)
+        out.append({"job_id": str(job.id), "item_id": str(item.id), "headline": item.headline,
+                    "status": job.status, "item_status": item.status, "attempts": job.attempts,
+                    "started": job.created_at.isoformat() if job.created_at else None,
+                    "updated": job.updated_at.isoformat() if job.updated_at else None,
+                    "error": (job.error or "")[:300] if job.status == "failed" else "",
+                    "own": sum(1 for t in takes.values() if not t.get("auto")),
+                    "generated": sum(1 for t in takes.values() if t.get("auto")),
+                    "retry": job.status == "failed" and item.status in WAITING})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def retry(session: Session, item: ContentItem) -> None:
+    """A render that failed (e.g. a line could not be generated): try it again now."""
+    from app.designs.factory import get_design_provider
+    from app.designs.service import DesignService
+
+    if item.media_type != "video" or item.status not in WAITING:
+        raise VoiceError("الفيديو ده مش في حالة فشل تسمح بإعادة المحاولة")
+    if needs_voice(session, item):
+        raise VoiceError(f"باقي {len(missing(item))} سطور تسجّلها الأول")
+    try:
+        DesignService(session, get_design_provider(session)).enqueue(item.id, force=True)
+    except Exception:
+        session.rollback()
+        raise
+
+
 # ---------------------------------------------------------------- questions
 def next_questions(session: Session, project_id, n: int = 3) -> list[dict]:
     """Questions not answered yet first (then the least answered), so every session brings something new."""

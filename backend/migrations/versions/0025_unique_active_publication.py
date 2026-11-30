@@ -38,7 +38,10 @@ def upgrade() -> None:
             continue
         group.sort(key=lambda r: (RANK.get(r.status, 9), str(r.created_at or "")))
         for r in group[1:]:
-            bind.execute(sa.text("UPDATE publications SET status = 'cancelled', last_error = :note WHERE id = :id"),
+            # the note goes first; whatever the record said before is kept after it (nothing is lost)
+            bind.execute(sa.text("UPDATE publications SET status = 'cancelled', last_error = CASE "
+                                 "WHEN last_error IS NULL OR last_error = '' THEN :note "
+                                 "ELSE :note || ' | before: ' || last_error END WHERE id = :id"),
                          {"note": NOTE, "id": r.id})
             closed += 1
     if closed:

@@ -33,6 +33,9 @@ def test_only_required_fields_draw_in_every_size(key):
     assert set(values) == {f.name for f in REGISTRY[key].fields if f.required}  # every optional one is empty
     for platform, size in {**PLATFORM_SIZES, "reel_cover": (1080, 1920)}.items():
         res = PillowRenderer().render_platform(DesignRequest(key, values, platform=platform, output_size=size))
+        from tests.conftest import keep_render
+
+        keep_render(f"pillow-minimal-{key}-{platform}", res.png)
         with Image.open(io.BytesIO(res.png)) as im:
             assert im.size == size
             assert im.convert("L").getextrema()[0] < im.convert("L").getextrema()[1]  # not a blank canvas
