@@ -187,3 +187,4 @@ a.btn{display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid 
 .load-errors{position:sticky;top:0;z-index:40;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#fef3c7;color:#78350f;border:1px solid #f59e0b;padding:10px 14px;border-radius:12px;margin:8px 0}
 .load-errors button{flex:none}
 .jobs{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}.jobs th,.jobs td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:start;vertical-align:top}@media (max-width:760px){.jobs th:nth-child(4),.jobs td:nth-child(4){display:none}}
+.exp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.exp-win td{font-weight:700;background:#ecfdf5}.exp-up{color:var(--ok)}.exp-down{color:var(--warn)}

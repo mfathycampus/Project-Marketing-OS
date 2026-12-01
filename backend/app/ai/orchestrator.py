@@ -87,8 +87,12 @@ class AIOrchestrator:
         )
         from app.content.variety import FORMAT_TEXT, media_usage, novelty_issues, pick_formats, recent_phrases
 
-        formats = pick_formats(self.session, project_id, req.post_count, seed=uuid.uuid4().hex)
-        user_message += ("\n\n<item_formats>\n" + "\n".join(f"item {i + 1}: {FORMAT_TEXT[f]}"
+        from app.insights.experiments import assign, prompt_line
+
+        seed = uuid.uuid4().hex
+        formats = pick_formats(self.session, project_id, req.post_count, seed=seed)
+        tests = assign(self.session, project_id, req.post_count, seed=seed)  # A/B: hook and CTA style per post
+        user_message += ("\n\n<item_formats>\n" + "\n".join(f"item {i + 1}: {FORMAT_TEXT[f]} | {prompt_line(tests[i])}"
                                                           for i, f in enumerate(formats)) + "\n</item_formats>")
         said = recent_phrases(self.session, project_id)
         if said:
@@ -150,7 +154,7 @@ class AIOrchestrator:
                     cta=item.cta,
                     design={**item.design.model_dump(),
                             "video_media": [m if m in known_media else "" for m in item.design.video_media],
-                            "story_format": formats[n % len(formats)]},
+                            "story_format": formats[n % len(formats)], **tests[n % len(tests)]},
                     media_type=item.media_type,
                 )
             )
