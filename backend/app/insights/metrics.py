@@ -123,9 +123,11 @@ def project_results(session: Session, project_id: uuid.UUID, campaign_id: uuid.U
                            .order_by(Publication.published_at.desc())).all()
     metrics = {m.publication_id: m for m in session.scalars(
         select(PostMetric).where(PostMetric.project_id == project_id)).all()}
+    ids = {p.content_item_id for p in pubs}
+    items = {i.id: i for i in session.scalars(select(ContentItem).where(ContentItem.id.in_(ids)))} if ids else {}
     out = []
     for p in pubs:
-        item = session.get(ContentItem, p.content_item_id)
+        item = items.get(p.content_item_id)  # one query for all posts, not one per publication
         if platform and p.platform != platform:
             continue
         if campaign_id and (item is None or item.campaign_id != campaign_id):

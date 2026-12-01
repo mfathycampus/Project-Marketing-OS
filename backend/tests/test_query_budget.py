@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta
 import pytest
 from sqlalchemy import event
 
-from app.models import Campaign, ContentItem, Publication
+from app.models import Campaign, ContentItem, PostMetric, Publication
 from tests.test_api import make_project
 
 PAGES = [
@@ -23,6 +23,8 @@ PAGES = [
     "/api/v1/projects/{pid}/voice/jobs",
     "/api/v1/projects/{pid}/autopilot",
     "/api/v1/dashboard",
+    "/api/v1/projects/{pid}/results",
+    "/api/v1/projects/{pid}/experiments",
 ]
 SLACK = 6  # statements a page may add for more rows (e.g. one more batch), never one per post
 
@@ -53,6 +55,12 @@ def add_posts(session, pid, cid, n, start):
         if it.status == "approved":
             session.add(Publication(content_item_id=it.id, project_id=pid, platform="instagram", provider="manual",
                                     status="scheduled", scheduled_at=datetime.combine(start, time(10)), attempts=0))
+            done = Publication(content_item_id=it.id, project_id=pid, platform="facebook", provider="manual",
+                               status="published", scheduled_at=datetime.combine(start, time(9)),
+                               published_at=datetime.combine(start, time(9)), attempts=0)
+            session.add(done)
+            session.flush()
+            session.add(PostMetric(publication_id=done.id, project_id=pid, source="manual", reach=1000, likes=50 + i))
     session.commit()
 
 

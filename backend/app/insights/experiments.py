@@ -29,8 +29,18 @@ CTA_STYLES: list[tuple[str, str, str]] = [
     ("question", "سؤال", "a question that invites a reply or a comment (e.g. جربتها قبل كده؟)"),
     ("value", "قيمة", "the benefit itself as the action (e.g. وفّر ساعتين النهارده)"),
 ]
-DIMENSIONS = {"hook_style": HOOK_STYLES, "cta_style": CTA_STYLES}
-LABELS = {k: {a: label for a, label, _ in arms} for k, arms in DIMENSIONS.items()}
+DIMENSIONS = {"hook_style": HOOK_STYLES, "cta_style": CTA_STYLES}  # assigned here, per post
+
+
+def _formats() -> list[tuple[str, str, str]]:
+    from app.content.variety import STORY_FORMATS
+
+    return [(k, text.split(":")[0].strip(), text) for k, text in STORY_FORMATS]
+
+
+# measured the same way but chosen by content.variety (every post of a campaign a different format)
+MEASURED = {**DIMENSIONS, "story_format": _formats()}
+LABELS = {k: {a: label for a, label, _ in arms} for k, arms in MEASURED.items()}
 GUIDE = {k: {a: guide for a, _, guide in arms} for k, arms in DIMENSIONS.items()}
 MIN_SAMPLES = 3  # results per style before it can be compared
 WIN_PROBABILITY = 0.9
@@ -56,10 +66,10 @@ def _samples(session: Session, project_id: uuid.UUID) -> dict[str, dict[str, lis
     for platform, _, s in scored:
         by_platform[platform].append(s)
     base = {p: sum(v) / len(v) for p, v in by_platform.items()}
-    out: dict[str, dict[str, list[float]]] = {k: defaultdict(list) for k in DIMENSIONS}
+    out: dict[str, dict[str, list[float]]] = {k: defaultdict(list) for k in MEASURED}
     for platform, design, s in scored:
         relative = s / base[platform] if base[platform] else 1.0
-        for dim in DIMENSIONS:
+        for dim in MEASURED:
             arm = design.get(dim)
             if arm in LABELS[dim]:
                 out[dim][arm].append(relative)
@@ -88,7 +98,7 @@ def report(session: Session, project_id: uuid.UUID) -> dict:
     and the winner when there is one."""
     data = _samples(session, project_id)
     out = {}
-    for dim, arms in DIMENSIONS.items():
+    for dim, arms in MEASURED.items():
         samples = data[dim]
         p_best = _p_best(samples, seed=f"{project_id}:{dim}")
         rows = []

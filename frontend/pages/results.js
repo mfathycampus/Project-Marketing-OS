@@ -27,7 +27,7 @@ function PerformanceSummary({ s, onExecute }) {
   </div>`;
 }
 
-const DIM_TITLES = { hook_style: "أسلوب الافتتاحية", cta_style: "أسلوب زر الدعوة" };
+const DIM_TITLES = { hook_style: "أسلوب الافتتاحية", cta_style: "أسلوب زر الدعوة", story_format: "صيغة القصة" };
 
 /* A/B tests across posts: each style's results against what its platform usually gets, and the winner once the
    data is clear. New campaigns use the winner in most posts automatically. */
@@ -45,6 +45,7 @@ function Experiments({ pid }) {
           <td class=${a.lift > 0 ? "exp-up" : a.lift < 0 ? "exp-down" : ""}>${lift(a.lift)}</td>
           <td>${a.p_best == null ? html`<span class="muted">${a.n < 3 ? `محتاج ${3 - a.n}` : "—"}</span>` : `${Math.round(a.p_best * 100)}%`}</td></tr>`)}
       </tbody></table>
+      ${dim === "story_format" && html`<p class="muted" style="font-size:13px">الصيغ اللي جابت +10% أو أكتر (3 نتايج على الأقل) بتتقدّم في كل حملة جديدة، وكل تالت منشور بيجرّب صيغة أقل استخدامًا.</p>`}
       ${!r.winner && html`<p class="muted" style="font-size:13px">${r.measured === 0 ? "لسه مفيش نتايج مقاسة للمنشورات اللي فيها تجربة." : "لسه مفيش فائز واضح: التجربة مستمرة."}</p>`}
     </div>`)}</div></div>`;
 }

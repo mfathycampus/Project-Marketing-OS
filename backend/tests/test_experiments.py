@@ -15,10 +15,11 @@ def _campaign(session, pid):
     return c
 
 
-def published(session, pid, cid, platform, hook, cta, reach, likes):
+def published(session, pid, cid, platform, hook, cta, reach, likes, story=None):
     it = ContentItem(project_id=pid, campaign_id=cid, type="social_post", platform=platform, day_offset=0,
                      planned_date=date.today(), headline="h", caption="c", cta="x", status="approved",
-                     design={"template_key": "offer_square", "hook_style": hook, "cta_style": cta})
+                     design={"template_key": "offer_square", "hook_style": hook, "cta_style": cta,
+                             **({"story_format": story} if story else {})})
     session.add(it)
     session.flush()
     pub = Publication(content_item_id=it.id, project_id=pid, platform=platform, provider="manual",
@@ -91,3 +92,21 @@ def test_too_few_results_name_no_winner(client, fake_llm, session):
     r = client.get(f"/api/v1/projects/{pid}/experiments").json()
     assert r["hook_style"]["winner"] is None and r["hook_style"]["measured"] == 2
     assert all(a["p_best"] is None for a in r["hook_style"]["arms"])
+
+
+def test_story_formats_that_work_come_first_and_others_keep_a_turn(client, session):
+    from app.content.variety import pick_formats, proven_formats
+
+    pid = uuid.UUID(make_project(client))
+    c = _campaign(session, pid)
+    for _ in range(3):
+        published(session, pid, c.id, "instagram", "question", "direct", 1000, 140, story="customer_story")
+        published(session, pid, c.id, "instagram", "question", "direct", 1000, 110, story="myth_fact")
+        published(session, pid, c.id, "instagram", "question", "direct", 1000, 30, story="offer")
+    session.commit()
+    assert proven_formats(session, pid) == ["customer_story", "myth_fact"]  # best first; "offer" under the usual
+    rep = ex.report(session, pid)["story_format"]
+    assert next(a for a in rep["arms"] if a["key"] == "offer")["lift"] < 0
+    picked = pick_formats(session, pid, 6, seed="s")
+    assert picked[:2] == ["customer_story", "myth_fact"] and len(set(picked)) == 6  # still all different
+    assert "offer" not in picked[:3]
