@@ -152,6 +152,43 @@ def update_user(user_id: uuid.UUID, body: UserPatch, session: Session = Depends(
     return _user_out(u)
 
 
+class MembershipIn(BaseModel):
+    project_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+
+
+@router.get("/users/{user_id}/projects")
+def user_projects(user_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """The projects this user works on (admins see every project whatever is set here)."""
+    from app.models import ProjectMember
+
+    u = session.get(User, user_id)
+    if u is None:
+        raise HTTPException(404, "user not found")
+    ids = session.scalars(select(ProjectMember.project_id).where(ProjectMember.user_id == user_id)).all()
+    return {"user_id": str(u.id), "all_projects": u.role == "admin", "project_ids": [str(i) for i in ids]}
+
+
+@router.put("/users/{user_id}/projects")
+def set_user_projects(user_id: uuid.UUID, body: MembershipIn, session: Session = Depends(get_session, scope="function")):
+    from app.models import Project, ProjectMember
+
+    u = session.get(User, user_id)
+    if u is None:
+        raise HTTPException(404, "user not found")
+    wanted = set(body.project_ids)
+    known = set(session.scalars(select(Project.id).where(Project.id.in_(wanted)))) if wanted else set()
+    if wanted - known:
+        raise HTTPException(422, "مشروع غير موجود")
+    current = {m.project_id: m for m in session.scalars(select(ProjectMember).where(ProjectMember.user_id == user_id))}
+    for pid, m in current.items():
+        if pid not in wanted:
+            session.delete(m)
+    for pid in wanted - set(current):
+        session.add(ProjectMember(project_id=pid, user_id=user_id))
+    session.commit()
+    return user_projects(user_id, session)
+
+
 # ---------------------------------------------------------------- audit (admin)
 
 @router.get("/audit")

@@ -34,17 +34,26 @@ def _project(session: Session, project_id: uuid.UUID) -> Project:
 
 @router.post("/projects", response_model=s.ProjectOut, status_code=201)
 def create_project(body: s.ProjectIn, session: Session = Depends(get_session, scope="function")):
+    from app.security.projects import add_creator
+
     p = Project(name=body.name, timezone=body.timezone)
     session.add(p)
+    session.flush()
+    add_creator(session, p.id)  # a reviewer / editor who creates a project works on it
     session.commit()
     return p
 
 
 @router.get("/projects", response_model=list[s.ProjectOut])
 def list_projects(include_archived: bool = False, session: Session = Depends(get_session, scope="function")):
+    from app.security.projects import visible
+
     q = select(Project).order_by(Project.created_at.desc())
     if not include_archived:
         q = q.where(Project.status == "active")
+    allowed = visible(session)
+    if allowed is not None:  # not an admin: only the projects they work on
+        q = q.where(Project.id.in_(allowed))
     return session.scalars(q).all()
 
 

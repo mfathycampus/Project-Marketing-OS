@@ -35,20 +35,42 @@ export function Login({ onDone }) {
   </form>`;
 }
 
+/* Which projects a reviewer / editor works on: they see only those (an admin sees every project). */
+function UserProjects({ ui, u, projects }) {
+  const { api, useFetch, toast } = ui;
+  const [m, reload] = useFetch(`/users/${u.id}/projects`);
+  const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState(null);
+  if (u.role === "admin") return html`<span class="muted">كل المشاريع</span>`;
+  if (!m || !projects) return html`<span class="muted">...</span>`;
+  const chosen = sel || new Set(m.project_ids);
+  const names = projects.filter((p) => m.project_ids.includes(p.id)).map((p) => p.name);
+  const toggle = (id) => { const n = new Set(chosen); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
+  const save = async () => {
+    try { await api(`/users/${u.id}/projects`, { method: "PUT", body: { project_ids: [...chosen] } }); toast("اتحفظت مشاريعه ✓", true); setOpen(false); setSel(null); reload(); } catch {}
+  };
+  if (!open) return html`<button title=${names.join("، ")} onClick=${() => setOpen(true)}>${m.project_ids.length ? `${m.project_ids.length} مشروع` : "⚠️ ولا مشروع"}</button>`;
+  return html`<div class="member-pick">${projects.map((p) => html`<label key=${p.id}><input type="checkbox" checked=${chosen.has(p.id)} onChange=${() => toggle(p.id)} /> ${p.name}${p.status !== "active" ? " (مؤرشف)" : ""}</label>`)}
+    <div class="actions"><button class="primary" onClick=${save}>حفظ</button><button onClick=${() => { setOpen(false); setSel(null); }}>إلغاء</button></div></div>`;
+}
+
 export function Users({ ui }) {
   const { api, useFetch, Busy, toast } = ui;
   const [list, reload] = useFetch("/users");
+  const [projects] = useFetch("/projects?include_archived=true");
   const [f, setF] = useState({ username: "", name: "", role: "editor", password: "" });
   if (!list) return html`<${Busy} text="تحميل..." />`;
   const add = async (e) => { e.preventDefault(); try { await api("/users", { method: "POST", body: f }); toast("أُضيف المستخدم", true); setF({ username: "", name: "", role: "editor", password: "" }); reload(); } catch {} };
   const patch = async (u, body, msg) => { try { await api(`/users/${u.id}`, { method: "PATCH", body }); toast(msg, true); reload(); } catch {} };
   const reset = (u) => { const p = prompt(`كلمة مرور جديدة لـ ${u.username} (10 أحرف على الأقل)`); if (p) patch(u, { password: p }, "تم تغيير كلمة المرور وتسجيل خروجه من كل الأجهزة"); };
   return html`<h1>المستخدمون والصلاحيات</h1>
-    <div class="card"><ul class="list">${Object.entries(ROLES).map(([k, v]) => html`<li><b>${v}</b><span class="muted">${ROLE_HELP[k]}</span></li>`)}</ul></div>
-    <div class="card"><table class="tbl"><thead><tr><th>المستخدم</th><th>الدور</th><th>آخر دخول</th><th>الحالة</th><th></th></tr></thead><tbody>
+    <div class="card"><ul class="list">${Object.entries(ROLES).map(([k, v]) => html`<li><b>${v}</b><span class="muted">${ROLE_HELP[k]}</span></li>`)}</ul>
+      <p class="muted" style="max-height:none">المدير بيشوف كل المشاريع. المراجع والكاتب بيشوفوا بس المشاريع اللي تختارها له من عمود «المشاريع»، ومشروع جديد بيعمله واحد منهم بيتضاف له تلقائيًا.</p></div>
+    <div class="card"><table class="tbl"><thead><tr><th>المستخدم</th><th>الدور</th><th>المشاريع</th><th>آخر دخول</th><th>الحالة</th><th></th></tr></thead><tbody>
       ${list.map((u) => html`<tr key=${u.id} class=${u.active ? "" : "off"}>
         <td><b>${u.name || u.username}</b><div class="muted">${u.username}</div></td>
         <td><select value=${u.role} onChange=${(e) => patch(u, { role: e.target.value }, "تم تغيير الدور")}>${Object.entries(ROLES).map(([k, v]) => html`<option value=${k}>${v}</option>`)}</select></td>
+        <td><${UserProjects} ui=${ui} u=${u} projects=${projects} /></td>
         <td>${when(u.last_login_at)}</td>
         <td>${u.active ? "نشط" : "موقوف"}</td>
         <td class="actions"><button onClick=${() => reset(u)}>كلمة مرور</button>
@@ -69,7 +91,7 @@ const ACTIONS = [
   [/autopilot$/, "غيّر إعدادات الطيار الآلي"], [/autopilot\/run$/, "شغّل فحص الطيار الآلي"], [/\/design$/, "طلب تصميمًا"],
   [/^POST \/projects$/, "أنشأ مشروعًا"], [/^DELETE \/projects\/\{project_id\}$/, "حذف مشروعًا"], [/\/brand$/, "عدّل هوية العلامة"],
   [/social-connections/, "فصل حسابًا"], [/(meta|linkedin)\/select$/, "ربط حسابًا"], [/^POST \/users$/, "أضاف مستخدمًا"],
-  [/^PATCH \/users/, "عدّل مستخدمًا"], [/^login$/, "دخل"], [/auth\/logout$/, "خرج"], [/auth\/password$/, "غيّر كلمة مروره"], [/^login_failed$/, "محاولة دخول فاشلة"], [/\/media/, "عدّل الوسائط"],
+  [/^PATCH \/users/, "عدّل مستخدمًا"], [/^PUT \/users\/.+\/projects$/, "غيّر مشاريع مستخدم"], [/^login$/, "دخل"], [/auth\/logout$/, "خرج"], [/auth\/password$/, "غيّر كلمة مروره"], [/^login_failed$/, "محاولة دخول فاشلة"], [/\/media/, "عدّل الوسائط"],
 ];
 const label = (a) => (ACTIONS.find(([r]) => r.test(a)) || [null, a])[1];
 

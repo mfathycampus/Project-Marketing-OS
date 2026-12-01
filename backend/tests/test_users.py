@@ -115,6 +115,10 @@ def test_roles(fake_llm):
     add_user("checker", "reviewer")
     admin, editor, reviewer = login("boss"), login("writer"), login("checker")
     pid = make_project(admin)
+    for name in ("writer", "checker"):  # they work on this project (an admin decides who works on what)
+        with db.SessionLocal() as s:
+            uid = s.scalar(select(User.id).where(User.username == name))
+        assert admin.put(f"/api/v1/users/{uid}/projects", json={"project_ids": [pid]}).status_code == 200
     fake_llm.responses.append(campaign_payload(n=1))
     body = editor.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1}).json()  # editor writes
     iid = body["items"][0]["id"]

@@ -83,22 +83,27 @@ app.middleware("http")(auth_middleware)
 from app.observability import request_id_middleware  # noqa: E402 - added last = outermost: every request gets an id
 
 app.middleware("http")(request_id_middleware)
-app.include_router(router, prefix="/api/v1")
-app.include_router(design_router, prefix="/api/v1")
-app.include_router(publishing_router, prefix="/api/v1")
-app.include_router(meta_router, prefix="/api/v1")
-app.include_router(linkedin_router, prefix="/api/v1")
-app.include_router(studio_router, prefix="/api/v1")
-app.include_router(media_router, prefix="/api/v1")
-app.include_router(insights_router, prefix="/api/v1")
-app.include_router(autopilot_router, prefix="/api/v1")
-app.include_router(auth_router, prefix="/api/v1")
-app.include_router(voice_router, prefix="/api/v1")
-app.include_router(dashboard_router, prefix="/api/v1")
-app.include_router(comments_router, prefix="/api/v1")
+from fastapi import Depends  # noqa: E402
+
+from app.security.projects import guard as _project_guard  # noqa: E402
+
+PROJECT_GUARD = [Depends(_project_guard)]  # who may see which project: checked before every API route
+app.include_router(router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(design_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(publishing_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(meta_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(linkedin_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(studio_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(media_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(insights_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(autopilot_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(auth_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(voice_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(dashboard_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(comments_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 from app.api.system_routes import router as system_router  # noqa: E402
 
-app.include_router(system_router, prefix="/api/v1")
+app.include_router(system_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 
 
 _VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
