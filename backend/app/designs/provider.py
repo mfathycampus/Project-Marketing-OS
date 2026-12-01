@@ -22,7 +22,7 @@ class DesignRequest:
     image_focus: tuple[float, float] | None = None  # normalized x/y focus for smart cropping
     platform: str = ""  # target social platform for responsive layout
     output_size: tuple[int, int] | None = None  # concrete platform canvas size
-    with_cta: bool = False  # draw the CTA button inside the image (main design, not platform variants)
+    with_cta: bool = False  # kept for callers; the CTA button is now drawn in every size (like the HTML renderer)
     look: str = ""  # visual look (pro_templates.LOOKS); "" = the template's classic look
 
 
