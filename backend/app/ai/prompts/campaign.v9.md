@@ -48,6 +48,9 @@ Rules:
 - <item_formats> gives each item (in output order) its own story format. Follow it: the headline, caption, design
   fields and video scenes of item N are all told in format N. Two items of one campaign must never read like the
   same post reworded: different situation, different person or moment, different first words.
+- Each line of <item_formats> also names the item's hook style and CTA style (an A/B test across posts: the
+  results of each style are measured). The headline and the first video scene follow the hook style; the cta
+  follows the CTA style. Never break a brand rule or invent a number to fit a style.
 - <recent_video_lines> are sentences recent videos already said. Do not reuse them, except a short call to action.
   Write every scene from scratch for this item.
 - In <media_library>, an item marked "shown in N recent posts" has been seen a lot: prefer pictures and screens

@@ -15,13 +15,16 @@ import os, shlex, subprocess, sys
 WORK = os.environ.get("WORK", "/content")
 F5 = f"{WORK}/F5-TTS"
 SILMA = f"{WORK}/silma-tts-weights"
+# pinned sources: the same code and weights every run (a new upstream release cannot change the training silently)
+F5_TAG = "1.1.7"
+SILMA_REVISION = "226dd7a65cadf51f9a6dbe3953fc89003b3844d5"  # silma-ai/silma-tts on Hugging Face, 2026-08-23
 PY = sys.executable
 def sh(args, cwd=None):
     """Run one program with its arguments as a list (no shell): a file name with spaces or ; $ ` in it stays a
     file name and can never become a command."""
     print("$", shlex.join(args), flush=True); subprocess.run(args, cwd=cwd, check=True)
 if not os.path.isdir(F5):
-    sh(["git", "clone", "-q", "--depth", "1", "--branch", "1.1.7", "https://github.com/SWivid/F5-TTS.git", F5])
+    sh(["git", "clone", "-q", "--depth", "1", "--branch", F5_TAG, "https://github.com/SWivid/F5-TTS.git", F5])
 # F5-TTS 1.1.7 pins numpy 1.26 (no build for Colab's Python 3.13), an old gradio and pydantic: install it without
 # its pins and keep Colab's own torch and numpy. gradio (its web UI) is not needed to train.
 sh([PY, "-m", "pip", "install", "-q", "--no-deps", "-e", "."], cwd=F5)
@@ -41,7 +44,8 @@ for path, old, new in [
     if old in code:
         open(path, "w", encoding="utf-8").write(code.replace(old, new, 1))
 sh([PY, "-c", "import sys; from huggingface_hub import snapshot_download; snapshot_download('silma-ai/silma-tts', "
-    "local_dir=sys.argv[1], allow_patterns=['model.pt', 'vocab.txt', 'finetune_cli.py', 'config.yaml'])", SILMA])
+    "revision=sys.argv[2], local_dir=sys.argv[1], allow_patterns=['model.pt', 'vocab.txt', 'finetune_cli.py', "
+    "'config.yaml'])", SILMA, SILMA_REVISION])
 print("تمام: الأدوات اتثبتت")
 
 # %%

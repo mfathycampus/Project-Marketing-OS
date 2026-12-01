@@ -21,8 +21,14 @@ class MediaPatch(BaseModel):
 
 
 def _project_id(session: Session, project_id: uuid.UUID | None) -> str | None:
+    from app.security.projects import can_see, visible
+
     if project_id is None:
+        if visible(session) is not None:  # unassigned media is the admins' to sort out
+            raise HTTPException(422, "اختار المشروع")
         return None
+    if not can_see(session, project_id):
+        raise HTTPException(404, "project not found")
     p = session.get(Project, project_id)
     if p is None or p.status == "deleted":
         raise HTTPException(404, "project not found")
@@ -33,6 +39,11 @@ def _project_id(session: Session, project_id: uuid.UUID | None) -> str | None:
 def list_media(project_id: uuid.UUID | None = None, unassigned: bool = False,
                lib: MediaLibrary = Depends(get_library), session: Session = Depends(get_session, scope="function")):
     """One project's media (?project_id=...), the unassigned items (?unassigned=true), or everything."""
+    from app.security.projects import visible
+
+    allowed = visible(session)
+    if allowed is not None and project_id is None:  # not an admin: everything = the media of their projects
+        return [] if unassigned else [m for m in lib.list() if m.get("project_id") in {str(a) for a in allowed}]
     return lib.list(project_id=_project_id(session, project_id), unassigned=unassigned)
 
 

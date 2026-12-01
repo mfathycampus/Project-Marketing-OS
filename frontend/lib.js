@@ -157,6 +157,52 @@ export const arDate = (s) => new Date(s + "T00:00:00Z").toLocaleDateString(LOC, 
 export function Badge({ status }) { return html`<span class=${"badge s-" + status}>${STATUS[status] || status}</span>`; }
 export function Busy({ text }) { return html`<span class="muted"><span class="spin"></span>${text}</span>`; }
 
+/* Where the picture must never be cut: click or drag the dot (or move it with the arrow keys), see right away how
+   each post shape will crop it, and it is saved for every design and video that uses this picture. The crops use
+   the same rule as both renderers (object-position / ImageOps.fit centring), so what you see is what is drawn. */
+const FOCUS_CROPS = [["مربع 1:1", 1], ["فيد 4:5", 4 / 5], ["ستوري 9:16", 9 / 16], ["عريض 1.91:1", 1.91]];
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+export function FocusEditor({ media: m, onSaved }) {
+  const [pt, setPt] = useState(m?.focus || null);
+  const [state, setState] = useState("");
+  const dragging = useRef(false);
+  const timer = useRef(null);
+  useEffect(() => { setPt(m?.focus || null); setState(""); }, [m?.id, (m?.focus || []).join(",")]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  if (!m || m.kind !== "image") return null;
+  const at = (e) => { const r = e.currentTarget.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01((e.clientY - r.top) / r.height)]; };
+  const save = async (p) => {
+    setState("saving");
+    try { await api(`/media/${m.id}`, { method: "PATCH", body: { focus: p.map((v) => Math.round(v * 1000) / 1000) } }); setState("saved"); onSaved && onSaved(p); }
+    catch { setState(""); }
+  };
+  const clear = async () => {
+    setState("saving");
+    try { await api(`/media/${m.id}`, { method: "PATCH", body: { clear_focus: true } }); setPt(null); setState(""); onSaved && onSaved(null); } catch { setState(""); }
+  };
+  const down = (e) => { e.currentTarget.setPointerCapture?.(e.pointerId); dragging.current = true; setPt(at(e)); };
+  const move = (e) => { if (dragging.current) setPt(at(e)); };
+  const up = (e) => { if (!dragging.current) return; dragging.current = false; const p = at(e); setPt(p); save(p); };
+  const STEP = { ArrowLeft: [-0.02, 0], ArrowRight: [0.02, 0], ArrowUp: [0, -0.02], ArrowDown: [0, 0.02] };
+  const key = (e) => { const d = STEP[e.key]; if (!d) return; e.preventDefault(); const c = pt || [0.5, 0.5]; setPt([clamp01(c[0] + d[0]), clamp01(c[1] + d[1])]); };
+  // arrow presses move the dot at once; it is saved (and the post preview redrawn) once they stop
+  const keyUp = (e) => { if (!STEP[e.key] || !pt) return; clearTimeout(timer.current); const p = pt; timer.current = setTimeout(() => save(p), 600); };
+  const pos = pt ? `${(pt[0] * 100).toFixed(1)}% ${(pt[1] * 100).toFixed(1)}%` : "50% 50%";
+  const src = `${API}/media/${m.id}/poster`;
+  const where = pt ? `${Math.round(pt[0] * 100)}% أفقيًا، ${Math.round(pt[1] * 100)}% رأسيًا` : "غير محددة";
+  return html`<div class="focus-editor">
+    <div class="focus-wrap" tabIndex="0" role="slider" aria-label="نقطة التركيز في الصورة" aria-valuetext=${where}
+      onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onKeyDown=${key} onKeyUp=${keyUp}>
+      <img src=${src} alt="" draggable="false" />
+      ${pt && html`<span class="focus-dot" style=${{ left: `${pt[0] * 100}%`, top: `${pt[1] * 100}%` }}></span>`}
+    </div>
+    <div class="focus-crops">${FOCUS_CROPS.map(([label, r]) => html`<figure><div style=${{ aspectRatio: String(r) }}><img src=${src} alt="" style=${{ objectPosition: pos }} /></div><figcaption>${label}</figcaption></figure>`)}</div>
+    <p class="muted" style="max-height:none;font-size:13px">${state === "saving" ? "جارٍ الحفظ..." : state === "saved" ? "✓ اتحفظت: كل التصاميم والفيديوهات بتستخدمها"
+      : pt ? "🎯 اسحب النقطة (أو استخدم الأسهم) لحد ما المعاينات الصغيرة تبيّن الجزء المهم كامل." : "🎯 اضغط أو اسحب على الجزء اللي لازم يفضل ظاهر (وجه، منتج، زر)."}
+      ${pt && state !== "saving" && html` <a href="#" onClick=${(e) => { e.preventDefault(); clear(); }}>إزالة</a>`}</p>
+  </div>`;
+}
+
 export function MediaPicker({ value, onChange, media: all }) {
   const media = (all || []).filter((m) => m.kind !== "audio");
   if (!media.length) return null;

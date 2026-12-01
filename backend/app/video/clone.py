@@ -68,25 +68,55 @@ class _OneAtATime:
         self.wait, self.f = wait, None
 
     def __enter__(self):
-        import fcntl
         import time
 
         path = Path(settings.storage_dir) / "voice" / ".generating.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.f = open(path, "w")
+        self.f = open(path, "a+")
         until = time.monotonic() + self.wait
         while True:
             try:
-                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _lock(self.f)
                 return self
-            except BlockingIOError:
+            except OSError:  # held by another generation (BlockingIOError on Linux, PermissionError on Windows)
                 if time.monotonic() > until:
                     self.f.close()
                     raise CloneError("فيه توليد صوت تاني شغّال من مدة طويلة؛ جرّب بعد شوية") from None
-                time.sleep(2)
+                time.sleep(min(2, max(0.05, self.wait / 10)))
 
     def __exit__(self, *exc):
-        self.f.close()  # closing releases the lock
+        try:
+            _unlock(self.f)
+        finally:
+            self.f.close()  # closing releases the lock as well
+
+
+def _lock(f) -> None:
+    """Exclusive, non-blocking lock on the whole file: flock on Linux (the server), msvcrt on Windows (local)."""
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        return
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(f) -> None:
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        return
+    fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def _run(job: dict, timeout: int) -> list[dict]:

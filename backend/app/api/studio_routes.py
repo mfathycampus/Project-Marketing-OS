@@ -27,8 +27,19 @@ def options(project_id: str = ""):
     return st.options(project_id)
 
 
+def _require(project_id: str) -> None:
+    """A project named in the request body: only one the user works on."""
+    if project_id:
+        from app import db
+        from app.security.projects import require
+
+        with db.SessionLocal() as session:
+            require(session, project_id)
+
+
 @router.post("/script")
 def write_script(body: ScriptIn, llm: LLMProvider = Depends(get_llm)):
+    _require(body.project_id)
     try:
         return st.write_script(llm, body.prompt, body.aspect, body.length, body.project_id)
     except st.StudioError as exc:
@@ -57,6 +68,7 @@ def create_ugc(file: UploadFile = File(...), options: str = Form("{}"), llm: LLM
         spec = st.UgcSpec.model_validate(json.loads(options or "{}"))
     except ValueError as exc:
         raise HTTPException(422, f"خيارات غير صالحة: {exc}") from exc
+    _require(spec.project_id)
     try:
         return studio.create_ugc(spec, file.filename or "", file.file, llm)
     except st.StudioError as exc:
@@ -65,6 +77,7 @@ def create_ugc(file: UploadFile = File(...), options: str = Form("{}"), llm: LLM
 
 @router.post("/videos", status_code=201)
 def create_video(body: st.VideoSpec, studio: st.Studio = Depends(st.get_studio)):
+    _require(body.project_id)
     try:
         return studio.create(body)
     except st.StudioError as exc:
@@ -73,7 +86,16 @@ def create_video(body: st.VideoSpec, studio: st.Studio = Depends(st.get_studio))
 
 @router.get("/videos")
 def list_videos(studio: st.Studio = Depends(st.get_studio)):
-    return studio.list()
+    from app import db
+    from app.security.projects import visible
+
+    with db.SessionLocal() as session:
+        allowed = visible(session)
+    videos = studio.list()
+    if allowed is None:
+        return videos
+    mine = {str(a) for a in allowed}  # a video made for a project only shows to that project's people
+    return [v for v in videos if not (v.get("spec") or {}).get("project_id") or v["spec"]["project_id"] in mine]
 
 
 @router.get("/videos/{vid}")

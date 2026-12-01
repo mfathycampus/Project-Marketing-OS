@@ -27,6 +27,29 @@ function PerformanceSummary({ s, onExecute }) {
   </div>`;
 }
 
+const DIM_TITLES = { hook_style: "أسلوب الافتتاحية", cta_style: "أسلوب زر الدعوة", story_format: "صيغة القصة" };
+
+/* A/B tests across posts: each style's results against what its platform usually gets, and the winner once the
+   data is clear. New campaigns use the winner in most posts automatically. */
+function Experiments({ pid }) {
+  const [d] = useFetch(`/projects/${pid}/experiments`);
+  if (!d) return null;
+  const lift = (v) => v == null ? "—" : `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
+  return html`<div class="card experiments"><h2>تجارب A/B</h2>
+    <p class="muted" style="max-height:none">كل منشور جديد بياخد أسلوب افتتاحية وأسلوب دعوة، والنتيجة بتتقارن بمتوسط منصته.
+      الفائز بيتعلن بس لما يبقى عنده ${3}+ نتايج واحتمال 90% على الأقل إنه الأفضل، وبعدها ثلثين المنشورات الجديدة بتستخدمه.</p>
+    <div class="exp-grid">${Object.entries(d).map(([dim, r]) => html`<div>
+      <h3>${DIM_TITLES[dim] || dim}${r.winner ? html` <span class="badge p-published">الفائز: ${r.winner_label}</span>` : ""}</h3>
+      <table class="jobs"><thead><tr><th>الأسلوب</th><th>نتايج</th><th>مقابل المعتاد</th><th>احتمال الأفضل</th></tr></thead><tbody>
+        ${r.arms.map((a) => html`<tr class=${a.key === r.winner ? "exp-win" : ""}><td>${a.label}</td><td>${a.n}</td>
+          <td class=${a.lift > 0 ? "exp-up" : a.lift < 0 ? "exp-down" : ""}>${lift(a.lift)}</td>
+          <td>${a.p_best == null ? html`<span class="muted">${a.n < 3 ? `محتاج ${3 - a.n}` : "—"}</span>` : `${Math.round(a.p_best * 100)}%`}</td></tr>`)}
+      </tbody></table>
+      ${dim === "story_format" && html`<p class="muted" style="font-size:13px">الصيغ اللي جابت +10% أو أكتر (3 نتايج على الأقل) بتتقدّم في كل حملة جديدة، وكل تالت منشور بيجرّب صيغة أقل استخدامًا.</p>`}
+      ${!r.winner && html`<p class="muted" style="font-size:13px">${r.measured === 0 ? "لسه مفيش نتايج مقاسة للمنشورات اللي فيها تجربة." : "لسه مفيش فائز واضح: التجربة مستمرة."}</p>`}
+    </div>`)}</div></div>`;
+}
+
 export function Results({ pid }) {
   const [filters, setFilters] = useState({ campaign_id: "", platform: "", start: "", end: "" });
   const query = Object.entries(filters).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
@@ -53,6 +76,7 @@ export function Results({ pid }) {
       <button disabled=${busy} onClick=${refresh}>${busy === "refresh" ? html`<${Busy} text="جارٍ الجلب..." />` : "↻ اجلب النتائج الآن"}</button></div>
     <${AlertsBox} alerts=${data.alerts} />
     <${PerformanceSummary} s=${data.summary} onExecute=${executeRecommendation} />
+    <${Experiments} pid=${pid} />
     <${LessonsBox} lessons=${data.lessons} onMake=${lessons} busy=${busy === "lessons"} hint="كل حملة جديدة لهذا المشروع" />
     ${data.results.length === 0 ? html`<p class="muted">لا توجد منشورات منشورة بعد.</p>` : html`<div class="grid" style="margin-top:16px">
       ${data.results.map((r) => html`<div class="card item" key=${r.publication_id}>

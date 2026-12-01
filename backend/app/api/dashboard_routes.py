@@ -22,9 +22,15 @@ def dashboard(session: Session = Depends(get_session, scope="function")):
     from app import comments, voice_studio
     from app.autopilot.service import is_enabled
 
+    from app.security.projects import visible
+
     now = datetime.now(timezone.utc)
     out = []
-    for p in session.scalars(select(Project).where(Project.status == "active").order_by(Project.name)):
+    allowed = visible(session)
+    q = select(Project).where(Project.status == "active").order_by(Project.name)
+    if allowed is not None:
+        q = q.where(Project.id.in_(allowed))
+    for p in session.scalars(q):
         tz = ZoneInfo(p.timezone or "Asia/Riyadh")
         start = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
         end = start + timedelta(days=1)

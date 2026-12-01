@@ -48,8 +48,12 @@ def test_story_reserves_the_platform_bars():
 # ---------- measured layout (Chromium) ----------
 
 def _render(key, values, size):
+    from tests.conftest import keep_render
+
     try:
-        return HtmlRenderer().render(DesignRequest(key, values, output_size=size))
+        res = HtmlRenderer().render(DesignRequest(key, values, output_size=size))
+        keep_render(f"chromium-{key}-{size[0]}x{size[1]}-{abs(hash(str(values))) % 10000}", res.png)
+        return res
     except RendererUnavailable as exc:
         if os.environ.get("REQUIRE_CHROMIUM") == "1":
             raise

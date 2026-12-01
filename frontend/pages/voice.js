@@ -80,6 +80,7 @@ export function VoiceStudio({ pid, ui }) {
       <button class=${tab === "train" ? "on" : ""} onClick=${() => setTab("train")}>تدريب صوتي</button></div>
     ${tab === "train" && html`<${Training} pid=${pid} ui=${ui} clone=${d.clone} mode=${d.mode} reload=${reload} />`}
     ${tab === "lines" && can("admin") && html`<${Revoice} pid=${pid} ui=${ui} onDone=${reload} />`}
+    ${tab === "lines" && (d.mode === "mine" || d.mode === "clone") && html`<${VoiceJobs} pid=${pid} ui=${ui} />`}
     ${tab === "lines" && html`
       ${d.mode === "clone" && html`<p class="check ok">🤖 الفيديوهات بتتولد بصوتك تلقائيًا. السطور اللي عليها «مولّد» اتعملت من غير تسجيل، وأي سطر تسجله بنفسك بياخد مكانه.</p>`}
       ${d.mode !== "mine" && d.mode !== "clone" ? html`<div class="card"><p>فيديوهات المشروع دلوقتي ${d.mode === "off" ? "بموسيقى ونص من غير كلام" : "بصوت آلي"}.
@@ -117,6 +118,37 @@ export function VoiceStudio({ pid, ui }) {
 
 /* Videos already made with the automatic voice (or silent): redo the unpublished ones in his generated voice.
    Their open publications are cancelled, and each one comes back for approval once it is rendered again. */
+const JOB_STATE = { pending: ["⏳", "في الطابور"], processing: ["⚙️", "بيتولد ويتصمم"], completed: ["✓", "جاهز"], failed: ["⚠️", "فشل"] };
+
+/* Where each video in his voice is, without guessing: waiting, being generated, done, or failed with the reason and
+   a retry. Refreshes itself while something is running. */
+function VoiceJobs({ pid, ui }) {
+  const { api, useFetch, toast, can } = ui;
+  const [d, reload] = useFetch(`/projects/${pid}/voice/jobs`);
+  const [busy, setBusy] = useState("");
+  const running = (d?.jobs || []).some((j) => j.status === "pending" || j.status === "processing") || d?.sample?.status === "running";
+  useEffect(() => { if (!running) return; const t = setInterval(reload, 15000); return () => clearInterval(t); }, [running]);
+  if (!d || (!d.jobs.length && !d.sample)) return null;
+  const retry = async (j) => {
+    setBusy(j.item_id);
+    try { await api(`/content-items/${j.item_id}/voice/retry`, { method: "POST" }); toast("رجع للطابور ✓", true); reload(); } catch {} finally { setBusy(""); }
+  };
+  const when = (iso) => iso ? new Date(iso + (iso.endsWith("Z") || iso.includes("+") ? "" : "Z")).toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  return html`<details class="card" open=${running || d.jobs.some((j) => j.status === "failed")}>
+    <summary><strong>حالة فيديوهات صوتك</strong>${running ? " · شغّال دلوقتي" : ""}${d.jobs.some((j) => j.status === "failed") ? " · فيه فشل" : ""}</summary>
+    ${d.sample && html`<p class="muted">🔊 تجربة الجملة: ${d.sample.status === "running" ? "بتتولد..." : d.sample.status === "done" ? "جاهزة" : `فشلت: ${d.sample.error || ""}`}</p>`}
+    <table class="jobs"><thead><tr><th>الفيديو</th><th>الحالة</th><th>بصوتك / مولّد</th><th>آخر تحديث</th><th></th></tr></thead><tbody>
+      ${d.jobs.map((j) => html`<tr key=${j.job_id}>
+        <td>${j.headline}</td>
+        <td title=${j.error || ""}>${(JOB_STATE[j.status] || ["", j.status]).join(" ")}${j.attempts > 1 ? ` (محاولة ${j.attempts})` : ""}
+          ${j.error && html`<div class="muted" style="font-size:12px;max-width:320px">${j.error}</div>`}</td>
+        <td>${j.own} / ${j.generated}</td>
+        <td class="muted">${when(j.updated)}</td>
+        <td>${j.retry && can("edit") && html`<button disabled=${!!busy} onClick=${() => retry(j)}>${busy === j.item_id ? "..." : "↻ حاول تاني"}</button>`}</td>
+      </tr>`)}</tbody></table>
+  </details>`;
+}
+
 function Revoice({ pid, ui, onDone }) {
   const { api, useFetch, Busy, toast } = ui;
   const [plan, reload] = useFetch(`/projects/${pid}/voice/revoice`);

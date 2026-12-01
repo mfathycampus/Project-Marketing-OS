@@ -17,6 +17,7 @@ jobs:
       AUTO_SCHEDULE_ON_APPROVAL: "false"
       APP_PASSWORD: ""
       REQUIRE_CHROMIUM: "1"  # the real HTML renderer must be tested here, never skipped
+      RENDERS_DIR: ${{ github.workspace }}/renders  # designs drawn by the visual tests, uploaded when a step fails
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -36,8 +37,20 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Compile backend
         run: python -m compileall -q app
-      - name: Run tests
-        run: timeout 900 python -m pytest tests -q -ra --tb=short
+      - name: Quick Pillow render checks (no browser)
+        run: timeout 300 python -m pytest tests -q -ra --tb=short -m pillow
+      - name: Run tests (without the browser)
+        run: timeout 900 python -m pytest tests -q -ra --tb=short -m "not chromium and not pillow"
+      - name: Chromium render tests (own step, own time limit)
+        run: timeout 600 python -m pytest tests -q -ra --tb=short -m chromium
+      - name: Keep the drawn designs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: renders
+          path: renders/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Check frontend syntax
         working-directory: .
-        run: for f in frontend/app.js frontend/pages/*.js; do node --check "$f"; done
+        run: for f in frontend/*.js frontend/pages/*.js; do node --check "$f"; done

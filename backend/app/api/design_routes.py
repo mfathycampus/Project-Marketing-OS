@@ -248,7 +248,7 @@ def preview_design(item_id: uuid.UUID, body: PreviewIn, session: Session = Depen
     size = PLATFORM_SIZES.get(body.platform) or PLATFORM_SIZES["instagram_feed"]
     try:
         apply_edit(item, body.model_dump(exclude_unset=True, exclude={"platform"}))
-        _, req, _ = DesignService(session, provider)._prepare(item.id)
+        _, req, _ = DesignService(session, provider)._prepare(item.id, strict=True)
     except DesignSpecError as exc:
         raise HTTPException(422, f"القالب ده محتاج حقول ناقصة: {exc}")
     finally:

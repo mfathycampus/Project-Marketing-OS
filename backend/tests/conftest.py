@@ -100,3 +100,17 @@ def quick_music(monkeypatch, request):
         return buf.getvalue()
 
     monkeypatch.setattr(music_gen, "generate", silent)
+
+
+def keep_render(name: str, png: bytes) -> None:
+    """With RENDERS_DIR set (CI), every design a test draws is kept there, so a failed visual check can be looked at
+    (CI uploads the folder when a step fails). Does nothing locally."""
+    import os
+    import re
+
+    folder = os.environ.get("RENDERS_DIR")
+    if not folder or not png:
+        return
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, re.sub(r"[^\w.-]+", "_", name) + ".png"), "wb") as f:
+        f.write(png)

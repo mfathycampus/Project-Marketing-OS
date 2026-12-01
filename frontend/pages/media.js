@@ -1,6 +1,6 @@
 /* Media library page: each project's screenshots, recordings, logos and music. */
 import { useState, useEffect } from "preact/hooks";
-import { html, API, api, apiResponse, csrfToken, toastSetter, Busy, ProjectPicker, mediaPath, rememberedProject, useFetch, useMediaProject } from "../lib.js";
+import { html, API, api, apiResponse, FocusEditor, csrfToken, toastSetter, Busy, ProjectPicker, mediaPath, rememberedProject, useFetch, useMediaProject } from "../lib.js";
 
 export function MediaLibraryPage({ fromUrl }) {
   const [projects] = useFetch("/projects");
@@ -17,7 +17,6 @@ export function MediaLibraryPage({ fromUrl }) {
   };
   const [desc, setDesc] = useState("");
   const [busy, setBusy] = useState(false);
-  const [focusSaving, setFocusSaving] = useState("");
   const upload = async (e) => {
     e.preventDefault();
     const files = [...e.target.files.files];
@@ -35,13 +34,6 @@ export function MediaLibraryPage({ fromUrl }) {
       setDesc(""); e.target.reset(); reload();
     } finally { setBusy(false); }
   };
-  const setFocus = async (m, e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const focus = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
-    setFocusSaving(m.id);
-    try { await api(`/media/${m.id}`, { method: "PATCH", body: { focus } }); reload(); } finally { setFocusSaving(""); }
-  };
-  const clearFocus = async (m) => { await api(`/media/${m.id}`, { method: "PATCH", body: { clear_focus: true } }); reload(); };
   const save = async (m, description) => { if (description !== m.description) { await api(`/media/${m.id}`, { method: "PATCH", body: { description } }); reload(); } };
   const del = async (m) => {
     if (!confirm("حذف هذه اللقطة من المكتبة؟")) return;
@@ -88,15 +80,10 @@ export function MediaLibraryPage({ fromUrl }) {
       <div class="grid">${items.map((m) => html`<div class="card item" key=${m.id}>
         ${m.kind === "audio" ? html`<div class="ph" style="aspect-ratio:auto;padding:22px 8px;flex-direction:column;gap:10px">🎵<audio controls preload="none" src=${`${API}/media/${m.id}/file`} style="width:100%"></audio></div>`
           : m.kind === "video" ? html`<video controls preload="none" poster=${`${API}/media/${m.id}/poster`} src=${`${API}/media/${m.id}/file`}></video>`
-          : html`<div class="focus-wrap"><img src=${`${API}/media/${m.id}/poster`} alt="" title="اضغط على الصورة لتحديد نقطة التركيز"
-              onClick=${(e) => setFocus(m, e)} />
-              ${m.focus && html`<span class="focus-dot" style=${{ left: `${m.focus[0] * 100}%`, top: `${m.focus[1] * 100}%` }}></span>`}</div>`}
+          : html`<${FocusEditor} media=${m} onSaved=${() => reload()} />`}
         <p class="muted" style="max-height:none">${m.kind === "audio" ? `🎵 موسيقى · ${((m.duration_ms || 0) / 1000).toFixed(0)} ث · تُستخدم خلفية للفيديوهات`
           : html`${m.kind === "video" ? "🎬 تسجيل" : "🖼️ صورة"} · ${m.width}×${m.height}${m.duration_ms ? ` · ${(m.duration_ms / 1000).toFixed(0)} ث` : ""}
           · ${m.width >= m.height * 1.05 ? "🖥️ تظهر في نافذة متصفح" : "📱 تظهر في هاتف"}`}</p>
-        ${m.kind === "image" && html`<p class="muted" style="max-height:none;font-size:13px">${focusSaving === m.id ? "جارٍ حفظ نقطة التركيز..." : m.focus
-          ? html`🎯 نقطة التركيز محددة: يتحرك المؤشر إليها وينقر ثم يقرّب. <a href="#" onClick=${(e) => { e.preventDefault(); clearFocus(m); }}>إزالة</a>`
-          : "🎯 اضغط على الصورة على الزر أو الجزء المهم ليشير إليه الفيديو ويقرّب عليه"}</p>`}
         <textarea rows="2" maxlength="300" placeholder="اكتب ما يظهر في الشاشة" value=${m.description} onBlur=${(e) => save(m, e.target.value)}></textarea>
         <div class="actions" style="justify-content:space-between">
           <select value="" onChange=${(e) => moveTo(m, e.target.value)} title="نقل الملف إلى مشروع آخر">

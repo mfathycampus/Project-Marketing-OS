@@ -48,6 +48,15 @@ def results(project_id: uuid.UUID, campaign_id: uuid.UUID | None = None,
             "lessons": lessons.out(lessons.latest(session, project_id))}
 
 
+@router.get("/projects/{project_id}/experiments")
+def experiments_report(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """A/B tests of the hook and the call to action: each style's results and the winner when there is one."""
+    from app.insights import experiments
+
+    _project(session, project_id)
+    return experiments.report(session, project_id)
+
+
 @router.get("/projects/{project_id}/alerts")
 def list_project_alerts(project_id: uuid.UUID, unread_only: bool = False, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)

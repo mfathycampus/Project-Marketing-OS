@@ -33,6 +33,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 markers = [
   "real_music: use the real music generator (slow)",
-  "chromium: needs Playwright Chromium (skipped when missing unless REQUIRE_CHROMIUM=1)",
+  "chromium: needs Playwright Chromium (skipped when missing unless REQUIRE_CHROMIUM=1); CI runs them in their own step",
+  "pillow: fast Pillow-only render checks (no browser): pytest -m pillow",
 ]
 testpaths = ["tests"]

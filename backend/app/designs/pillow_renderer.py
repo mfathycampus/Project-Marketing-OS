@@ -435,6 +435,14 @@ class PillowRenderer:
         logo_band = max(24, int(42 * scale)) + int(90 * scale) + int(14 * scale)
         top = logo_band if logo_on and logo_pos.startswith("top") else margin
         bottom = h - (logo_band if logo_on and logo_pos.startswith("bottom") else margin)
+        # the same safe areas as the HTML renderer: a story's own bars (profile, reply box) cover its top and bottom,
+        # and the profile grid shows only the middle 3:4 of a reel cover
+        from app.designs.pro_templates import COVER_SAFE, SAFE_BOTTOM, SAFE_TOP
+
+        if req.platform == "reel_cover":
+            top, bottom = max(top, int(h * COVER_SAFE)), min(bottom, h - int(h * COVER_SAFE))
+        elif h >= w * 1.7:
+            top, bottom = max(top, int(h * SAFE_TOP)), min(bottom, h - int(h * SAFE_BOTTOM))
 
         header = [Block(brand, small + 8, True, primary if key == "problem_solution_square" else text)]
         if key in ("steps_square", "problem_solution_square"):
@@ -495,7 +503,7 @@ class PillowRenderer:
                            pad=pad, margin_top=0 if i == 0 else int(16 * scale), radius=int(22 * scale), full=True)
                      for i, k in enumerate(("step_1", "step_2", "step_3"))]
             groups = [[Block(v["headline"], title_size, True, white, line_height=1.18)], steps]
-            if req.with_cta and v["cta"]:
+            if v["cta"]:  # every size, as the HTML renderer draws it: the button is part of the post
                 groups.append([Block(v["cta"], body_size + 2, True, primary, pill=white, pad=(16, 34))])
         elif key == "problem_solution_square":
             groups = [
@@ -506,7 +514,7 @@ class PillowRenderer:
                  Block("بعد\n" + extra["after"], pill_size, True, white, line_height=1.3, pill=primary, pad=pad,
                        margin_top=int(16 * scale), radius=int(22 * scale), full=True)],
             ]
-            if req.with_cta and v["cta"]:
+            if v["cta"]:
                 groups.append([Block(v["cta"], body_size + 2, True, ink, pill=secondary, pad=(16, 34))])
         else:
             groups = [[Block(v["headline"], title_size, True, white, line_height=1.2),

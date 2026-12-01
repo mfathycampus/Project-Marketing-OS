@@ -64,7 +64,26 @@ def pick_formats(session: Session, project_id, n: int, seed: str = "") -> list[s
     order = sorted(STORY_FORMATS, key=lambda f: (used.get(f[0], 0),
                                                  hashlib.sha256(f"{seed}:{f[0]}".encode()).hexdigest()))
     keys = [k for k, _ in order]
+    proven = proven_formats(session, project_id)
+    if proven:
+        # learned from results: formats that beat the platform's usual come first in every campaign, and every
+        # third post still tries the least used one, so a format that was never measured gets its chance
+        explore = [k for k in keys if k not in proven]
+        keys, p, e = [], list(proven), list(explore)
+        while p or e:
+            for src in ((p, p, e) if p else (e,)):
+                if src:
+                    keys.append(src.pop(0))
     return [keys[i % len(keys)] for i in range(n)]
+
+
+def proven_formats(session: Session, project_id) -> list[str]:
+    """Story formats with enough results that did better than the platform usually does, best first."""
+    from app.insights.experiments import MIN_SAMPLES, report
+
+    arms = report(session, project_id)["story_format"]["arms"]
+    good = [a for a in arms if a["n"] >= MIN_SAMPLES and (a["lift"] or 0) >= 0.1]
+    return [a["key"] for a in sorted(good, key=lambda a: -a["lift"])]
 
 
 def _norm(text: str) -> str:
