@@ -15,6 +15,7 @@ class DesignRequest:
     logo_light: str = ""  # white logo for dark backgrounds (falls back to `logo`)
     logo_position: str = "top_right"  # top_left | top_right | bottom_left | bottom_right
     video_style: str = "auto"  # brand's ready-made video look (auto = light looks rotated with the design look)
+    video_template: str = "classic"  # project-selected composition preset for videos
     video_voice: str = "auto"  # auto = the configured voice-over | off = music and on-screen text only
     website: str = ""  # brand link for the video end card
     offer: str = ""

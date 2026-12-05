@@ -22,6 +22,8 @@ from PIL import Image, ImageDraw, ImageFilter
 from app.designs.pillow_renderer import DARK, INK, Block, _Canvas, _font, _gradient, _rgb, _shape
 from app.media.focus import auto_focus as _auto_focus
 from app.video import backgrounds, broll, sfx, themes, voice
+from app.video.templates.base import TemplateFrame
+from app.video.templates.registry import resolve as resolve_video_template
 # split out of this file; imported back so `from app.video.renderer import ...` keeps working everywhere
 from app.video.mockups import (TAP_AT, VIDEO_EXT, _Browser, _browser_layout, _media_size, _Phone,  # noqa: F401
                                _phone_layout, _tap_marks)
@@ -75,6 +77,7 @@ class VideoRequest:
     music: str = "auto"  # auto (your tracks, else generated) | none | generated | path of an audio file
     sfx: bool = True  # whoosh / pop / chime / click sound effects under the music (app/video/sfx.py)
     takes: list[str] = field(default_factory=list)  # per scene: the owner's own recording (WAV) of that line, or ""
+    video_template: str = "classic"  # composition preset; classic preserves the historical renderer path
 
 
 @dataclass
@@ -198,6 +201,7 @@ class VideoRenderer:
 
     def render(self, req: VideoRequest, on_progress: Callable[[float], None] | None = None) -> VideoResult:
         w, h = SIZES.get(req.aspect, SIZES["9:16"])
+        template = resolve_video_template(req.video_template)
         primary, secondary = _rgb(req.primary_color, "#0F766E"), _rgb(req.secondary_color, "#F59E0B")
         ink, dark, white = _rgb(INK, INK), _rgb(DARK, DARK), (255, 255, 255)
         margin = 90
@@ -224,10 +228,34 @@ class VideoRenderer:
         media = [((req.media[i] if i < len(req.media) else "") or "") if not (stats[i] or compare[i]) else ""
                  for i in range(n)]  # a stat / comparison scene is about the number or the contrast, not the app
         focus = [(req.media_focus[i] if i < len(req.media_focus) else None) for i in range(n)]
-        # stock footage only behind text-only scenes of the dark looks: the light looks stay clean and product-first
-        footage = [self._footage(req, i, w, h, durs[i]) if not media[i] and look["fg"] == themes.WHITE else None
-                   for i in range(n)]
-        looks = [themes.on_footage(look) if footage[i] else look for i in range(n)]
+        if template:
+            template_frames = [TemplateFrame(w, h, i, n, 0.0, durs[i], primary, secondary,
+                                             is_cta=(i == n - 1 and req.scenes[i] == req.cta and bool(req.cta)),
+                                             has_media=bool(media[i]), rtl=req.rtl)
+                               for i in range(n)]
+            first_looks = [template.scene_look(ctx, look) for ctx in template_frames]
+            footage = [self._footage(req, i, w, h, durs[i])
+                       if not media[i] and first_looks[i]["fg"] == themes.WHITE else None for i in range(n)]
+            template_frames = [replace(ctx, has_footage=bool(footage[i])) for i, ctx in enumerate(template_frames)]
+            looks = [template.scene_look(ctx, look) for ctx in template_frames]
+            looks = [themes.on_footage(lk) if footage[i] else lk for i, lk in enumerate(looks)]
+        else:
+            # Keep the classic theme's historical footage rule unchanged.
+            footage = [self._footage(req, i, w, h, durs[i]) if not media[i] and look["fg"] == themes.WHITE else None
+                       for i in range(n)]
+            template_frames = []
+            looks = [themes.on_footage(look) if footage[i] else look for i in range(n)]
+        scene_brands = [brand] * n
+        if template:
+            scene_brands = []
+            for lk in looks:
+                scene_logo = req.logo_light if req.logo_light and lk["fg"] == themes.WHITE else req.logo
+                small = load_logo(scene_logo, int(w * 0.32), int(min(w, h) * 0.085)) if scene_logo else None
+                scene_brands.append(small or (self._layer(w, Block(req.brand_name, 44, True, lk["fg"], alpha=0.85), req.rtl, margin)
+                                              if req.brand_name else None))
+            cta_look = looks[-1]
+            cta_logo = req.logo_light if req.logo_light and cta_look["fg"] == themes.WHITE else req.logo
+            logo_big = load_logo(cta_logo, int(w * 0.5), int(min(w, h) * 0.2)) if cta_logo else None
         # device per scene: wide media -> browser window, tall -> phone; its layout decides where the text goes
         devices, geos = [], []
         for m in media:
@@ -237,9 +265,12 @@ class VideoRenderer:
             geos.append(_browser_layout(w, h, margin, size[0] / size[1]) if kind == "browser"
                         else _phone_layout(w, h, margin, req.rtl) if kind else None)
         # per scene: (text centre x, text centre y, text width, text max height); scenes with app media leave room
-        boxes = [(g["text"] if g else (w // 2, h // 2, w - 2 * margin, int(h * 0.6))) for g in geos]
-        sizes_k = [max(0.62, min(1.0, b[2] / (w - 2 * margin))) * look["text_k"] * (1.0 if g else 1.18)
-                   for b, g in zip(boxes, geos)]  # text-only scenes: bigger, bolder type fills the frame
+        if template:
+            boxes = [template.text_box(template_frames[i], margin, g) for i, g in enumerate(geos)]
+        else:
+            boxes = [(g["text"] if g else (w // 2, h // 2, w - 2 * margin, int(h * 0.6))) for g in geos]
+        sizes_k = [max(0.62, min(1.0, b[2] / (w - 2 * margin))) * looks[i]["text_k"] * (1.0 if g else 1.18)
+                   for i, (b, g) in enumerate(zip(boxes, geos))]  # text-only scenes: bigger, bolder type fills the frame
         layers = []
         for i, (text, dur) in enumerate(zip(req.scenes, durs)):
             is_cta = i == len(req.scenes) - 1 and text == req.cta and bool(req.cta)
@@ -269,7 +300,7 @@ class VideoRenderer:
             g = None
             if scene_words[i] and req.captions and not is_cta and not stats[i] and not compare[i]:
                 g = self._word_groups(scene_words[i], boxes[i][2], int((112 if i == 0 else 96) * sizes_k[i]), req.rtl) or None
-                if g and not geos[i] and h > w:  # captions sit a little below the middle, like social captions
+                if g and not geos[i] and h > w and not template:  # legacy placement; templates own their text safe area
                     boxes[i] = (boxes[i][0], int(h * 0.56), boxes[i][2], boxes[i][3])
             if g:
                 captions += [(at + a, at + min(b, dur), " ".join(x[2] for x in ws)) for a, b, ws in g]
@@ -320,11 +351,11 @@ class VideoRenderer:
                 frame_no = 0
                 prev_last = None  # last frame of the previous scene, for the transition
                 glow2 = self._glow(int(w * 0.7), _mix(primary, white, 0.35))
-                kind, tr = look["transition"]
-                bg_plan = backgrounds.plan(look["name"], len(layers), req.vary_backgrounds)
+                kind, tr = (looks[0] if template else look)["transition"]
+                bg_plan = ["template"] * len(layers) if template else backgrounds.plan(look["name"], len(layers), req.vary_backgrounds)
                 seed = int(hashlib.sha256((req.music_seed or "|".join(req.scenes)).encode()).hexdigest(), 16) % 1000
-                bg_big = {k: backgrounds.build(k, w, h, primary, secondary, dark, seed, look.get("base"))
-                          for k in set(bg_plan)}
+                bg_big = {} if template else {k: backgrounds.build(k, w, h, primary, secondary, dark, seed, look.get("base"))
+                                               for k in set(bg_plan)}
                 for idx, (layer, dur, is_cta) in enumerate(layers):
                     path = footage[idx]
                     reader = _ClipReader(path, w, h, dur) if path else None
@@ -344,12 +375,21 @@ class VideoRenderer:
                                 break
                             t = f / FPS
                             bk = bg_plan[idx]
-                            base = backgrounds.frame_at(bg_big[bk], start + t, w, h, lk["glow_speed"],
-                                                        vertical=not bk.startswith(("light", "soft")))
-                            if reader is not None:
-                                shot = reader.next()
-                                if shot is not None:
-                                    base = Image.alpha_composite(shot.convert("RGBA"), shade)
+                            if template:
+                                source = None
+                                if reader is not None:
+                                    shot = reader.next()
+                                    if shot is not None:
+                                        source = Image.alpha_composite(shot.convert("RGBA"), shade)
+                                ctx = replace(template_frames[idx], time=t)
+                                base = template.background(ctx, source)
+                            else:
+                                base = backgrounds.frame_at(bg_big[bk], start + t, w, h, lk["glow_speed"],
+                                                            vertical=not bk.startswith(("light", "soft")))
+                                if reader is not None:
+                                    shot = reader.next()
+                                    if shot is not None:
+                                        base = Image.alpha_composite(shot.convert("RGBA"), shade)
                             lay, enter_t, quick = layer, t, False
                             if stats[idx]:
                                 lay = self._stat_layer(stats[idx], t, cache, lk["pill"], w, h, req.rtl, hook=idx == 0)
@@ -362,8 +402,8 @@ class VideoRenderer:
                                                                        emph[idx])
                             elif not is_cta and idx > 0:  # lines sweep in (the hook is on screen at frame 1)
                                 lay = reveal_lines(layer, t, req.rtl, cache)
-                            busy = bk in ("mesh", "rays")  # already full of light: no extra glows
-                            frame = self._frame(base, glow if lk["glows"] and not busy else None, brand, lay, t, dur,
+                            busy = (not template) and bk in ("mesh", "rays")  # template art supplies its own light
+                            frame = self._frame(base, glow if lk["glows"] and not busy else None, scene_brands[idx], lay, t, dur,
                                                 (start + t) / total, is_cta, lk["pill"], w, h, margin,
                                                 last=idx == len(layers) - 1, enter_t=enter_t, quick=quick,
                                                 center=(cx, cy),

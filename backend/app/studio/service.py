@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.ai.provider import LLMProvider, LLMRequest
 from app.config import settings
@@ -132,6 +132,16 @@ class VideoSpec(BaseModel):
     primary_color: str = "#0F766E"
     secondary_color: str = "#F59E0B"
     project_id: str = Field(default="", max_length=40)  # whose media / music the video may use
+    video_template: str = Field(default="classic", min_length=1, max_length=40)
+
+    @field_validator("video_template")
+    @classmethod
+    def known_video_template(cls, value: str) -> str:
+        from app.video.templates.registry import valid_key
+
+        if not valid_key(value):
+            raise ValueError("قالب فيديو غير معروف")
+        return value
 
 
 # ---------- "your face" videos ----------
@@ -341,6 +351,7 @@ class Studio:
                 logo=lib.resolve(spec.logo, pid) or "", style=spec.style, compare=spec.compare,
                 media_focus=[lib.focus_of(m, pid) for m in spec.media], end_url=spec.end_url,
                 end_offer=spec.end_offer, vary_backgrounds=spec.vary_backgrounds,
+                video_template=spec.video_template,
                 music=spec.music if spec.music in ("auto", "none", "generated") else (lib.resolve(spec.music, pid) or "auto")),
                 on_progress=progress)
             self.storage.put(f"studio/{vid}/master.mp4", res.mp4)

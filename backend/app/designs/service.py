@@ -184,6 +184,7 @@ class DesignService:
             logo_light=light_path,
             logo_position=getattr(brand, "logo_position", "top_right") or "top_right",
             video_style=getattr(brand, "video_style", None) or "auto",
+            video_template=getattr(brand, "video_template", None) or "classic",
             video_voice=getattr(brand, "video_voice", None) or "auto",
             website=getattr(brand, "website", "") or "",
             offer=getattr(brand, "offer", "") or "",
@@ -203,10 +204,14 @@ class DesignService:
             video = self._video_request(item, values, req, usage=media_usage(self.session, item.project_id, item.id))
         else:
             video = None
+        video_signature = video.__dict__ if video else None
+        if video_signature and video_signature.get("video_template") == "classic":
+            # Preserve hashes for old/default renders; custom template choices must invalidate cached videos.
+            video_signature = {k: v for k, v in video_signature.items() if k != "video_template"}
         digest = hashlib.sha256(
             json.dumps([RENDER_VERSION, getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color, req.logo, req.logo_light,
                         req.image_path, req.image_focus, req.look,
-                        video.__dict__ if video else None], sort_keys=True, ensure_ascii=False).encode()
+                        video_signature], sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()[:24]
         req.idempotency_key = f"{item.id}:{digest}"
         return item, req, digest
@@ -233,7 +238,7 @@ class DesignService:
                             stats=list(item.design.get("video_stats") or []), logo=req.logo, logo_light=req.logo_light,
                             style=video_look(req.video_style, req.look), compare=list(item.design.get("video_compare") or []),
                             media_focus=[get_library().focus_of(m, str(item.project_id)) for m in media_ids],
-                            end_url=req.website, end_offer=req.offer)
+                            end_url=req.website, end_offer=req.offer, video_template=req.video_template)
 
     def _reel_cover(self, item: ContentItem, digest: str, req: DesignRequest) -> dict | None:
         """The reel's cover: the hook as the headline over the post's design, its text inside the middle 3:4 that the

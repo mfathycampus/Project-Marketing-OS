@@ -168,6 +168,19 @@ def test_studio_validates_input_and_reports_render_failure(client, studio, monke
     assert client.get(f"/api/v1/studio/videos/{v['id']}/export?format=mp4").status_code == 422
 
 
+def test_project_template_is_applied_to_linked_studio_video(client, studio):
+    pid = client.post("/api/v1/projects", json={"name": "مشروع Studio"}).json()["id"]
+    saved = client.put(f"/api/v1/projects/{pid}/brand", json={
+        "name": "مشروع Studio", "video_template": "editorial_premium",
+    })
+    assert saved.status_code == 200, saved.text
+    video = client.post("/api/v1/studio/videos", json={
+        "scenes": ["محتوى الفيديو"], "project_id": pid,
+    })
+    assert video.status_code == 201, video.text
+    assert video.json()["spec"]["video_template"] == "editorial_premium"
+
+
 def test_queue_survives_a_restart(studio):
     """A video interrupted mid-render goes back to the queue once; the second time it fails."""
     meta = studio.create(st.VideoSpec(scenes=["أ"]))

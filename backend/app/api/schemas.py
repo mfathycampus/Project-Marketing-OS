@@ -29,9 +29,19 @@ class BrandProfileIn(BaseModel):
     logo_light_media_id: str | None = Field(default=None, max_length=40)  # white logo for dark backgrounds
     logo_position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
     video_style: Literal["auto", "clean", "cream", "tint", "sun", "modern", "calm", "energetic", "corporate"] = "auto"
+    video_template: str = Field(default="classic", min_length=1, max_length=40)
     video_voice: Literal["auto", "off", "mine", "clone"] = "auto"  # off = music and on-screen text only; mine = my recordings
     website: str = Field(default="", max_length=120)
     offer: str = Field(default="", max_length=120)
+
+    @field_validator("video_template")
+    @classmethod
+    def known_video_template(cls, value: str) -> str:
+        from app.video.templates.registry import valid_key
+
+        if not valid_key(value):
+            raise ValueError("قالب فيديو غير معروف")
+        return value
 
 
 class AudienceIn(BaseModel):
