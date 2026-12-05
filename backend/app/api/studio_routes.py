@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
@@ -35,6 +36,24 @@ def _require(project_id: str) -> None:
 
         with db.SessionLocal() as session:
             require(session, project_id)
+
+
+def _project_video_template(project_id: str) -> str:
+    """Use a project's saved template for regular Studio videos; projectless videos stay classic."""
+    if not project_id:
+        return "classic"
+    from app import db
+    from app.models import Project
+
+    try:
+        project_uuid = uuid.UUID(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "معرّف المشروع غير صالح") from exc
+    with db.SessionLocal() as session:
+        project = session.get(Project, project_uuid)
+        if project is None:
+            raise HTTPException(404, "project not found")
+        return getattr(project.brand_profile, "video_template", "classic") or "classic"
 
 
 @router.post("/script")
@@ -78,6 +97,7 @@ def create_ugc(file: UploadFile = File(...), options: str = Form("{}"), llm: LLM
 @router.post("/videos", status_code=201)
 def create_video(body: st.VideoSpec, studio: st.Studio = Depends(st.get_studio)):
     _require(body.project_id)
+    body = body.model_copy(update={"video_template": _project_video_template(body.project_id)})
     try:
         return studio.create(body)
     except st.StudioError as exc:

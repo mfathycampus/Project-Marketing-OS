@@ -10,7 +10,7 @@ export function BrandBrain({ pid }) {
   const [prod, setProd] = useState({ name: "", price: "", description: "", features: "" });
   const [rule, setRule] = useState({ kind: "forbidden_word", text: "" });
   const [media] = useFetch(mediaPath(pid));
-  useEffect(() => { if (bb) { setBrand(bb.brand || { name: "", description: "", mission: "", tone: "", language: "ar", dialect: "", primary_color: "#0F766E", secondary_color: "#F59E0B", logo_position: "top_right" }); setAud(bb.audience || { demographics: "", interests: [], pain_points: [], goals: [] }); } }, [bb && bb.products.length, bb && bb.rules.length, bb === null]);
+  useEffect(() => { if (bb) { setBrand(bb.brand || { name: "", description: "", mission: "", tone: "", language: "ar", dialect: "", primary_color: "#0F766E", secondary_color: "#F59E0B", logo_position: "top_right", video_template: "classic" }); setAud(bb.audience || { demographics: "", interests: [], pain_points: [], goals: [] }); } }, [bb && bb.products.length, bb && bb.rules.length, bb === null]);
   if (!bb || !brand || !aud) return html`<${Busy} text="تحميل..." />`;
   const split = (s) => s.split(/[،,\n]/).map((x) => x.trim()).filter(Boolean);
   const saveBrand = async (e) => { e.preventDefault(); await api(`/projects/${pid}/brand`, { method: "PUT", body: brand }); await api(`/projects/${pid}/audience`, { method: "PUT", body: aud }); reload(); };
@@ -36,6 +36,8 @@ export function BrandBrain({ pid }) {
           <option value="auto">متنوّع فاتح (موصى به)</option><option value="clean">أبيض نظيف</option><option value="cream">كريمي دافئ</option>
           <option value="tint">لون العلامة الفاتح</option><option value="sun">اللون الثانوي</option><option value="corporate">رسمي</option>
           <option value="modern">داكن متدرّج (القديم)</option><option value="calm">داكن هادئ</option><option value="energetic">داكن حماسي</option></select></div>
+        <div class="field" style="flex:0 0 220px"><label>قالب الفيديو</label><select value=${brand.video_template || "classic"} onChange=${(e) => B("video_template", e.target.value)}>
+          ${(bb.video_templates || []).map((t) => html`<option value=${t.key} title=${t.description}>${t.label}</option>`)}</select></div>
         <div class="field" style="flex:0 0 200px"><label>صوت الفيديو</label><select value=${brand.video_voice || "auto"} onChange=${(e) => B("video_voice", e.target.value)}>
           <option value="auto">تعليق صوتي آلي + موسيقى</option><option value="mine">صوتي أنا (أسجّل السطور من «صوتي»)</option><option value="clone">صوتي (توليد تلقائي من غير تسجيل)</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
       </div>

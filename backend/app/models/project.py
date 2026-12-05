@@ -45,6 +45,7 @@ class BrandProfile(Base, IdMixin, TimestampMixin):
     logo_light_media_id: Mapped[str | None] = mapped_column(String(40), nullable=True)  # white logo for dark backgrounds
     logo_position: Mapped[str] = mapped_column(String(20), default="top_right", server_default="top_right")
     video_style: Mapped[str] = mapped_column(String(20), default="auto", server_default="auto")  # themes.py
+    video_template: Mapped[str] = mapped_column(String(40), default="classic", server_default="classic")
     video_voice: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto")  # auto | off
     website: Mapped[str] = mapped_column(String(120), default="", server_default="")  # shown on the video end card
     offer: Mapped[str] = mapped_column(String(120), default="", server_default="")  # e.g. "جرّب مجانًا 7 أيام"

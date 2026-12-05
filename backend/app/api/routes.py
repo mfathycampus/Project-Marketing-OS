@@ -159,11 +159,14 @@ def list_products(project_id: uuid.UUID, session: Session = Depends(get_session,
 @router.get("/projects/{project_id}/brand-brain")
 def brand_brain(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     p = _project(session, project_id)
+    from app.video.templates.registry import options as video_template_options
+
     return {
         "brand": s.BrandProfileIn.model_validate(p.brand_profile, from_attributes=True) if p.brand_profile else None,
         "audience": s.AudienceIn.model_validate(p.audience_profile, from_attributes=True) if p.audience_profile else None,
         "products": [s.ProductOut.model_validate(x, from_attributes=True) for x in p.products],
         "rules": [s.RuleOut.model_validate(x, from_attributes=True) for x in p.rules],
+        "video_templates": video_template_options(),
     }
 
 
