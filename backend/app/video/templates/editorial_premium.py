@@ -41,8 +41,11 @@ class EditorialPremium:
         quiet=(255,255,255,48) if dark else (30,39,48,38)
         accent=frame.secondary if dark else frame.primary
         # Open editorial frame, leaving platform controls and subtitle zones clear.
-        d.line((pad,top,w-pad,top),fill=quiet,width=line)
-        d.line((pad,bottom,w-pad,bottom),fill=quiet,width=line)
+        # Skip the rules on a media scene: the phone/browser layout owns the text position there (it can
+        # sit right where a fixed rule would be), so a line drawn through the headline reads as a strikethrough.
+        if not frame.has_media:
+            d.line((pad,top,w-pad,top),fill=quiet,width=line)
+            d.line((pad,bottom,w-pad,bottom),fill=quiet,width=line)
         folio=f"{frame.index+1:02d} / {max(1,frame.count):02d}"
         try:
             from app.designs.pillow_renderer import _font

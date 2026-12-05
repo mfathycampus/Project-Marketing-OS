@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -33,6 +34,21 @@ def test_templates_draw_nonempty_responsive_background_and_safe_text_box(key, si
     assert ImageChops.difference(image, Image.new("RGBA", size, image.getpixel((0, 0)))).getbbox()
     cx, cy, tw, th = template.text_box(frame, 24, None)
     assert 0 < cx < w and 0 < cy < h and 0 < tw <= w and 0 < th <= h
+
+
+def test_editorial_premium_skips_quiet_rules_on_media_scenes():
+    """The decorative top/bottom rules sit right where a phone/browser layout can place the headline on a
+    media scene (regression: they used to cut through the text like a strikethrough)."""
+    from app.video.templates.editorial_premium import TEMPLATE
+
+    w, h = 1080, 1920
+    frame = TemplateFrame(w, h, 0, 2, 0.0, 2.0, (15, 118, 110), (245, 158, 11), rtl=True)
+    top_y = int(h * 0.14)
+    no_media = TEMPLATE.background(frame)
+    with_media = TEMPLATE.background(replace(frame, has_media=True))
+    bg_pixel = no_media.getpixel((5, 5))
+    assert no_media.getpixel((w // 2, top_y)) != bg_pixel  # text-only scene: the rule is drawn
+    assert with_media.getpixel((w // 2, top_y)) == with_media.getpixel((5, 5))  # media scene: skipped
 
 
 @pytest.mark.parametrize("key", ("classic", *NEW_KEYS))
