@@ -159,3 +159,31 @@ def test_design_can_be_regenerated_from_draft(client, campaign, session, tmp_pat
     assert job.status == "pending" and session.get(ContentItem, item_id).status == "design_pending"
     steps = [(h["from"], h["to"]) for h in client.get(f"/api/v1/content-items/{iid}/history").json()]
     assert steps[-2:] == [("draft", "ai_generated"), ("ai_generated", "design_pending")]
+
+
+def test_rerender_from_approval_with_a_new_video_template(client, campaign, session, tmp_path):
+    """From the edit dialog on the approvals page: pick another video template and make the post again. It leaves
+    approval while it renders, stays listed there, and the post's own template wins over the project's."""
+    _, body = campaign
+    item_id = uuid.UUID(body["items"][0]["id"])
+    storage = LocalStorage(str(tmp_path))
+    ready(session, storage, item_id)
+    iid = str(item_id)
+    pid = body["project_id"] if "project_id" in body else str(session.get(ContentItem, item_id).project_id)
+    client.post(f"/api/v1/content-items/{iid}/submit")
+    assert client.patch(f"/api/v1/content-items/{iid}", json={"video_template": "nope"}).status_code == 422
+    assert client.patch(f"/api/v1/content-items/{iid}", json={"video_template": "product_showcase"}).status_code == 200
+    session.expire_all()
+    assert session.get(ContentItem, item_id).design["video_template"] == "product_showcase"
+    _, req, _ = DesignService(session, StubProvider(), storage)._prepare(item_id)
+    assert req.video_template == "product_showcase"
+    r = client.post(f"/api/v1/content-items/{iid}/rerender")
+    assert r.status_code == 202 and r.json()["resubmit"] is True
+    session.expire_all()
+    item = session.get(ContentItem, item_id)
+    assert item.status == "design_pending" and item.design["resubmit"] is True
+    assert iid in [x["id"] for x in client.get(f"/api/v1/projects/{pid}/approvals").json()]
+    # "" goes back to the project's setting
+    client.patch(f"/api/v1/content-items/{iid}", json={"video_template": ""})
+    session.expire_all()
+    assert "video_template" not in session.get(ContentItem, item_id).design

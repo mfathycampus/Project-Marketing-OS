@@ -229,10 +229,12 @@ function EditModal({ it, pid, onClose, onSaved }) {
   const d = it.design || {};
   const lines = (k) => (d[k] || []).join("\n");
   const [f, setF] = useState({ headline: it.headline, caption: it.caption, cta: it.cta, planned_date: it.planned_date || "", image_media_id: d.fields?.image_media_id || "",
-    look: d.look || "", template_key: d.template_key || "offer_square", fields: { ...(d.fields || {}) },
+    look: d.look || "", template_key: d.template_key || "offer_square", fields: { ...(d.fields || {}) }, video_template: d.video_template || "",
     video_scenes: lines("video_scenes"), video_broll: lines("video_broll"), video_media: [...(d.video_media || [])],
     video_stats: [...(d.video_stats || [])], video_compare: [...(d.video_compare || [])] });
   const [media] = useFetch(mediaPath(pid));
+  const [bb] = useFetch(isVideo ? `/projects/${pid}/brand-brain` : null);
+  const projectVt = (bb?.video_templates || []).find((t) => t.key === (bb?.brand?.video_template || "classic"));
   const [size, setSize] = useState("instagram_feed");
   const [shot, setShot] = useState("");
   const [busy, setBusy] = useState("");
@@ -242,7 +244,7 @@ function EditModal({ it, pid, onClose, onSaved }) {
       template_key: f.template_key, fields: Object.fromEntries((TEXTS_OF[f.template_key] || []).map((k) => [k, f.fields[k] || ""])) };
     if (f.look) b.look = f.look;
     if (isVideo) {
-      Object.assign(b, { video_scenes: split(f.video_scenes), video_broll: split(f.video_broll) });
+      Object.assign(b, { video_scenes: split(f.video_scenes), video_broll: split(f.video_broll), video_template: f.video_template });
       b.video_media = b.video_scenes.map((_, i) => f.video_media[i] || "");
       b.video_stats = b.video_scenes.map((_, i) => f.video_stats[i] || "");
       b.video_compare = b.video_scenes.map((_, i) => f.video_compare[i] || "");
@@ -261,8 +263,13 @@ function EditModal({ it, pid, onClose, onSaved }) {
     setBusy("save");
     try {
       await api(`/content-items/${it.id}`, { method: "PATCH", body: body() });
-      if (redesign && !isVideo) { await api(`/content-items/${it.id}/design`, { method: "POST" }); toastSetter("اتحفظ واتعمل التصميم الجديد ✓", true); }
-      else toastSetter(isVideo && redesign ? "اتحفظ ✓ اضغط «إعادة التصميم» على البطاقة علشان الفيديو يتعمل من جديد" : "اتحفظ ✓", true);
+      if (redesign && isVideo) {  // minutes of work: made in the background, back for approval by itself
+        const r = await api(`/content-items/${it.id}/rerender`, { method: "POST" });
+        toastSetter(r.resubmit ? "اتحفظ ✓ الفيديو بيتعمل من جديد وهيرجع للموافقة لوحده لما يخلص" : "اتحفظ ✓ الفيديو بيتعمل من جديد", true);
+      } else if (redesign && it.status === "pending_approval") {  // withdrawn for the new design, then back to approval
+        await api(`/content-items/${it.id}/rerender`, { method: "POST" }); toastSetter("اتحفظ ✓ التصميم الجديد بيتعمل وهيرجع للموافقة لوحده", true);
+      } else if (redesign) { await api(`/content-items/${it.id}/design`, { method: "POST" }); toastSetter("اتحفظ واتعمل التصميم الجديد ✓", true); }
+      else toastSetter("اتحفظ ✓", true);
       onSaved();
     } catch {} finally { setBusy(""); }
   };
@@ -281,7 +288,11 @@ function EditModal({ it, pid, onClose, onSaved }) {
         <label>الشكل</label>
         <div class="looks">${LOOKS.map(([k, l, c]) => html`<button type="button" class=${"look" + ((f.look || d.look) === k ? " on" : "")} onClick=${() => pickLook(k)}>
           <i style=${`background:${c}${k === "frame" ? ";outline:3px solid var(--brand);outline-offset:-6px" : ""}`}></i>${l}</button>`)}</div>
-        <p><label>القالب</label><select value=${f.template_key} onChange=${(e) => setF({ ...f, template_key: e.target.value })}>
+        ${isVideo && html`<p><label>قالب الفيديو</label><select value=${f.video_template} onChange=${(e) => setF({ ...f, video_template: e.target.value })}>
+          <option value="">زي إعدادات المشروع${projectVt ? ` (${projectVt.label})` : ""}</option>
+          ${(bb?.video_templates || []).map((t) => html`<option value=${t.key} title=${t.description}>${t.label}</option>`)}</select>
+          <span class="muted" style="font-size:13px">بيتطبق لما تضغط «حفظ وإعادة توليد الفيديو».</span></p>`}
+        <p><label>${isVideo ? "قالب التصميم (الغلاف والمعاينة)" : "القالب"}</label><select value=${f.template_key} onChange=${(e) => setF({ ...f, template_key: e.target.value })}>
           ${Object.entries(TEMPLATE_LABELS).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select></p>
         <p><label>العنوان (حتى 60 حرفًا)</label><input maxlength="60" required value=${f.headline} onInput=${(e) => setF({ ...f, headline: e.target.value })} /></p>
         ${(TEXTS_OF[f.template_key] || []).map((k) => html`<p><label>${TEXTS[k]}</label><input maxlength="140" value=${f.fields[k] || ""} onInput=${(e) => setText(k, e.target.value)} /></p>`)}
@@ -303,7 +314,7 @@ function EditModal({ it, pid, onClose, onSaved }) {
       <p><label>لقطات خلفية (للأشكال الداكنة): كلمات بحث إنجليزية، سطر لكل مشهد</label><textarea rows="3" dir="ltr" value=${f.video_broll} onInput=${(e) => setF({ ...f, video_broll: e.target.value })}></textarea></p>
     </details>`}
     <div class="actions sticky-actions">
-      <button class="primary" disabled=${!!busy}>${busy === "save" ? html`<${Busy} text="بيحفظ ويصمم..." />` : isVideo ? "حفظ" : "حفظ وإعادة التصميم"}</button>
+      <button class="primary" disabled=${!!busy}>${busy === "save" ? html`<${Busy} text="بيحفظ ويصمم..." />` : isVideo ? "حفظ وإعادة توليد الفيديو" : "حفظ وإعادة التصميم"}</button>
       <button type="button" disabled=${!!busy} onClick=${(e) => save(e, false)}>حفظ بس</button>
       <button type="button" onClick=${onClose}>إلغاء</button></div>
   </form></div>`;
@@ -352,6 +363,8 @@ export function Approvals({ pid }) {
   const [pubs, reloadP] = useFetch(`/projects/${pid}/publications`);
   const [edit, setEdit] = useState(null);
   const reload = () => { reloadI(); reloadP(); };
+  const making = (items || []).some((i) => i.status === "design_pending");  // made again from here: refresh until back
+  useEffect(() => { if (!making) return; const t = setInterval(reloadI, 4000); return () => clearInterval(t); }, [making]);
   if (!items) return html`<${Busy} text="تحميل..." />`;
   if (!items.length) return html`<div class="card"><p class="check ok">✓ مفيش حاجة مستنية اعتمادك في المشروع ده.</p></div>`;
   const pubsOf = (id) => (pubs || []).filter((p) => p.content_item_id === id && p.status !== "cancelled");

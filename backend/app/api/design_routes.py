@@ -64,6 +64,39 @@ def generate_design(item_id: uuid.UUID, session: Session = Depends(get_session, 
             "image_url": f"/api/v1/content-items/{item_id}/design/image", "external_url": asset.external_url}
 
 
+@router.post("/content-items/{item_id}/rerender", status_code=202)
+def rerender(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function"),
+             provider: DesignProvider = Depends(get_designer)):
+    """Make the post again after an edit (e.g. a new template), in the background. A post waiting for approval is
+    withdrawn for the render and goes straight back to approval when it is ready."""
+    from app import voice_studio
+    from app.content.service import move
+    from app.content.state_machine import ContentStatus as S
+
+    item = session.get(ContentItem, item_id)
+    if item is None:
+        raise HTTPException(404, "content item not found")
+    if item.status not in ("draft", "ai_generated", "design_ready", "pending_approval"):
+        raise HTTPException(409, "المنشور ده في مرحلة ما تسمحش بإعادة توليده")
+    if voice_studio.needs_voice(session, item):
+        n = len(voice_studio.missing(item))
+        raise HTTPException(409, f"الفيديو ده بصوتك: باقي {n} {'سطر' if n == 1 else 'سطور'} تسجّلها من صفحة «صوتي» "
+                                 "وبعدها يتصمم لوحده")
+    resubmit = item.status == S.PENDING_APPROVAL.value
+    try:  # withdrawn and queued in one transaction: a failed enqueue leaves it waiting for approval as it was
+        if resubmit:
+            move(session, item, S.DRAFT, "withdrawn: made again after an edit")
+            item.design = {**(item.design or {}), "resubmit": True}  # back to approval as soon as it is rendered
+        job = DesignService(session, provider).enqueue(item.id, force=True)
+    except DesignSpecError as exc:
+        session.rollback()
+        raise HTTPException(422, str(exc))
+    except Exception as exc:  # noqa: BLE001 - shown to the user
+        session.rollback()
+        raise HTTPException(409 if "not allowed" in str(exc) else 500, str(exc))
+    return {"job_id": str(job.id), "status": item.status, "resubmit": resubmit}
+
+
 @router.post("/content-items/{item_id}/video")
 def render_video(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     try:

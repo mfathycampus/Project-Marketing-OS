@@ -172,6 +172,17 @@ class ContentPatch(BaseModel):
     fields: dict[FieldKey, FieldText] | None = Field(default=None, max_length=20)  # words on the design: description, price, label, before/after, steps
     template_key: Literal["offer_square", "quote_square", "announcement_story", "problem_solution_square",
                           "steps_square"] | None = None
+    # this video's composition template; "" = follow the project's setting (brand profile)
+    video_template: str | None = Field(default=None, max_length=40)
+
+    @field_validator("video_template")
+    @classmethod
+    def known_post_video_template(cls, value: str | None) -> str | None:
+        from app.video.templates.registry import valid_key
+
+        if value and not valid_key(value):
+            raise ValueError("قالب فيديو غير معروف")
+        return value
 
 
 class PreviewIn(ContentPatch):
