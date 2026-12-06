@@ -184,7 +184,8 @@ class DesignService:
             logo_light=light_path,
             logo_position=getattr(brand, "logo_position", "top_right") or "top_right",
             video_style=getattr(brand, "video_style", None) or "auto",
-            video_template=getattr(brand, "video_template", None) or "classic",
+            # the post's own choice (edit dialog) wins over the project's setting
+            video_template=item.design.get("video_template") or getattr(brand, "video_template", None) or "classic",
             video_voice=getattr(brand, "video_voice", None) or "auto",
             website=getattr(brand, "website", "") or "",
             offer=getattr(brand, "offer", "") or "",

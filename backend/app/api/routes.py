@@ -353,6 +353,10 @@ def apply_edit(item: ContentItem, changes: dict) -> None:
             extra = {"look_chosen": True} if k == "look" and changes[k] != (item.design or {}).get("look") else {}
             item.design = {**(item.design or {}), k: changes.pop(k), **extra}
         changes.pop(k, None)
+    if "video_template" in changes:  # per-post override of the project's video template ("" = back to the project's)
+        vt = (changes.pop("video_template") or "").strip()
+        design = {k: v for k, v in (item.design or {}).items() if k != "video_template"}
+        item.design = {**design, "video_template": vt} if vt else design
     texts = changes.pop("fields", None)
     if texts:
         allowed = ("eyebrow", "description", "price", "label", "footer", "before", "after", "step_1", "step_2", "step_3")
@@ -443,10 +447,14 @@ def approvals(project_id: uuid.UUID, session: Session = Depends(get_session, sco
     _project(session, project_id)
     rows = session.execute(
         select(ContentItem, Campaign.name).join(Campaign, Campaign.id == ContentItem.campaign_id)
-        .where(ContentItem.project_id == project_id, ContentItem.status == ContentStatus.PENDING_APPROVAL.value)
+        .where(ContentItem.project_id == project_id,
+               ContentItem.status.in_([ContentStatus.PENDING_APPROVAL.value, ContentStatus.DESIGN_PENDING.value]))
         .order_by(ContentItem.planned_date.asc().nulls_last(), ContentItem.created_at)).all()
     out = []
     for item, cname in rows:
+        # a post being made again from this page stays on it while it renders (it comes back for approval by itself)
+        if item.status == ContentStatus.DESIGN_PENDING.value and not (item.design or {}).get("resubmit"):
+            continue
         d = s.CalendarItem.model_validate(item)
         d.campaign_name = cname
         out.append(d)
