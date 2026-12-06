@@ -143,3 +143,19 @@ def test_brand_brain_read_and_delete(client):
     assert client.delete(f"/api/v1/projects/{pid}/products/{bb['products'][0]['id']}").status_code == 204
     bb = client.get(f"/api/v1/projects/{pid}/brand-brain").json()
     assert bb["rules"] == [] and bb["products"] == []
+
+
+def test_design_can_be_regenerated_from_draft(client, campaign, session, tmp_path):
+    """A post sent back to draft (e.g. a video turned into an image) can be designed again."""
+    _, body = campaign
+    item_id = uuid.UUID(body["items"][0]["id"])
+    storage = LocalStorage(str(tmp_path))
+    ready(session, storage, item_id)
+    iid = str(item_id)
+    client.post(f"/api/v1/content-items/{iid}/submit")
+    assert client.post(f"/api/v1/content-items/{iid}/transition", params={"to": "draft"}).json()["status"] == "draft"
+    session.expire_all()
+    job = DesignService(session, StubProvider(), storage).enqueue(item_id, force=True)
+    assert job.status == "pending" and session.get(ContentItem, item_id).status == "design_pending"
+    steps = [(h["from"], h["to"]) for h in client.get(f"/api/v1/content-items/{iid}/history").json()]
+    assert steps[-2:] == [("draft", "ai_generated"), ("ai_generated", "design_pending")]

@@ -269,6 +269,8 @@ class DesignService:
             job = DesignJob(content_item_id=item.id, provider=self.provider.name,
                             idempotency_key=req.idempotency_key, attempts=0)
         job.status, job.error = "pending", None
+        if item.status == S.DRAFT.value:  # e.g. a video post turned back into an image: draft has no direct path
+            move(self.session, item, S.AI_GENERATED, "back in production for a new design")
         if item.status != S.DESIGN_PENDING.value:
             move(self.session, item, S.DESIGN_PENDING, "design queued")
         self.session.add(job)
