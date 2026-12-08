@@ -40,7 +40,8 @@ class Settings(BaseSettings):
     meta_app_secret: str = ""
     meta_redirect_uri: str = "http://localhost:8000/api/v1/meta/callback"
     meta_graph_version: str = "v23.0"
-    meta_scopes: str = "pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish"
+    meta_scopes: str = ("pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,"
+                        "read_insights,instagram_manage_insights")
     linkedin_client_id: str = ""
     linkedin_client_secret: str = ""
     linkedin_redirect_uri: str = "http://localhost:8000/api/v1/linkedin/callback"

@@ -189,3 +189,7 @@ a.btn{display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid 
 .jobs{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}.jobs th,.jobs td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:start;vertical-align:top}@media (max-width:760px){.jobs th:nth-child(4),.jobs td:nth-child(4){display:none}}
 .exp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.exp-win td{font-weight:700;background:#ecfdf5}.exp-up{color:var(--ok)}.exp-down{color:var(--warn)}
 .member-pick{display:flex;flex-direction:column;gap:4px;min-width:200px;max-height:240px;overflow:auto}.member-pick label{display:flex;gap:6px;align-items:center;font-weight:400}
+/* performance diagnosis (results + autopilot) */
+.health-card{border-inline-start:4px solid var(--accent)}.health-card.health-high{border-inline-start-color:var(--bad)}.health-card.health-ok{border-inline-start-color:var(--ok)}.health-card.health-info{border-inline-start-color:var(--muted)}
+.health-actions{margin:8px 0;padding-inline-start:20px}.health-actions li{margin:4px 0}.health-review{margin-top:12px;padding-top:10px;border-top:1px solid var(--line, #ddd)}.health-review ul{margin:4px 0;padding-inline-start:18px;font-size:14px}
+.ap-day.st-rest{border-top-color:var(--muted);opacity:.55}

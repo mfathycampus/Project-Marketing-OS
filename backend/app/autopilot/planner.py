@@ -89,15 +89,48 @@ def coverage(session: Session, project: Project, cfg: AutopilotSettings, today: 
     return rows
 
 
-def missing_slots(cov: list[dict], cfg: AutopilotSettings, today: date) -> list[date]:
+def rest_days(cov: list[dict], today: date, per_week: int | None) -> set[str]:
+    """With the performance brake on (`per_week` posts a week), the days that stay empty on purpose: posts are
+    spread evenly over each week from tomorrow, and a week that already has enough content gets nothing more."""
+    if not per_week:
+        return set()
+    per_week = max(1, min(per_week, 7))
+    allowed = {round(i * 7 / per_week) for i in range(per_week)}
+    weeks: dict[int, int] = defaultdict(int)
+    for row in cov:
+        k = (date.fromisoformat(row["date"]) - today).days - 1
+        if k >= 0:
+            weeks[k // 7] += min(row["total"], 1)
+    rest = set()
+    for row in cov:
+        k = (date.fromisoformat(row["date"]) - today).days - 1
+        if k < 0 or row["total"]:
+            continue
+        if k % 7 not in allowed or weeks[k // 7] >= per_week:
+            rest.add(row["date"])
+        else:
+            weeks[k // 7] += 1
+    return rest
+
+
+def apply_brake(cov: list[dict], today: date, per_week: int | None) -> list[dict]:
+    """Mark the brake's empty days as resting: no content is generated for them and no gap warning is sent."""
+    rest = rest_days(cov, today, per_week)
+    for row in cov:
+        if row["date"] in rest:
+            row["state"], row["at_risk"] = "rest", False
+    return cov
+
+
+def missing_slots(cov: list[dict], cfg: AutopilotSettings, today: date, per_day: int | None = None) -> list[date]:
     """Missing posts from tomorrow on (today is too late to design and approve), one date per missing post,
-    limited to one campaign's window starting at the first gap."""
+    limited to one campaign's window starting at the first gap. Resting days (the brake) are skipped."""
     gaps: list[date] = []
     for row in cov:
         day = date.fromisoformat(row["date"])
-        if day <= today:
+        if day <= today or row["state"] == "rest":
             continue
-        gaps += [day] * max(0, cfg.posts_per_day - row["total"])
+        gaps += [day] * max(0, (per_day or cfg.posts_per_day) - row["total"])
     if not gaps:
         return []
     window_end = gaps[0] + timedelta(days=max(cfg.batch_days, 1) - 1)
@@ -244,22 +277,61 @@ def build_brief(angle: tuple, cfg: AutopilotSettings, ins: Insight, slots: list[
     return "\n".join(lines)
 
 
+CORRECTIVE_STATES = ("low_engagement", "low_reach", "invisible")
+# formats that ask for a reaction or travel further; the corrective campaign leans on them
+CORRECTIVE_FORMATS = ["سؤال للجمهور يطلب رأيهم في التعليقات", "خرافة وحقيقة", "غلطة شائعة وتكلفتها",
+                      "قصة عميل بموقف حقيقي", "قائمة قصيرة من ثلاث نقاط", "مقارنة قبل وبعد"]
+
+
+def least_used_angle(session: Session, project_id: uuid.UUID) -> tuple:
+    """The angle tried least so far (never the last one): what a corrective campaign starts from, since the
+    "best" measured angle is only the best of weak results."""
+    autos = session.scalars(select(Campaign).where(Campaign.project_id == project_id, Campaign.source == "autopilot")
+                            .order_by(Campaign.created_at)).all()
+    used = defaultdict(int)
+    for c in autos:
+        used[(c.autopilot or {}).get("angle")] += 1
+    last = (autos[-1].autopilot or {}).get("angle") if autos else None
+    candidates = [a for a in ANGLES if a[0] != last] or list(ANGLES)
+    return min(candidates, key=lambda a: used[a[0]])
+
+
+def corrective_brief(health: dict, ins: Insight) -> str:
+    lines = ["هذه حملة تصحيحية: نتائج المنشورات الأخيرة ضعيفة (" + health.get("reason", "") + ")",
+             "لا تكرر نمط المنشورات السابقة. اجعل كل منشور بصيغة مختلفة جذريًا عن الآخر، من هذه الصيغ: "
+             + "، ".join(CORRECTIVE_FORMATS) + ".",
+             "السطر الأول وحده يجب أن يوقف التمرير: مشكلة القارئ أو سؤال مباشر في أقل من عشر كلمات، بلا مقدمات عن العلامة.",
+             "النص قصير (ثلاثة أسطر تقريبًا)، وفي آخره سبب سهل للتعليق أو الحفظ أو المشاركة، لا أمر بالشراء فقط."]
+    if ins.recent_headlines:
+        lines.append("هذه عناوين المنشورات الأخيرة الضعيفة: ابتعد عن أسلوبها تمامًا: " + " | ".join(ins.recent_headlines[:6]))
+    return "\n".join(lines)
+
+
 def plan_campaign(session: Session, project: Project, cfg: AutopilotSettings, slots: list[date],
-                  today: date) -> dict:
-    """The campaign request (for the campaign worker) plus the explanation stored on the campaign."""
+                  today: date, health: dict | None = None) -> dict:
+    """The campaign request (for the campaign worker) plus the explanation stored on the campaign.
+    With weak results (`health`), the campaign is corrective: a new angle, engagement first, and radically
+    different formats instead of more of the same."""
     ins = insight(session, project, today)
-    angle, angle_mode = choose_angle(session, project.id, ins)
+    corrective = bool(health and health.get("state") in CORRECTIVE_STATES)
+    if corrective:
+        angle, angle_mode = least_used_angle(session, project.id), "corrective"
+    else:
+        angle, angle_mode = choose_angle(session, project.id, ins)
     start = min(slots)
     days = (max(slots) - start).days + 1
     times, time_mode = choose_times(cfg, ins, len(slots))
     objective = angle[3]
-    if ins.measured >= MIN_SAMPLES and ins.engagement_rate is not None and ins.engagement_rate < 0.02:
+    if corrective or (ins.measured >= MIN_SAMPLES and ins.engagement_rate is not None and ins.engagement_rate < 0.02):
         objective = "engagement"  # reach without interaction: fix the hook before pushing sales
+    brief = build_brief(angle, cfg, ins, slots, start)
+    if corrective:
+        brief = corrective_brief(health, ins) + "\n" + brief
     request = {"objective": objective, "duration_days": days, "post_count": len(slots),
                "platforms": list(cfg.platforms) or ["instagram"], "tone": angle[1], "start_date": start.isoformat(),
-               "brief": build_brief(angle, cfg, ins, slots, start),
-               "video_count": choose_video_count(cfg, ins, len(slots), days)}
+               "brief": brief, "video_count": choose_video_count(cfg, ins, len(slots), days)}
     explanation = {"angle": angle[0], "angle_mode": angle_mode, "time_mode": time_mode, "objective": objective,
                    "slots": [{"date": d.isoformat(), "time": t} for d, t in zip(sorted(slots), times)],
-                   "insight": ins.as_dict()}
+                   "insight": ins.as_dict(), "corrective": corrective,
+                   "health": {k: (health or {}).get(k) for k in ("state", "label", "reason")} if health else None}
     return {"request": request, "autopilot": explanation}

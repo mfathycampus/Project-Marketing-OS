@@ -53,6 +53,15 @@ def build_campaign_context(session: Session, project: Project, brief: str) -> Co
     learned = lessons_text(project.id, session)
     if learned:
         stable_parts.append(learned)
+    from sqlalchemy import select
+
+    from app.insights.health import as_context as health_context
+    from app.models import AutopilotSettings
+
+    status = health_context(session.scalar(select(AutopilotSettings.health).where(
+        AutopilotSettings.project_id == project.id)))
+    if status:
+        stable_parts.append(status)
 
     products = _rank_products(project, brief)[:MAX_PRODUCTS]
     volatile = ""

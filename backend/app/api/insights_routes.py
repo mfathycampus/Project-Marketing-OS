@@ -97,3 +97,37 @@ def make_lessons(project_id: uuid.UUID, session: Session = Depends(get_session, 
         return metrics.project_lessons(session, llm, project_id)
     except lessons.LessonsError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/health")
+def project_health(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """Is anyone seeing and engaging with the posts? The diagnosis, what to do, the brake and the weekly review."""
+    from app.autopilot.planner import get_settings
+    from app.insights import health, review
+
+    _project(session, project_id)
+    cfg = get_settings(session, project_id)
+    h = health.diagnose(session, project_id)
+    session.commit()
+    return {"health": h, "brake": cfg.brake, "autopilot": cfg.enabled,
+            "cap": health.brake_cap(h, cfg.brake) if cfg.enabled else None,
+            "review": review.latest(session, project_id)}
+
+
+@router.post("/projects/{project_id}/review")
+def make_review(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function"),
+                llm: LLMProvider = Depends(get_llm)):
+    """Write this week's performance review now (otherwise the autopilot writes it once a week)."""
+    from app.ai.costs import BudgetExceeded, check_budget
+    from app.db import utcnow
+    from app.insights import health, review
+
+    _project(session, project_id)
+    h = health.diagnose(session, project_id)
+    try:
+        check_budget(session, project_id)
+        review.make(session, llm, project_id, h, utcnow().date())
+    except (review.ReviewError, BudgetExceeded) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return review.latest(session, project_id)
+

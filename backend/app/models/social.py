@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IdMixin, TimestampMixin
@@ -22,6 +22,8 @@ class SocialConnection(Base, IdMixin, TimestampMixin):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)  # the platform's message when it needed reconnecting
     comments_error: Mapped[str | None] = mapped_column(Text, nullable=True)  # why comments could not be read/answered
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # LinkedIn tokens last ~60 days
+    followers: Mapped[int | None] = mapped_column(Integer, nullable=True)  # page / account followers, fetched with results
+    followers_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MetaPending(Base, IdMixin):

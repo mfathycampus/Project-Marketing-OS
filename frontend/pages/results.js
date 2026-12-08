@@ -2,8 +2,46 @@
 import { useState } from "preact/hooks";
 import { html, PLATFORMS, api, fmtTime, iso, toastSetter, Busy, useFetch, LessonsBox, MetricsForm, MetricsLine } from "../lib.js";
 
+const HEALTH_TONE = { learning: "info", unmeasured: "medium", invisible: "high", low_reach: "high", low_engagement: "high", healthy: "ok" };
+
+/* Is anyone seeing and engaging with the posts at all? The absolute diagnosis, what to do about it, the
+   autopilot brake, and the weekly review (content, format and the project itself). */
+function HealthCard({ pid }) {
+  const [d, reload] = useFetch(`/projects/${pid}/health`);
+  const [busy, setBusy] = useState(false);
+  if (!d) return null;
+  const h = d.health, r = d.review;
+  const pct = (v) => v == null ? "—" : `${(v * 100).toFixed(1)}%`;
+  const fol = h.total_followers;
+  const make = async () => { setBusy(true); try { await api(`/projects/${pid}/review`, { method: "POST" }); toastSetter("تم إعداد المراجعة", true); reload(); } catch {} finally { setBusy(false); } };
+  const list = (title, xs) => xs?.length ? html`<div><h3>${title}</h3><ul>${xs.map((x) => html`<li>${x}</li>`)}</ul></div>` : null;
+  return html`<div class=${"card health-card health-" + (HEALTH_TONE[h.state] || "info")}>
+    <h2>تشخيص الأداء: ${h.label}</h2>
+    <div class="kpi-grid">
+      <div><strong>${h.posts}</strong><span>منشور في آخر ${h.window_days} يومًا</span></div>
+      <div><strong>${h.avg_reach ?? "—"}</strong><span>متوسط الوصول للمنشور</span></div>
+      <div><strong>${pct(h.engagement_rate)}</strong><span>معدل التفاعل</span></div>
+      <div><strong>${h.interactions_per_post ?? "—"}</strong><span>تفاعل لكل منشور</span></div>
+      <div><strong>${fol ?? "—"}</strong><span>المتابعون</span></div>
+    </div>
+    <p>${h.reason}</p>
+    ${h.actions?.length ? html`<ol class="health-actions">${h.actions.map((a) => html`<li>${a}</li>`)}</ol>` : null}
+    ${d.cap ? html`<p class="muted" style="max-height:none">⏸ الطيار الآلي مخفّض إلى ${d.cap} منشورات أسبوعيًا حتى يتحسن هذا التشخيص، والحملات القادمة تصحيحية. تقدر تلغي التخفيض من إعدادات الطيار الآلي.</p>` : null}
+    <div class="health-review">
+      <div class="ap-row"><h3>المراجعة الأسبوعية${r ? ` (${r.week})` : ""}</h3>
+        <button disabled=${busy || h.state === "learning"} onClick=${make}>${busy ? html`<${Busy} text="يحلّل..." />` : r ? "↻ حدّث المراجعة" : "أعدّ المراجعة الآن"}</button></div>
+      ${!r ? html`<p class="muted">${h.state === "learning" ? "تحتاج 5 منشورات منشورة على الأقل في آخر 3 أسابيع." : "تُعدّ تلقائيًا مرة كل أسبوع."}</p>` : html`
+        <p><strong>${r.summary}</strong></p>
+        ${r.root_cause && html`<p><b>السبب الأرجح:</b> ${r.root_cause}</p>`}
+        <div class="exp-grid">${list("المحتوى", r.content)}${list("طريقة العرض", r.format)}${list("المشروع نفسه", r.project)}</div>
+        ${r.next_week && html`<p><b>الأسبوع القادم:</b> ${r.next_week}</p>`}`}
+    </div>
+  </div>`;
+}
+
 function AlertsBox({ alerts }) {
-  if (!alerts?.length) return null;
+  alerts = (alerts || []).filter((a) => a.type !== "weekly_review");
+  if (!alerts.length) return null;
   return html`<div class="card smart-alerts"><h2>تنبيهات ذكية</h2>${alerts.map((a) => html`<div class=${"smart-alert severity-" + a.severity}><strong>${a.title}</strong><p>${a.reason}</p><span>${a.action}</span></div>`)}</div>`;
 }
 
@@ -74,6 +112,7 @@ export function Results({ pid }) {
         <div class="field"><label>إلى تاريخ</label><input type="date" value=${filters.end} onInput=${(e) => setFilter("end", e.target.value)} /></div>
         <button type="button" onClick=${() => setFilters({ campaign_id: "", platform: "", start: "", end: "" })}>مسح الفلاتر</button></div>
       <button disabled=${busy} onClick=${refresh}>${busy === "refresh" ? html`<${Busy} text="جارٍ الجلب..." />` : "↻ اجلب النتائج الآن"}</button></div>
+    <${HealthCard} pid=${pid} />
     <${AlertsBox} alerts=${data.alerts} />
     <${PerformanceSummary} s=${data.summary} onExecute=${executeRecommendation} />
     <${Experiments} pid=${pid} />

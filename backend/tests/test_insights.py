@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from app.ai.context import build_campaign_context
 from app.config import settings
@@ -66,6 +67,9 @@ class StubMeta:
             raise meta.MetaError("down")
         return {"likes": 40, "comments": 4, "reach": 800, "views": 1200, "saves": 6, "avg_watch_ms": 5100}
 
+    def followers(self, platform, account_id, token):
+        return 350
+
 
 def test_fetch_meta_saves_numbers_and_never_overwrites_manual_ones(client, approved, session):  # noqa: F811
     pid, body = approved
@@ -75,7 +79,8 @@ def test_fetch_meta_saves_numbers_and_never_overwrites_manual_ones(client, appro
     pub = _published(session, pid, body["items"][0]["id"])
     row = metrics.fetch_meta(session, pub, StubMeta())
     assert (row.reach, row.likes, row.avg_watch_s, row.source) == (800, 40, 5.1, "meta")
-    assert metrics.refresh(session, uuid.UUID(pid), StubMeta()) == {"updated": 1, "failed": 0}
+    assert metrics.refresh(session, uuid.UUID(pid), StubMeta()) == {"updated": 1, "failed": 0, "followers": 1}
+    assert session.scalar(select(SocialConnection.followers).where(SocialConnection.account_id == "IG1")) == 350
 
     metrics.save_manual(session, pub, {"reach": 999})
     metrics.fetch_meta(session, pub, StubMeta(fail=True))
