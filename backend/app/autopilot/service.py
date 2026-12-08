@@ -142,7 +142,8 @@ def _check_health(session: Session, project: Project, cfg: AutopilotSettings, to
         if h["state"] in health.BAD:
             cap = health.brake_cap(h, cfg.brake)
             _alert(session, project, f"health:{h['state']}:{today.isoformat()}", "high", "performance_health",
-                   f"الأداء: {h['label']}" + (f"، النشر مخفّض إلى {cap} أسبوعيًا" if cap else ""),
+                   f"الأداء: {h['label']}" + ("، توليد المحتوى متوقف" if cap == 0 else
+                                             f"، النشر مخفّض إلى {cap} أسبوعيًا" if cap else ""),
                    h["reason"], " ".join(h["actions"]))
         elif h["state"] == "healthy" and previous in health.BAD:
             _alert(session, project, f"health:healthy:{today.isoformat()}", "info", "performance_recovered",
@@ -344,7 +345,9 @@ def _status_line(report: dict, cov: list[dict], cfg: AutopilotSettings | None = 
     waiting = sum(r["pending"] for r in cov)
     parts = [f"{covered} من {len(cov)} يومًا معتمد", f"{waiting} بانتظار الاعتماد"]
     cap = brake_cap(cfg.health, cfg.brake) if cfg is not None else None
-    if cap:
+    if cap == 0:
+        parts.append(f"التوليد متوقف: {cfg.health.get('label', '')}")
+    elif cap:
         parts.append(f"النشر مخفّض إلى {cap} أسبوعيًا ({cfg.health.get('label', '')})")
     if report.get("queued_campaign"):
         parts.append("تم طلب حملة جديدة لسد الفجوة")

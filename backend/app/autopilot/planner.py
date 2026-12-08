@@ -92,9 +92,9 @@ def coverage(session: Session, project: Project, cfg: AutopilotSettings, today: 
 def rest_days(cov: list[dict], today: date, per_week: int | None) -> set[str]:
     """With the performance brake on (`per_week` posts a week), the days that stay empty on purpose: posts are
     spread evenly over each week from tomorrow, and a week that already has enough content gets nothing more."""
-    if not per_week:
+    if per_week is None:
         return set()
-    per_week = max(1, min(per_week, 7))
+    per_week = min(per_week, 7)  # 0: every empty day rests (nothing can be published)
     allowed = {round(i * 7 / per_week) for i in range(per_week)}
     weeks: dict[int, int] = defaultdict(int)
     for row in cov:

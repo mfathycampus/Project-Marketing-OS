@@ -4,6 +4,9 @@ The rest of the learning loop is relative: it picks the best angle, hook, templa
 every post is weak, the "best" one is weak too, and the autopilot used to keep filling every day regardless. This
 module looks at the plain numbers of the last weeks and answers one question with one of these states:
 
+- not_connected:   none of the autopilot's platforms that can publish by themselves is connected, so nothing is
+                   published automatically and content only piles up waiting (generation stops until connected);
+
 - learning:        too few published posts to judge yet;
 - unmeasured:      most posts have no reach / views (missing insights permissions): nothing can be learned;
 - invisible:       posts reach almost nobody (often a Meta app still in Development mode, whose posts only people
@@ -29,10 +32,11 @@ INVISIBLE_REACH = 15  # average people reached per post: below this, the posts a
 LOW_REACH = 150  # below this a better hook cannot show: too few people see it
 SMALL_AUDIENCE = 500  # followers: below this, organic reach stays small whatever the content
 LOW_ENGAGEMENT = 0.01  # interactions per person reached
-CADENCE = {"invisible": 1, "unmeasured_silent": 1, "low_reach": 3, "low_engagement": 3}  # posts a week
-BAD = ("unmeasured", "invisible", "low_reach", "low_engagement")
+AUTO_PLATFORMS = ("facebook", "instagram", "linkedin")  # the platforms the app can publish to by itself
+CADENCE = {"not_connected": 0, "invisible": 1, "unmeasured_silent": 1, "low_reach": 3, "low_engagement": 3}  # posts a week
+BAD = ("not_connected", "unmeasured", "invisible", "low_reach", "low_engagement")
 
-LABELS = {"learning": "يجمع نتائج", "unmeasured": "غير مقاس", "invisible": "المنشورات لا تظهر للناس",
+LABELS = {"not_connected": "الحسابات غير متصلة", "learning": "يجمع نتائج", "unmeasured": "غير مقاس", "invisible": "المنشورات لا تظهر للناس",
           "low_reach": "وصول ضعيف", "low_engagement": "تفاعل ضعيف", "healthy": "سليم"}
 
 
@@ -58,6 +62,17 @@ def _followers(session: Session, project_id: uuid.UUID) -> dict[str, int]:
     return {p: int(n) for p, n in rows}
 
 
+def _unconnected(session: Session, project_id: uuid.UUID) -> list[str]:
+    """The autopilot's auto-publishable platforms when none of them is connected ([] when one is)."""
+    from app.models import AutopilotSettings, SocialConnection
+
+    platforms = session.scalar(select(AutopilotSettings.platforms).where(AutopilotSettings.project_id == project_id))
+    wanted = [p for p in (platforms or ["instagram", "facebook"]) if p in AUTO_PLATFORMS]
+    connected = set(session.scalars(select(SocialConnection.platform).where(
+        SocialConnection.project_id == project_id, SocialConnection.status != "expired")).all())
+    return [] if not wanted or connected & set(wanted) else wanted
+
+
 def diagnose(session: Session, project_id: uuid.UUID, today: date | None = None) -> dict:
     from app.db import utcnow
 
@@ -77,7 +92,11 @@ def diagnose(session: Session, project_id: uuid.UUID, today: date | None = None)
              "interactions_per_post": round(interactions / len(rows), 2) if rows else None,
              "followers": followers, "total_followers": total_followers}
 
-    if len(rows) < MIN_POSTS:
+    unconnected = _unconnected(session, project_id)
+    facts["unconnected"] = unconnected
+    if unconnected:
+        state = key = "not_connected"
+    elif len(rows) < MIN_POSTS:
         state, key = "learning", "learning"
     elif len(reached) < len(rows) * MIN_MEASURED_SHARE:
         # no reach: judge by interactions alone; next to nothing on many posts is a strong enough signal
@@ -108,6 +127,12 @@ def _explain(key: str, f: dict, small: bool) -> dict:
     audience = ("الصفحة صغيرة؛ الوصول العضوي في فيسبوك وإنستغرام عادة نسبة صغيرة من المتابعين، ولن يرفعه تحسين "
                 "المحتوى وحده: ابنِ جمهورًا (دعوة معارفك وعملائك للمتابعة، التفاعل في المجموعات) أو موّل أفضل منشور "
                 "بمبلغ صغير.")
+    if key == "not_connected":
+        return {"reason": "لا يوجد حساب متصل من منصات الطيار الآلي (" + "، ".join(f["unconnected"]) + ")، فلا يُنشر شيء "
+                          "تلقائيًا: المحتوى يتراكم بانتظار الاعتماد أو النشر اليدوي، ولا تُجلب له نتائج.",
+                "actions": ["افتح «النشر» في المشروع واضغط «ربط فيسبوك وإنستغرام» واختر الصفحة ووافق على كل الصلاحيات.",
+                            "تأكد أن تطبيق Meta في وضع Live حتى يرى جمهورك المنشورات.",
+                            "توليد المحتوى الجديد متوقف حتى يتصل حساب واحد على الأقل."]}
     if key == "learning":
         return {"reason": f"نُشر {n} منشورات فقط في آخر {WINDOW_DAYS} يومًا؛ الحكم يحتاج {MIN_POSTS} على الأقل.",
                 "actions": []}

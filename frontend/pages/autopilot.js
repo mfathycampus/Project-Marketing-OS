@@ -55,8 +55,8 @@ export function Autopilot({ pid, ui }) {
         ${canApprove && html`<button onClick=${() => setShowSettings(!showSettings)}>⚙ الإعدادات</button>`}
       </div>
     </div>
-    ${s.health && s.brake === "auto" && s.health.max_per_week && html`<div class="card health-card health-high">
-      <strong>⏸ النشر مخفّض إلى ${s.health.max_per_week} أسبوعيًا: ${s.health.label}</strong>
+    ${s.health && s.brake === "auto" && s.health.max_per_week != null && html`<div class="card health-card health-high">
+      <strong>⏸ ${s.health.max_per_week === 0 ? "توليد المحتوى متوقف" : `النشر مخفّض إلى ${s.health.max_per_week} أسبوعيًا`}: ${s.health.label}</strong>
       <p>${s.health.reason}</p>
       <p class="muted" style="max-height:none">بدل إنتاج منشور يومي لا يراه أحد أو لا يتفاعل معه، الطيار الآلي ينشر عددًا أقل بصيغ مختلفة، ويرجع لمعدله لما تتحسن النتائج. التفاصيل وما تفعله في <a href=${`#/p/${pid}/results`}>صفحة النتائج</a>.</p>
     </div>`}
