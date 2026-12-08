@@ -183,7 +183,13 @@ def test_jpeg_variant_of_design_image(client, approved, session, monkeypatch, tm
 def test_scopes_are_configurable(monkeypatch):
     monkeypatch.setattr(settings, "meta_scopes", "pages_show_list, pages_manage_posts")
     url = meta.login_url(uuid.uuid4())
-    assert "scope=pages_show_list%2Cpages_manage_posts" in url and "instagram" not in url
+    assert "scope=pages_show_list%2Cpages_manage_posts%2Cread_insights" in url and "instagram" not in url
+
+
+def test_insight_scopes_are_always_asked_for(monkeypatch):
+    monkeypatch.setattr(settings, "meta_scopes", "pages_manage_posts,instagram_content_publish")
+    url = meta.login_url(uuid.uuid4())
+    assert "read_insights" in url and "instagram_manage_insights" in url
 
 
 def test_empty_pages_error_names_account_and_granted_permissions(client, monkeypatch):

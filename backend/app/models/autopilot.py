@@ -27,3 +27,7 @@ class AutopilotSettings(Base, IdMixin, TimestampMixin):
     last_status: Mapped[str] = mapped_column(String(300), default="")
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     notified_pending: Mapped[int] = mapped_column(Integer, default=0)  # pending count in the last approval notice
+    # Performance brake: "auto" slows down / pauses generation when the results show nobody sees or engages with
+    # the posts; "off" keeps the full cadence whatever the results (the diagnosis is still shown).
+    brake: Mapped[str] = mapped_column(String(10), default="auto")
+    health: Mapped[dict] = mapped_column(JSON, default=dict)  # the last diagnosis (app.insights.health.diagnose)

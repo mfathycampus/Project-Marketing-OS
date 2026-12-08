@@ -76,12 +76,13 @@ def tick(session: Session, project_id: uuid.UUID, llm=None, now: datetime | None
         report["lessons"] = _refresh_lessons(session, project, llm)
         report["designs_queued"], report["submitted"] = _advance(session, project)
         report["moved"] = _roll_forward(session, project, cfg, today)
-        cov = planner.coverage(session, project, cfg, today)
+        report["health"] = _check_health(session, project, cfg, today, llm)
+        cov = braked_coverage(session, project, cfg, today)
         report["queued_campaign"] = _fill_gap(session, project, cfg, cov, today, now)
-        cov = planner.coverage(session, project, cfg, today)
+        cov = braked_coverage(session, project, cfg, today)
         report["notified"] = _notify(session, project, cfg, cov, today)
         cfg.last_error = None
-        cfg.last_status = _status_line(report, cov)
+        cfg.last_status = _status_line(report, cov, cfg)
     except Exception as exc:  # noqa: BLE001 - one project's failure must not stop the others
         session.rollback()
         cfg = planner.get_settings(session, project_id)
@@ -118,6 +119,45 @@ def _refresh_lessons(session: Session, project: Project, llm) -> bool:
         log.warning("autopilot lessons skipped for %s: %s", project.id, exc)
         session.rollback()
         return False
+
+
+def braked_coverage(session: Session, project: Project, cfg: AutopilotSettings, today: date) -> list[dict]:
+    """The coverage with the performance brake applied: days left empty on purpose are marked as resting."""
+    from app.insights.health import brake_cap
+
+    return planner.apply_brake(planner.coverage(session, project, cfg, today), today, brake_cap(cfg.health, cfg.brake))
+
+
+def _check_health(session: Session, project: Project, cfg: AutopilotSettings, today: date, llm) -> str:
+    """Diagnose the recent results (absolute, not relative), tell the owner when the diagnosis changes, and write
+    the weekly review once a week."""
+    from app.ai.costs import BudgetExceeded, check_budget
+    from app.insights import health, review
+
+    h = health.diagnose(session, project.id, today)
+    previous = (cfg.health or {}).get("state")
+    cfg.health = h
+    session.commit()
+    if h["state"] != previous:
+        if h["state"] in health.BAD:
+            cap = health.brake_cap(h, cfg.brake)
+            _alert(session, project, f"health:{h['state']}:{today.isoformat()}", "high", "performance_health",
+                   f"الأداء: {h['label']}" + (f"، النشر مخفّض إلى {cap} أسبوعيًا" if cap else ""),
+                   h["reason"], " ".join(h["actions"]))
+        elif h["state"] == "healthy" and previous in health.BAD:
+            _alert(session, project, f"health:healthy:{today.isoformat()}", "info", "performance_recovered",
+                   "تحسّن الأداء: عاد النشر إلى معدله الطبيعي", h["reason"], "")
+    if h["state"] != "learning" and review.due(session, project.id, today):
+        try:
+            check_budget(session, project.id)
+            if llm is None:
+                from app.ai.provider import get_provider
+                llm = get_provider()
+            review.make(session, llm, project.id, h, today)
+        except (review.ReviewError, BudgetExceeded) as exc:
+            log.warning("weekly review skipped for %s: %s", project.id, exc)
+            session.rollback()
+    return h["state"]
 
 
 def _auto_items(session: Session, project: Project, statuses: tuple) -> list[ContentItem]:
@@ -198,8 +238,9 @@ def _roll_forward(session: Session, project: Project, cfg: AutopilotSettings, to
         ContentItem.status.in_((S.PENDING_APPROVAL.value, *planner.IN_PRODUCTION))).order_by(ContentItem.planned_date)))
     if not late:
         return 0
-    cov = planner.coverage(session, project, cfg, today + timedelta(days=1))
-    free = [date.fromisoformat(r["date"]) for r in cov for _ in range(max(0, cfg.posts_per_day - r["total"]))]
+    cov = braked_coverage(session, project, cfg, today + timedelta(days=1))
+    free = [date.fromisoformat(r["date"]) for r in cov if r["state"] != "rest"
+            for _ in range(max(0, cfg.posts_per_day - r["total"]))]
     moved = 0
     for item in late:
         if not free:
@@ -212,7 +253,10 @@ def _roll_forward(session: Session, project: Project, cfg: AutopilotSettings, to
 
 def _fill_gap(session: Session, project: Project, cfg: AutopilotSettings, cov: list[dict], today: date,
               now: datetime) -> str | None:
-    slots = planner.missing_slots(cov, cfg, today)
+    from app.insights.health import brake_cap
+
+    braked = brake_cap(cfg.health, cfg.brake) is not None
+    slots = planner.missing_slots(cov, cfg, today, per_day=1 if braked else None)
     if not slots:
         return None
     jobs = session.scalars(select(CampaignJob).where(CampaignJob.project_id == project.id,
@@ -232,7 +276,7 @@ def _fill_gap(session: Session, project: Project, cfg: AutopilotSettings, cov: l
     except BudgetExceeded:
         cfg.last_status = "وصلت تكلفة الذكاء الاصطناعي للسقف الشهري؛ التوليد متوقف حتى ترفع السقف أو يبدأ شهر جديد"
         return None
-    plan = planner.plan_campaign(session, project, cfg, slots, today)
+    plan = planner.plan_campaign(session, project, cfg, slots, today, health=cfg.health)
     key = f"{KEY_PREFIX}{project.id}:{slots[0].isoformat()}:{len(slots)}:{len(jobs)}"
     job = CampaignJob(project_id=project.id, idempotency_key=key,
                       request=plan["request"] | {"autopilot": plan["autopilot"]})
@@ -293,10 +337,15 @@ def _notify(session: Session, project: Project, cfg: AutopilotSettings, cov: lis
     return sent
 
 
-def _status_line(report: dict, cov: list[dict]) -> str:
+def _status_line(report: dict, cov: list[dict], cfg: AutopilotSettings | None = None) -> str:
+    from app.insights.health import brake_cap
+
     covered = sum(1 for r in cov if r["state"] in ("approved", "published"))
     waiting = sum(r["pending"] for r in cov)
     parts = [f"{covered} من {len(cov)} يومًا معتمد", f"{waiting} بانتظار الاعتماد"]
+    cap = brake_cap(cfg.health, cfg.brake) if cfg is not None else None
+    if cap:
+        parts.append(f"النشر مخفّض إلى {cap} أسبوعيًا ({cfg.health.get('label', '')})")
     if report.get("queued_campaign"):
         parts.append("تم طلب حملة جديدة لسد الفجوة")
     return "، ".join(parts)

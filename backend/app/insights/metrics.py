@@ -113,7 +113,30 @@ def refresh(session: Session, project_id: uuid.UUID | None = None, client=None) 
         if row is not None:
             done += 1
             failed += 1 if row.note.startswith("تعذّر") else 0
-    return {"updated": done, "failed": failed}
+    return {"updated": done, "failed": failed, "followers": refresh_followers(session, project_id, client)}
+
+
+def refresh_followers(session: Session, project_id: uuid.UUID | None = None, client=None) -> int:
+    """Followers of each connected Facebook Page / Instagram account (to judge reach against the audience)."""
+    from app.designs.canva.crypto import decrypt
+    from app.social.meta import MetaClient
+
+    q = select(SocialConnection).where(SocialConnection.platform.in_(("facebook", "instagram")),
+                                       SocialConnection.status != "expired")
+    if project_id:
+        q = q.where(SocialConnection.project_id == project_id)
+    done = 0
+    for conn in session.scalars(q).all():
+        try:
+            n = (client or MetaClient()).followers(conn.platform, conn.account_id, decrypt(conn.token_enc))
+        except Exception as exc:  # noqa: BLE001 - one account must not stop the others (or the results)
+            log.warning("followers of %s failed: %s", conn.id, exc)
+            continue
+        if n is not None:
+            conn.followers, conn.followers_at = n, utcnow()
+            done += 1
+    session.commit()
+    return done
 
 
 def project_results(session: Session, project_id: uuid.UUID, campaign_id: uuid.UUID | None = None,

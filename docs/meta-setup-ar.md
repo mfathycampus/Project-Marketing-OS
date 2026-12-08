@@ -1,4 +1,4 @@
-# ربط فيسبوك وإنستغرام (وضع التطوير، بدون مراجعة Meta)
+# ربط فيسبوك وإنستغرام (بدون مراجعة Meta)
 
 يعمل مع الصفحات والحسابات التي **تديرها أنت** (أو من أضفتهم بدور في التطبيق). لا يحتاج App Review.
 > ملاحظة: كُتبت الخطوات من معرفتي بواجهة Meta، وقد تختلف الأسماء قليلًا. إن اختلف شيء فأرسل لقطة شاشة.
@@ -10,7 +10,9 @@
 ## 2) إنشاء التطبيق
 1. افتح https://developers.facebook.com ← **My Apps** ← **Create App**.
 2. اختر نوع **Business** (أو "Other" ثم Business). سمِّه مثلًا `Marketing OS`.
-3. أبقِ التطبيق في وضع **Development** (لا تحوّله إلى Live).
+3. ابدأ في وضع **Development** للتجربة، ثم **حوّله إلى Live** قبل النشر الفعلي (القسم 2.5 أدناه).
+   **مهم:** في وضع Development لا يرى المنشورات التي ينشرها التطبيق إلا من له دور في التطبيق (أنت ومن أضفته)،
+   أي أن جمهورك لا يرى شيئًا. هذا سبب شائع لـ"صفر تفاعل".
 4. من **App settings ← Basic** انسخ **App ID** و**App Secret** إلى `.env`:
    ```
    META_APP_ID=...
@@ -19,8 +21,20 @@
 5. أضف المنتج **Facebook Login** (أو **Facebook Login for Business**) ثم في إعداداته أضف في **Valid OAuth Redirect URIs**:
    `http://localhost:8000/api/v1/meta/callback`
    - إن استخدم تطبيقك **Facebook Login for Business** فأنشئ **Configuration** يتضمن الصلاحيات أدناه، وضع معرّفه في `META_CONFIG_ID`.
-6. الصلاحيات المطلوبة: `pages_show_list` و`pages_read_engagement` و`pages_manage_posts` و`instagram_basic` و`instagram_content_publish`.
+6. الصلاحيات المطلوبة: `pages_show_list` و`pages_read_engagement` و`pages_manage_posts` و`instagram_basic` و`instagram_content_publish`،
+   ولقراءة الوصول والمشاهدات (بدونها لا يتعلم النظام شيئًا من النتائج): `read_insights` و`instagram_manage_insights`.
+   إن كنت تستخدم `META_CONFIG_ID` فأضف هاتين الصلاحيتين إلى الـ Configuration في Meta.
    (للتعليقات والرسائل الخاصة صلاحيات إضافية: شوف `docs/comments-ar.md`.)
+
+## 2.5) التحويل إلى Live (ضروري ليرى جمهورك المنشورات)
+1. في **App settings ← Basic** ضع:
+   - **Privacy Policy URL**: `https://<عنوان سيرفرك>/ui/privacy.html` (صفحة جاهزة في المشروع).
+   - **User data deletion**: نفس الرابط (فيه طريقة الحذف).
+   - **Category** وأيقونة التطبيق إن طُلبت.
+2. من أعلى لوحة التطبيق غيّر **App Mode** من Development إلى **Live**.
+3. لا تحتاج App Review: الصلاحيات بمستوى Standard Access تعمل لك لأنك مدير التطبيق، وتنشر على صفحتك أنت.
+4. اختبر: افتح منشورًا جديدًا من حساب ليس له دور في التطبيق، أو وأنت غير مسجّل الدخول. يجب أن يظهر بالصورة.
+5. أعد الربط من **النشر ← ربط فيسبوك وإنستغرام** ووافق على صلاحيات النتائج الجديدة.
 
 ## 3) إنستغرام يحتاج رابطًا عامًا للصورة
 إنستغرام يجلب الصورة من رابط عام (JPEG)، والخادم على جهازك غير ظاهر لهم. أثناء التجربة أنشئ نفقًا مؤقتًا:

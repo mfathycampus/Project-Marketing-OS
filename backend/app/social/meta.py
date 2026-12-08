@@ -23,7 +23,11 @@ from app.social.images import instagram_jpeg
 from app.social.provider import PermanentPublishError, PublishPayload, PublishResult
 
 SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts",
-          "instagram_basic", "instagram_content_publish"]
+          "instagram_basic", "instagram_content_publish",
+          "read_insights", "instagram_manage_insights"]
+# Reach / views of each post: without them no post gets a score and nothing can be learned from the results.
+# Always asked for, even when META_SCOPES was trimmed in .env before they were added.
+INSIGHT_SCOPES = ["read_insights", "instagram_manage_insights"]
 # Comments: read them and answer publicly (and send one private message to a commenter who wrote a keyword)
 COMMENT_SCOPES = ["pages_read_user_content", "pages_manage_engagement", "pages_messaging",
                   "instagram_manage_comments", "instagram_manage_messages"]
@@ -73,6 +77,8 @@ def login_url(project_id: uuid.UUID, comments: bool = False) -> str:
         q["config_id"] = settings.meta_config_id  # the configuration in Meta lists the permissions
     else:
         scopes = [x.strip() for x in settings.meta_scopes.split(",") if x.strip()] or list(SCOPES)
+        instagram = any(x.startswith("instagram_") for x in scopes)
+        scopes += [x for x in INSIGHT_SCOPES if x not in scopes and (instagram or not x.startswith("instagram_"))]
         if comments:
             scopes += [x for x in COMMENT_SCOPES if x not in scopes]
         q["scope"] = ",".join(scopes)
@@ -282,6 +288,13 @@ class MetaClient:
         if d.get("media_product_type") == "REELS":
             mapping["ig_reels_avg_watch_time"] = "avg_watch_ms"
         return out | self._insights(f"/{media_id}/insights", token, mapping)
+
+    def followers(self, platform: str, account_id: str, token: str) -> int | None:
+        """Followers of the Page / Instagram account: tells a reach problem (small audience) from a content one."""
+        fields = "followers_count" if platform == "instagram" else "followers_count,fan_count"
+        d = self._call("GET", _graph(f"/{account_id}"), params={"fields": fields, "access_token": token})
+        value = d.get("followers_count", d.get("fan_count"))
+        return int(value) if isinstance(value, (int, float)) else None
 
     def fb_post_stats(self, post_id: str, token: str) -> dict:
         d = self._call("GET", _graph(f"/{post_id}"), params={

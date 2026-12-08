@@ -2,6 +2,8 @@ import uuid
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,6 +28,7 @@ class AutopilotIn(BaseModel):
     post_times: list[str] = Field(default_factory=list, max_length=5)
     review_lead_days: int = Field(default=2, ge=0, le=7)
     guidance: str = Field(default="", max_length=2000)
+    brake: Literal["auto", "off"] = "auto"  # slow down when nobody sees / engages with the posts
 
     @field_validator("post_times")
     @classmethod
@@ -52,13 +55,13 @@ def _project(session: Session, pid: uuid.UUID) -> Project:
 def _settings_out(cfg) -> dict:
     return {k: getattr(cfg, k) for k in AutopilotIn.model_fields} | {
         "last_run_at": cfg.last_run_at.isoformat() if cfg.last_run_at else None,
-        "last_status": cfg.last_status, "last_error": cfg.last_error}
+        "last_status": cfg.last_status, "last_error": cfg.last_error, "health": cfg.health or None}
 
 
 def _state(session: Session, project: Project) -> dict:
     cfg = planner.get_settings(session, project.id)
     today = planner.project_today(project, utcnow())
-    cov = planner.coverage(session, project, cfg, today)
+    cov = service.braked_coverage(session, project, cfg, today)
     job = session.scalar(select(CampaignJob).where(CampaignJob.project_id == project.id,
                                                    CampaignJob.idempotency_key.like(f"{service.KEY_PREFIX}%"))
                          .order_by(CampaignJob.created_at.desc()).limit(1))
@@ -70,6 +73,7 @@ def _state(session: Session, project: Project) -> dict:
                         "pending_approval": sum(r["pending"] for r in cov),
                         "in_production": sum(r["in_production"] for r in cov),
                         "missing_days": sum(1 for r in cov if r["state"] == "missing"),
+                        "rest_days": sum(1 for r in cov if r["state"] == "rest"),
                         "at_risk": [r["date"] for r in cov if r["at_risk"]]},
             "job": None if job is None else {"id": str(job.id), "status": job.status, "error": job.error,
                                              "created_at": job.created_at.isoformat() if job.created_at else None},
@@ -111,9 +115,13 @@ def preview_plan(project_id: uuid.UUID, session: Session = Depends(get_session, 
     project = _project(session, project_id)
     cfg = planner.get_settings(session, project_id)
     today = planner.project_today(project, utcnow())
-    slots = planner.missing_slots(planner.coverage(session, project, cfg, today), cfg, today)
+    from app.insights.health import brake_cap
+
+    braked = brake_cap(cfg.health, cfg.brake) is not None
+    slots = planner.missing_slots(service.braked_coverage(session, project, cfg, today), cfg, today,
+                                  per_day=1 if braked else None)
     if not slots:
         return {"slots": [], "plan": None}
-    plan = planner.plan_campaign(session, project, cfg, slots, today)
+    plan = planner.plan_campaign(session, project, cfg, slots, today, health=cfg.health)
     session.rollback()
     return {"slots": [d.isoformat() for d in slots], "plan": plan}

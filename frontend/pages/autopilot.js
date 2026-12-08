@@ -11,9 +11,9 @@ const dayName = (s) => new Date(s + "T00:00:00Z").toLocaleDateString(LOC, { week
 const dayNum = (s) => new Date(s + "T00:00:00Z").toLocaleDateString(LOC, { day: "numeric", month: "short", timeZone: "UTC" });
 const STATE = {
   published: ["تم النشر", "ok"], approved: ["معتمد ومجدول", "ok"], awaiting_approval: ["بانتظار اعتمادك", "warn"],
-  in_production: ["قيد التصميم", "busy"], missing: ["يُولَّد", "bad"],
+  in_production: ["قيد التصميم", "busy"], missing: ["يُولَّد", "bad"], rest: ["راحة (الأداء ضعيف)", "rest"],
 };
-const MODE = { exploit: "الأفضل أداءً حتى الآن", explore: "تجربة زاوية جديدة", learned: "أفضل وقت مُقاس", exploring: "يجرّب أوقاتًا مختلفة", fixed: "وقت ثابت حددته" };
+const MODE = { corrective: "حملة تصحيحية: زاوية جديدة وصيغ مختلفة", exploit: "الأفضل أداءً حتى الآن", explore: "تجربة زاوية جديدة", learned: "أفضل وقت مُقاس", exploring: "يجرّب أوقاتًا مختلفة", fixed: "وقت ثابت حددته" };
 const OBJ = { increase_orders: "زيادة الطلبات", brand_awareness: "الوعي بالعلامة", engagement: "رفع التفاعل", new_product: "إطلاق منتج" };
 const TPL = { offer_square: "عرض", quote_square: "معرفة", announcement_story: "ستوري", problem_solution_square: "مشكلة وحل", steps_square: "خطوات" };
 
@@ -55,6 +55,11 @@ export function Autopilot({ pid, ui }) {
         ${canApprove && html`<button onClick=${() => setShowSettings(!showSettings)}>⚙ الإعدادات</button>`}
       </div>
     </div>
+    ${s.health && s.brake === "auto" && s.health.max_per_week && html`<div class="card health-card health-high">
+      <strong>⏸ النشر مخفّض إلى ${s.health.max_per_week} أسبوعيًا: ${s.health.label}</strong>
+      <p>${s.health.reason}</p>
+      <p class="muted" style="max-height:none">بدل إنتاج منشور يومي لا يراه أحد أو لا يتفاعل معه، الطيار الآلي ينشر عددًا أقل بصيغ مختلفة، ويرجع لمعدله لما تتحسن النتائج. التفاصيل وما تفعله في <a href=${`#/p/${pid}/results`}>صفحة النتائج</a>.</p>
+    </div>`}
     ${showSettings && html`<${Settings} s=${s} busy=${busy === "save"} onSave=${save} PLATFORMS=${PLATFORMS} />`}
     <div class="kpi-grid ap-kpi">
       <div><strong>${sum.covered}/${sum.days}</strong><span>أيام معتمدة</span></div>
@@ -112,6 +117,7 @@ function Why({ c, pid }) {
     <p><a href=${`#/p/${pid}/c/${c.id}`}><b>${c.name}</b></a> · يبدأ ${c.start_date || ""}</p>
     <ul class="list">
       <li><span>الزاوية</span><span>${w.angle || "—"} (${MODE[w.angle_mode] || ""})</span></li>
+      ${w.corrective && html`<li><span>لماذا تصحيحية</span><span>${w.health?.reason || ""}</span></li>`}
       <li><span>الهدف</span><span>${OBJ[w.objective] || w.objective || "—"}</span></li>
       <li><span>وقت النشر</span><span>${MODE[w.time_mode] || "—"}</span></li>
       <li><span>منشورات مُقاسة اعتمد عليها</span><span>${ins.measured ?? 0}${ins.engagement_rate != null ? ` · تفاعل ${(ins.engagement_rate * 100).toFixed(1)}%` : ""}</span></li>
@@ -143,6 +149,11 @@ function Settings({ s, busy, onSave, PLATFORMS }) {
       <div class="actions">${["instagram", "facebook", "linkedin", "tiktok", "x"].map((p) => html`<label class="check"><input type="checkbox" checked=${f.platforms.includes(p)} onChange=${() => togglePlatform(p)} />${PLATFORMS[p]}</label>`)}</div></div>
     <div class="field" style="margin-top:12px"><label>أوقات النشر (مثل 19:00، 21:30). اتركه فارغًا ليتعلم الطيار الآلي أفضل وقت من النتائج</label>
       <input value=${f.post_times} onInput=${(e) => set("post_times", e.target.value)} placeholder="فارغ = يتعلم تلقائيًا" /></div>
+    <div class="field" style="margin-top:12px"><label>عند ضعف النتائج</label>
+      <select value=${f.brake || "auto"} onChange=${(e) => set("brake", e.target.value)}>
+        <option value="auto">خفّض النشر تلقائيًا واجعل الحملات تصحيحية (مستحسن)</option>
+        <option value="off">استمر بنفس المعدل مهما كانت النتائج</option>
+      </select></div>
     <div class="field" style="margin-top:12px"><label>تعليمات ثابتة لكل حملة (اختياري)</label>
       <textarea value=${f.guidance} onInput=${(e) => set("guidance", e.target.value)} placeholder="مثال: ركّز على باقة الشركات هذا الشهر، ولا تذكر الأسعار"></textarea></div>
     <div class="actions" style="margin-top:12px"><button class="primary" disabled=${busy || !f.platforms.length}>حفظ</button></div>
