@@ -23,6 +23,15 @@ def key(monkeypatch):
     monkeypatch.setattr(settings, "encryption_key", "k" * 40)
 
 
+REAL_UNCONNECTED = health._unconnected
+
+
+@pytest.fixture(autouse=True)
+def connected(monkeypatch):
+    """Accounts count as connected unless a test puts the real check back."""
+    monkeypatch.setattr(health, "_unconnected", lambda session, project_id: [])
+
+
 def publish(session, pid, item_ids, metrics: list[dict | None], days_ago=1):
     """One published post per metrics entry (None = published without numbers)."""
     now = datetime.now(timezone.utc)
@@ -101,6 +110,37 @@ def test_old_posts_do_not_count(approved, session):  # noqa: F811
     assert health.diagnose(session, uuid.UUID(pid))["posts"] == 0
 
 
+def test_no_connected_account_stops_generation_whatever_the_results(client, ap, session, monkeypatch):  # noqa: F811
+    pid, _ = ap
+    monkeypatch.setattr(health, "_unconnected", REAL_UNCONNECTED)
+    h = health.diagnose(session, uuid.UUID(pid))
+    assert h["state"] == "not_connected" and h["max_per_week"] == 0
+    assert set(h["unconnected"]) == {"instagram", "facebook"} and any("ربط" in a for a in h["actions"])
+
+    state = client.post(f"/api/v1/projects/{pid}/autopilot/run").json()
+    assert state["report"]["health"] == "not_connected" and state["report"]["queued_campaign"] is None
+    assert session.query(CampaignJob).count() == 0  # nothing generated that could never be published
+    assert all(r["state"] == "rest" for r in state["coverage"][1:])
+    assert "التوليد متوقف" in state["settings"]["last_status"]
+    alert = session.query(PerformanceAlert).filter(PerformanceAlert.type == "performance_health").one()
+    assert "متوقف" in alert.title
+
+    session.add(SocialConnection(project_id=uuid.UUID(pid), platform="facebook", account_id="P", token_enc="x"))
+    session.commit()
+    assert health.diagnose(session, uuid.UUID(pid))["state"] == "learning"
+    session.query(SocialConnection).update({"status": "expired"})
+    session.commit()
+    assert health.diagnose(session, uuid.UUID(pid))["state"] == "not_connected"  # an expired account publishes nothing
+
+
+def test_only_manual_platforms_are_not_flagged(client, ap, session, monkeypatch):  # noqa: F811
+    pid, _ = ap
+    monkeypatch.setattr(health, "_unconnected", REAL_UNCONNECTED)
+    session.query(AutopilotSettings).update({"platforms": ["tiktok"]})
+    session.commit()
+    assert health.diagnose(session, uuid.UUID(pid))["state"] == "learning"
+
+
 # ---------------------------------------------------------------- the brake on the calendar
 
 def test_rest_days_spread_the_capped_posts_over_each_week():
@@ -112,6 +152,7 @@ def test_rest_days_spread_the_capped_posts_over_each_week():
     assert len(open_days) == 6  # 3 in each of the two full weeks after today
     assert all(not r["at_risk"] for r in cov if r["state"] == "rest")
     assert planner.rest_days(cov, today, None) == set()
+    assert len(planner.rest_days(cov, today, 0)) == 14  # nothing can be published: every coming day rests
 
 
 def test_a_week_with_content_already_gets_no_more_while_braked():

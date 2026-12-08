@@ -2,7 +2,7 @@
 import { useState } from "preact/hooks";
 import { html, PLATFORMS, api, fmtTime, iso, toastSetter, Busy, useFetch, LessonsBox, MetricsForm, MetricsLine } from "../lib.js";
 
-const HEALTH_TONE = { learning: "info", unmeasured: "medium", invisible: "high", low_reach: "high", low_engagement: "high", healthy: "ok" };
+const HEALTH_TONE = { not_connected: "high", learning: "info", unmeasured: "medium", invisible: "high", low_reach: "high", low_engagement: "high", healthy: "ok" };
 
 /* Is anyone seeing and engaging with the posts at all? The absolute diagnosis, what to do about it, the
    autopilot brake, and the weekly review (content, format and the project itself). */
@@ -26,6 +26,7 @@ function HealthCard({ pid }) {
     </div>
     <p>${h.reason}</p>
     ${h.actions?.length ? html`<ol class="health-actions">${h.actions.map((a) => html`<li>${a}</li>`)}</ol>` : null}
+    ${d.cap === 0 ? html`<p class="muted" style="max-height:none">⏸ الطيار الآلي أوقف توليد محتوى جديد حتى يتصل حساب، لأنه لن يُنشر.</p>` : null}
     ${d.cap ? html`<p class="muted" style="max-height:none">⏸ الطيار الآلي مخفّض إلى ${d.cap} منشورات أسبوعيًا حتى يتحسن هذا التشخيص، والحملات القادمة تصحيحية. تقدر تلغي التخفيض من إعدادات الطيار الآلي.</p>` : null}
     <div class="health-review">
       <div class="ap-row"><h3>المراجعة الأسبوعية${r ? ` (${r.week})` : ""}</h3>

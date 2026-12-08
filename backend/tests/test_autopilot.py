@@ -40,7 +40,10 @@ def items_payload(n, templates=("offer_square",)):
 
 @pytest.fixture
 def ap(client, engine, fake_llm, monkeypatch):
-    """A project with the autopilot on: 1 post a day, 7 days ahead, Instagram + Facebook, no videos."""
+    """A project with the autopilot on: 1 post a day, 7 days ahead, Instagram + Facebook, no videos.
+    Its accounts count as connected (the not-connected brake is tested in test_health)."""
+    from app.insights import health
+    monkeypatch.setattr(health, "_unconnected", lambda session, project_id: [])
     pid = make_project(client)
     r = client.put(f"/api/v1/projects/{pid}/autopilot", json={
         "enabled": True, "posts_per_day": 1, "platforms": ["instagram", "facebook"], "horizon_days": 7,
