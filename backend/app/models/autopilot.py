@@ -30,4 +30,6 @@ class AutopilotSettings(Base, IdMixin, TimestampMixin):
     # Performance brake: "auto" slows down / pauses generation when the results show nobody sees or engages with
     # the posts; "off" keeps the full cadence whatever the results (the diagnosis is still shown).
     brake: Mapped[str] = mapped_column(String(10), default="auto")
-    health: Mapped[dict] = mapped_column(JSON, default=dict)  # the last diagnosis (app.insights.health.diagnose)
+    health: Mapped[dict] = mapped_column(JSON, default=dict)
+    # "auto": reels only once short videos clearly reach more people than images; "reels": always; "mixed": never
+    format_mode: Mapped[str] = mapped_column(String(10), default="auto")  # the last diagnosis (app.insights.health.diagnose)

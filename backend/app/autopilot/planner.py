@@ -85,7 +85,8 @@ def coverage(session: Session, project: Project, cfg: AutopilotSettings, today: 
                                 "template_key": (i.design or {}).get("template_key"),
                                 "time": i.planned_time, "publications": pubs.get(i.id, []),
                                 "rendered_at": (i.design or {}).get("rendered_at"),
-                                "qa": (i.design or {}).get("qa")} for i in its]})
+                                "qa": (i.design or {}).get("qa"),
+                                "hashtags": (i.design or {}).get("hashtags") or []} for i in its]})
     return rows
 
 
@@ -146,6 +147,7 @@ class Insight:
     angle_scores: dict = field(default_factory=dict)  # angle -> (avg score, n)
     template_scores: dict = field(default_factory=dict)
     media_scores: dict = field(default_factory=dict)  # image / video
+    media_reach: dict = field(default_factory=dict)  # image / video -> (avg people reached, n); zeros count
     time_scores: dict = field(default_factory=dict)  # "HH:MM" -> (avg, n)
     top_headlines: list = field(default_factory=list)
     weak_headlines: list = field(default_factory=list)
@@ -154,7 +156,7 @@ class Insight:
     def as_dict(self) -> dict:
         return {"measured": self.measured, "engagement_rate": self.engagement_rate,
                 "angle_scores": self.angle_scores, "template_scores": self.template_scores,
-                "media_scores": self.media_scores, "time_scores": self.time_scores,
+                "media_scores": self.media_scores, "media_reach": self.media_reach, "time_scores": self.time_scores,
                 "top_headlines": self.top_headlines, "weak_headlines": self.weak_headlines}
 
 
@@ -169,8 +171,12 @@ def insight(session: Session, project: Project, today: date) -> Insight:
     angles, templates, media, times = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     scored = []
     campaigns: dict[str, Campaign] = {}
+    reach: dict[str, list[float]] = defaultdict(list)
     for r in rows:
         m = r["metrics"] or {}
+        seen = m.get("reach") if m.get("reach") is not None else m.get("views")
+        if seen is not None:  # a post nobody saw counts too: that is what tells images from reels
+            reach[r["media_type"]].append(seen)
         sc = engagement_score(m)
         if sc is None:
             continue
@@ -196,6 +202,7 @@ def insight(session: Session, project: Project, today: date) -> Insight:
         .order_by(ContentItem.planned_date.desc()).limit(12)).all()
     return Insight(measured=len(scored), engagement_rate=summary.get("engagement_rate"),
                    angle_scores=_avg(angles), template_scores=_avg(templates), media_scores=_avg(media),
+                   media_reach=_avg(reach),
                    time_scores=_avg(times), top_headlines=[h for _, h in scored[:3]],
                    weak_headlines=[h for _, h in scored[-2:]] if len(scored) >= 6 else [],
                    recent_headlines=list(dict.fromkeys(recent)))
@@ -237,7 +244,29 @@ def choose_times(cfg: AutopilotSettings, ins: Insight, n: int) -> tuple[list[str
     return [DEFAULT_TIMES[i % len(DEFAULT_TIMES)] for i in range(n)], "exploring"
 
 
+REELS_REACH_RATIO = 2.0  # reels first once short videos reach at least twice as many people as images
+REELS_MIN_REACH = 10  # ... and at least this many people on average (not 2 against 0)
+
+
+def reels_first(cfg: AutopilotSettings, ins: Insight) -> str | None:
+    """Why every post should be a short video (reel) now: "fixed" (the owner chose it), "learned" (reels clearly
+    reach more people than images), or None. Organic reach on Instagram / Facebook goes mostly to reels; a
+    young account's images are shown to its few followers only."""
+    mode = getattr(cfg, "format_mode", None) or "auto"
+    if mode == "reels":
+        return "fixed"
+    if mode == "mixed":
+        return None
+    video, image = ins.media_reach.get("video"), ins.media_reach.get("image")
+    if video and image and video[1] >= MIN_SAMPLES and image[1] >= MIN_SAMPLES \
+            and video[0] >= max(REELS_REACH_RATIO * image[0], REELS_MIN_REACH):
+        return "learned"
+    return None
+
+
 def choose_video_count(cfg: AutopilotSettings, ins: Insight, posts: int, days: int) -> int:
+    if reels_first(cfg, ins):
+        return posts
     base = round(cfg.videos_per_week * days / 7)
     if cfg.videos_per_week > 0:
         base = max(base, 1)
@@ -330,8 +359,9 @@ def plan_campaign(session: Session, project: Project, cfg: AutopilotSettings, sl
     request = {"objective": objective, "duration_days": days, "post_count": len(slots),
                "platforms": list(cfg.platforms) or ["instagram"], "tone": angle[1], "start_date": start.isoformat(),
                "brief": brief, "video_count": choose_video_count(cfg, ins, len(slots), days)}
+    reels = reels_first(cfg, ins)
     explanation = {"angle": angle[0], "angle_mode": angle_mode, "time_mode": time_mode, "objective": objective,
                    "slots": [{"date": d.isoformat(), "time": t} for d, t in zip(sorted(slots), times)],
-                   "insight": ins.as_dict(), "corrective": corrective,
+                   "insight": ins.as_dict(), "corrective": corrective, "reels_first": reels,
                    "health": {k: (health or {}).get(k) for k in ("state", "label", "reason")} if health else None}
     return {"request": request, "autopilot": explanation}
