@@ -29,6 +29,7 @@ class AutopilotIn(BaseModel):
     review_lead_days: int = Field(default=2, ge=0, le=7)
     guidance: str = Field(default="", max_length=2000)
     brake: Literal["auto", "off"] = "auto"  # slow down when nobody sees / engages with the posts
+    format_mode: Literal["auto", "reels", "mixed"] = "auto"  # reels first: by results, always, or never
 
     @field_validator("post_times")
     @classmethod

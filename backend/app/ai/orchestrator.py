@@ -32,6 +32,19 @@ _TASHKEEL = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
 _LETTERS = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي"})
 
 
+def clean_hashtags(tags) -> list[str]:
+    """'#tag' with no spaces or punctuation inside, unique, at most five (more reads as spam)."""
+    out: list[str] = []
+    for t in tags or []:
+        if not isinstance(t, str):
+            continue
+        word = re.sub(r"[^\w]", "", str(t).strip().replace(" ", "_").lstrip("#"), flags=re.UNICODE).strip("_")
+        tag = f"#{word}" if word else ""
+        if tag and len(tag) <= 40 and tag.lower() not in (x.lower() for x in out):
+            out.append(tag)
+    return out[:5]
+
+
 def normalize_ar(text: str) -> str:
     """Fold the spellings of one Arabic word together (diacritics, tatweel, alef/ya/ta-marbuta forms, case)."""
     return " ".join(_TASHKEEL.sub("", text or "").translate(_LETTERS).lower().split())
@@ -154,7 +167,8 @@ class AIOrchestrator:
                     cta=item.cta,
                     design={**item.design.model_dump(),
                             "video_media": [m if m in known_media else "" for m in item.design.video_media],
-                            "story_format": formats[n % len(formats)], **tests[n % len(tests)]},
+                            "story_format": formats[n % len(formats)], **tests[n % len(tests)],
+                            "hashtags": clean_hashtags(item.hashtags)},
                     media_type=item.media_type,
                 )
             )

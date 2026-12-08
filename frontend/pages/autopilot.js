@@ -84,6 +84,7 @@ export function Autopilot({ pid, ui }) {
           : html`<img src=${`/api/v1/content-items/${it.id}/design/image?platform=${it.platform}&v=${it.rendered_at || ""}`} alt="" loading="lazy" />`}
         <h3>${it.headline}</h3>
         <p>${it.caption}</p>
+        ${it.hashtags?.length ? html`<p class="muted" style="max-height:none;direction:rtl">${it.hashtags.join(" ")}</p>` : null}
         <p class="muted" style="max-height:none">${arDate(it.date)} · ${it.time || ""} · ${TPL[it.template_key] || ""}</p>
         <div class="actions" style="margin-bottom:8px">${it.platforms.map((p) => html`<span class="badge">${PLATFORMS[p] || p}</span>`)}</div>
         <${Quality} qa=${it.qa} />
@@ -117,6 +118,7 @@ function Why({ c, pid }) {
     <p><a href=${`#/p/${pid}/c/${c.id}`}><b>${c.name}</b></a> · يبدأ ${c.start_date || ""}</p>
     <ul class="list">
       <li><span>الزاوية</span><span>${w.angle || "—"} (${MODE[w.angle_mode] || ""})</span></li>
+      ${w.reels_first && html`<li><span>الشكل</span><span>ريلز فقط ${w.reels_first === "fixed" ? "(اخترته في الإعدادات)" : "(الريلز وصلت لناس أكثر بوضوح من الصور)"}</span></li>`}
       ${w.corrective && html`<li><span>لماذا تصحيحية</span><span>${w.health?.reason || ""}</span></li>`}
       <li><span>الهدف</span><span>${OBJ[w.objective] || w.objective || "—"}</span></li>
       <li><span>وقت النشر</span><span>${MODE[w.time_mode] || "—"}</span></li>
@@ -149,6 +151,13 @@ function Settings({ s, busy, onSave, PLATFORMS }) {
       <div class="actions">${["instagram", "facebook", "linkedin", "tiktok", "x"].map((p) => html`<label class="check"><input type="checkbox" checked=${f.platforms.includes(p)} onChange=${() => togglePlatform(p)} />${PLATFORMS[p]}</label>`)}</div></div>
     <div class="field" style="margin-top:12px"><label>أوقات النشر (مثل 19:00، 21:30). اتركه فارغًا ليتعلم الطيار الآلي أفضل وقت من النتائج</label>
       <input value=${f.post_times} onInput=${(e) => set("post_times", e.target.value)} placeholder="فارغ = يتعلم تلقائيًا" /></div>
+    <div class="field" style="margin-top:12px"><label>شكل المنشورات</label>
+      <select value=${f.format_mode || "auto"} onChange=${(e) => set("format_mode", e.target.value)}>
+        <option value="auto">ريلز فقط لما تثبت النتائج إنها بتوصل أكتر من الصور (مستحسن)</option>
+        <option value="reels">ريلز فقط دائمًا</option>
+        <option value="mixed">صور وفيديو حسب عدد الفيديوهات في الأسبوع</option>
+      </select>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">كل فيديو بصوتك يحتاج تسجيل سطوره من صفحة «صوتي».</p></div>
     <div class="field" style="margin-top:12px"><label>عند ضعف النتائج</label>
       <select value=${f.brake || "auto"} onChange=${(e) => set("brake", e.target.value)}>
         <option value="auto">خفّض النشر تلقائيًا واجعل الحملات تصحيحية (مستحسن)</option>
