@@ -85,7 +85,8 @@ def coverage(session: Session, project: Project, cfg: AutopilotSettings, today: 
                                 "template_key": (i.design or {}).get("template_key"),
                                 "time": i.planned_time, "publications": pubs.get(i.id, []),
                                 "rendered_at": (i.design or {}).get("rendered_at"),
-                                "qa": (i.design or {}).get("qa")} for i in its]})
+                                "qa": (i.design or {}).get("qa"),
+                                "hashtags": (i.design or {}).get("hashtags") or []} for i in its]})
     return rows
 
 
@@ -173,10 +174,11 @@ def insight(session: Session, project: Project, today: date) -> Insight:
     campaigns: dict[str, Campaign] = {}
     for r in rows:
         m = r["metrics"] or {}
-        if m.get("reach") is not None:
+        seen = m.get("reach") if m.get("reach") is not None else m.get("views")
+        if seen is not None:
             # a post nobody saw has no engagement score (nothing to divide by), but its reach of 0 is the strongest
             # signal there is about its format: images reaching nobody while reels do
-            reach[r.get("media_type") or "image"].append(float(m["reach"]))
+            reach[r.get("media_type") or "image"].append(float(seen))
         sc = engagement_score(m)
         if sc is None:
             continue

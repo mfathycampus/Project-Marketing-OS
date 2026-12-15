@@ -71,6 +71,10 @@ class ContentItemOut(BaseModel):
     media_type: Literal["image", "video"] = Field(
         default="image", description="video = short vertical reel (Reels/TikTok/Shorts); image = single designed post")
     design: DesignSpec
+    hashtags: list[str] = Field(
+        default_factory=list, max_length=8,
+        description="3-5 hashtags (with #) people in the target market actually search: niche topic, local "
+                    "(city / country), and at most one brand tag. Not inside the caption: added when publishing.")
 
     @model_validator(mode="after")
     def _caption_fits_platform(self) -> "ContentItemOut":

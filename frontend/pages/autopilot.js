@@ -84,6 +84,7 @@ export function Autopilot({ pid, ui }) {
           : html`<img src=${`/api/v1/content-items/${it.id}/design/image?platform=${it.platform}&v=${it.rendered_at || ""}`} alt="" loading="lazy" />`}
         <h3>${it.headline}</h3>
         <p>${it.caption}</p>
+        ${it.hashtags?.length ? html`<p class="muted" style="max-height:none;direction:rtl">${it.hashtags.join(" ")}</p>` : null}
         <p class="muted" style="max-height:none">${arDate(it.date)} · ${it.time || ""} · ${TPL[it.template_key] || ""}</p>
         <div class="actions" style="margin-bottom:8px">${it.platforms.map((p) => html`<span class="badge">${PLATFORMS[p] || p}</span>`)}</div>
         <${Quality} qa=${it.qa} />
@@ -117,6 +118,7 @@ function Why({ c, pid }) {
     <p><a href=${`#/p/${pid}/c/${c.id}`}><b>${c.name}</b></a> · يبدأ ${c.start_date || ""}</p>
     <ul class="list">
       <li><span>الزاوية</span><span>${w.angle || "—"} (${MODE[w.angle_mode] || ""})</span></li>
+      ${w.video_mode && html`<li><span>الشكل</span><span>${w.videos ?? 0} فيديو (ريلز) ${{ learned_video_reach: "(الريلز وصلت لناس أكثر بوضوح من الصور)", video_first: "(الفيديو أولًا من الإعدادات)", video_only: "(فيديو فقط من الإعدادات)", fixed: "(حسب العدد الأسبوعي)" }[w.video_mode] || ""}</span></li>`}
       ${w.corrective && html`<li><span>لماذا تصحيحية</span><span>${w.health?.reason || ""}</span></li>`}
       <li><span>الهدف</span><span>${OBJ[w.objective] || w.objective || "—"}</span></li>
       <li><span>وقت النشر</span><span>${MODE[w.time_mode] || "—"}</span></li>
@@ -155,7 +157,8 @@ function Settings({ s, busy, onSave, PLATFORMS }) {
         <option value="video_first">الفيديو أولًا: كل المنشورات ريلز إلا صورة واحدة في الأسبوع</option>
         <option value="video_only">فيديو فقط: أوقف توليد الصور</option>
         <option value="fixed">ثابت: حسب «فيديوهات في الأسبوع» فقط</option>
-      </select></div>
+      </select>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">كل فيديو بصوتك يحتاج تسجيل سطوره من صفحة «صوتي».</p></div>
     <div class="field" style="margin-top:12px"><label>عند ضعف النتائج</label>
       <select value=${f.brake || "auto"} onChange=${(e) => set("brake", e.target.value)}>
         <option value="auto">خفّض النشر تلقائيًا واجعل الحملات تصحيحية (مستحسن)</option>

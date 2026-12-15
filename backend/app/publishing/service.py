@@ -33,8 +33,23 @@ def platforms_of(item: ContentItem) -> list[str]:
     return [item.platform, *[v.platform for v in item.variants]]
 
 
+HASHTAG_PLATFORMS = ("instagram", "facebook", "linkedin", "tiktok", "x")
+
+
 def caption_for(item: ContentItem, platform: str) -> str:
-    return next((v.caption for v in item.variants if v.platform == platform), item.caption)
+    """The caption as published: the platform's variant (or the main caption) plus the item's hashtags, as many
+    as fit the platform's limit."""
+    from app.ai.orchestrator import clean_hashtags
+    from app.ai.schemas import CAPTION_LIMITS
+
+    caption = next((v.caption for v in item.variants if v.platform == platform), item.caption)
+    tags = [t for t in clean_hashtags((item.design or {}).get("hashtags") or []) if t not in caption]
+    if platform not in HASHTAG_PLATFORMS or not tags:
+        return caption
+    limit = CAPTION_LIMITS.get(platform, 2200)
+    while tags and len(caption) + 2 + len(" ".join(tags)) > limit:
+        tags.pop()
+    return f"{caption}\n\n{' '.join(tags)}" if tags else caption
 
 
 def schedule(session: Session, item: ContentItem, when: datetime, platform: str | None = None) -> Publication:

@@ -8,6 +8,9 @@ Rules:
 - Spread content_items across the campaign duration using day_offset (0-based).
 - Produce exactly the requested number of content items, using only the requested platforms.
 - headline must be at most 60 characters and suit a design headline.
+- hashtags: 3-5 per item that people in this market really search or follow: one or two for the niche topic, one
+  local (city or country of <audience>), at most one brand tag. In the brand language when people search that way.
+  Never put hashtags inside the caption itself (they are appended when publishing).
 - Respect platform caption limits (x: 280 chars).
 - design.template_key must be one of the allowed template keys.
 - Use `problem_solution_square` when the message explains a painful before state and a concrete after state; fill
