@@ -73,14 +73,18 @@ def login_url(project_id: uuid.UUID, comments: bool = False) -> str:
     in Meta can still reconnect for publishing."""
     q = {"client_id": settings.meta_app_id, "redirect_uri": settings.meta_redirect_uri,
          "state": make_state(project_id), "response_type": "code"}
+    scopes = [x.strip() for x in settings.meta_scopes.split(",") if x.strip()] or list(SCOPES)
+    instagram = any(x.startswith("instagram_") for x in scopes)
+    scopes += [x for x in INSIGHT_SCOPES if x not in scopes and (instagram or not x.startswith("instagram_"))]
+    if comments:
+        scopes += [x for x in COMMENT_SCOPES if x not in scopes]
     if settings.meta_config_id:
         q["config_id"] = settings.meta_config_id  # the configuration in Meta lists the permissions
+        # The Business Login configuration screen may not list read_insights (seen Dec 2026), while `scope` still
+        # works for user tokens: send the full list too, so nothing the configuration grants is lost either way.
+        if settings.meta_config_with_scope:
+            q["scope"] = ",".join(scopes)
     else:
-        scopes = [x.strip() for x in settings.meta_scopes.split(",") if x.strip()] or list(SCOPES)
-        instagram = any(x.startswith("instagram_") for x in scopes)
-        scopes += [x for x in INSIGHT_SCOPES if x not in scopes and (instagram or not x.startswith("instagram_"))]
-        if comments:
-            scopes += [x for x in COMMENT_SCOPES if x not in scopes]
         q["scope"] = ",".join(scopes)
     return f"https://www.facebook.com/{settings.meta_graph_version}/dialog/oauth?{urlencode(q)}"
 
@@ -296,6 +300,11 @@ class MetaClient:
         value = d.get("followers_count", d.get("fan_count"))
         return int(value) if isinstance(value, (int, float)) else None
 
+    # Meta retired post_impressions_unique / total_video_impressions_unique (Nov 2025 - June 2026): reach of a Page
+    # post is now post_total_media_view_unique and its views post_media_view. One retired name in a request fails
+    # the whole request, so only current names are asked for.
+    POST_METRICS = {"post_total_media_view_unique": "reach", "post_media_view": "views", "post_clicks": "clicks"}
+
     def fb_post_stats(self, post_id: str, token: str) -> dict:
         d = self._call("GET", _graph(f"/{post_id}"), params={
             "fields": "shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)", "access_token": token})
@@ -303,24 +312,43 @@ class MetaClient:
                "comments": ((d.get("comments") or {}).get("summary") or {}).get("total_count"),
                "shares": (d.get("shares") or {}).get("count", 0)}
         try:
-            out |= self._insights(f"/{post_id}/insights", token,
-                                  {"post_impressions_unique": "reach", "post_clicks": "clicks"})
-        except MetaError:
-            pass  # needs read_insights; likes/comments/shares are still worth keeping
+            out |= self._insights(f"/{post_id}/insights", token, self.POST_METRICS)
+        except MetaError as exc:  # needs read_insights; likes/comments/shares are still worth keeping
+            out["error"] = f"({exc.code}) {exc}" if exc.code else str(exc)
         return out
 
-    def fb_video_stats(self, video_id: str, token: str) -> dict:
+    def fb_video_stats(self, video_id: str, token: str, page_id: str | None = None) -> dict:
         d = self._call("GET", _graph(f"/{video_id}"), params={
-            "fields": "likes.summary(true).limit(0),comments.summary(true).limit(0)", "access_token": token})
+            "fields": "post_id,likes.summary(true).limit(0),comments.summary(true).limit(0)", "access_token": token})
         out = {"likes": ((d.get("likes") or {}).get("summary") or {}).get("total_count"),
                "comments": ((d.get("comments") or {}).get("summary") or {}).get("total_count")}
         try:
             out |= self._insights(f"/{video_id}/video_insights", token, {
-                "total_video_views": "views", "total_video_impressions_unique": "reach",
-                "total_video_avg_time_watched": "avg_watch_ms", "total_video_complete_views": "complete_views"})
-        except MetaError:
-            pass
+                "total_video_views": "views", "total_video_avg_time_watched": "avg_watch_ms",
+                "total_video_complete_views": "complete_views"})
+        except MetaError as exc:
+            out["error"] = f"({exc.code}) {exc}" if exc.code else str(exc)
+        # reach of a video comes from the Page post that carries it
+        post_id = d.get("post_id") or (f"{page_id}_{video_id}" if page_id else None)
+        if post_id:
+            try:
+                post = self._insights(f"/{post_id}/insights", token, self.POST_METRICS)
+            except MetaError as exc:
+                out.setdefault("error", f"({exc.code}) {exc}" if exc.code else str(exc))
+            else:
+                if "reach" in post:
+                    out["reach"] = post["reach"]
+                if out.get("views") is None and "views" in post:
+                    out["views"] = post["views"]
+                if post:
+                    out.pop("error", None)
         return out
+
+    def token_scopes(self, token: str) -> list[str]:
+        """Permissions a (Page) token carries, from Meta's debug_token. Never returns the token."""
+        d = self._call("GET", _graph("/debug_token"), params={
+            "input_token": token, "access_token": f"{settings.meta_app_id}|{settings.meta_app_secret}"})
+        return list((d.get("data") or {}).get("scopes") or [])
 
 
 # ---------- provider ----------

@@ -1,4 +1,4 @@
-"""Reels first when short videos reach more people than images, and hashtags on every post."""
+"""Reach by format counts posts nobody saw, and hashtags on every post."""
 import copy
 import uuid
 from datetime import date
@@ -21,19 +21,7 @@ def key(monkeypatch):
 
 
 def cfg(mode="auto", videos=1):
-    return AutopilotSettings(format_mode=mode, videos_per_week=videos, post_times=[])
-
-
-def test_reels_first_needs_clearly_more_reach_from_videos():
-    ins = planner.Insight(media_reach={"video": (60.0, 4), "image": (0.0, 5)})
-    assert planner.reels_first(cfg(), ins) == "learned"
-    assert planner.choose_video_count(cfg(), ins, posts=3, days=7) == 3  # every post a reel
-    assert planner.reels_first(cfg(), planner.Insight(media_reach={"video": (60.0, 2), "image": (0.0, 5)})) is None
-    assert planner.reels_first(cfg(), planner.Insight(media_reach={"video": (5.0, 4), "image": (0.0, 5)})) is None
-    assert planner.reels_first(cfg(), planner.Insight(media_reach={"video": (60.0, 4), "image": (40.0, 5)})) is None
-    assert planner.reels_first(cfg("mixed"), ins) is None
-    assert planner.reels_first(cfg("reels"), planner.Insight()) == "fixed"
-    assert planner.choose_video_count(cfg("mixed"), ins, posts=3, days=7) == 1
+    return AutopilotSettings(media_mix=mode, videos_per_week=videos, post_times=[])
 
 
 def test_posts_nobody_saw_count_in_the_reach_by_format(approved, session):  # noqa: F811
@@ -45,7 +33,7 @@ def test_posts_nobody_saw_count_in_the_reach_by_format(approved, session):  # no
     publish(session, pid, ids, [{"reach": 80}, {"reach": 0}] * 3 + [{"views": 40}, {"reach": 0}])
     ins = planner.insight(session, session.get(Project, uuid.UUID(pid)), date.today())
     assert ins.media_reach["video"] == (70.0, 4) and ins.media_reach["image"] == (0.0, 4)
-    assert planner.reels_first(cfg(), ins) == "learned"
+    assert planner.video_plan(cfg(), ins, posts=7, days=7) == (6, "learned_video_reach")
 
 
 def test_hashtags_are_cleaned_stored_and_appended_when_publishing(client, fake_llm, session):
@@ -67,10 +55,3 @@ def test_hashtags_are_cleaned_stored_and_appended_when_publishing(client, fake_l
 def test_clean_hashtags_limits_and_dedupes():
     assert clean_hashtags([f"#t{i}" for i in range(9)]) == [f"#t{i}" for i in range(5)]
     assert clean_hashtags(None) == [] and clean_hashtags(["#", " ", "#" + "a" * 50]) == []
-
-
-def test_format_mode_is_a_setting(client):
-    pid = make_project(client)
-    s = client.put(f"/api/v1/projects/{pid}/autopilot", json={"format_mode": "reels"}).json()["settings"]
-    assert s["format_mode"] == "reels"
-    assert client.put(f"/api/v1/projects/{pid}/autopilot", json={"format_mode": "x"}).status_code == 422

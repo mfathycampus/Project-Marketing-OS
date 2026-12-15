@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     linkedin_api_version: str = "202510"  # YYYYMM; LinkedIn retires old versions after ~a year
     linkedin_scopes: str = "r_organization_social w_organization_social rw_organization_admin"
     meta_config_id: str = ""  # only for 'Facebook Login for Business' apps (replaces scopes)
+    # With META_CONFIG_ID, also send the scope list: Meta still honours `scope` for user tokens, and it is the only
+    # way to get read_insights (Facebook reach) when the Business Login configuration does not offer it.
+    meta_config_with_scope: bool = True
     azure_speech_key: str = ""  # Azure AI Speech (free tier F0: 0.5M characters/month) -> Arabic voiceover
     azure_speech_region: str = ""  # e.g. westeurope / eastus / uaenorth (from the resource's "Keys and Endpoint")
     tts_voice: str = "ar-SA-HamedNeural"  # ar-SA-ZariyahNeural, ar-AE-FatimaNeural, ar-AE-HamdanNeural, ar-KW-FahedNeural ...

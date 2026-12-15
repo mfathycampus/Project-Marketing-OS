@@ -118,7 +118,7 @@ function Why({ c, pid }) {
     <p><a href=${`#/p/${pid}/c/${c.id}`}><b>${c.name}</b></a> · يبدأ ${c.start_date || ""}</p>
     <ul class="list">
       <li><span>الزاوية</span><span>${w.angle || "—"} (${MODE[w.angle_mode] || ""})</span></li>
-      ${w.reels_first && html`<li><span>الشكل</span><span>ريلز فقط ${w.reels_first === "fixed" ? "(اخترته في الإعدادات)" : "(الريلز وصلت لناس أكثر بوضوح من الصور)"}</span></li>`}
+      ${w.video_mode && html`<li><span>الشكل</span><span>${w.videos ?? 0} فيديو (ريلز) ${{ learned_video_reach: "(الريلز وصلت لناس أكثر بوضوح من الصور)", video_first: "(الفيديو أولًا من الإعدادات)", video_only: "(فيديو فقط من الإعدادات)", fixed: "(حسب العدد الأسبوعي)" }[w.video_mode] || ""}</span></li>`}
       ${w.corrective && html`<li><span>لماذا تصحيحية</span><span>${w.health?.reason || ""}</span></li>`}
       <li><span>الهدف</span><span>${OBJ[w.objective] || w.objective || "—"}</span></li>
       <li><span>وقت النشر</span><span>${MODE[w.time_mode] || "—"}</span></li>
@@ -151,11 +151,12 @@ function Settings({ s, busy, onSave, PLATFORMS }) {
       <div class="actions">${["instagram", "facebook", "linkedin", "tiktok", "x"].map((p) => html`<label class="check"><input type="checkbox" checked=${f.platforms.includes(p)} onChange=${() => togglePlatform(p)} />${PLATFORMS[p]}</label>`)}</div></div>
     <div class="field" style="margin-top:12px"><label>أوقات النشر (مثل 19:00، 21:30). اتركه فارغًا ليتعلم الطيار الآلي أفضل وقت من النتائج</label>
       <input value=${f.post_times} onInput=${(e) => set("post_times", e.target.value)} placeholder="فارغ = يتعلم تلقائيًا" /></div>
-    <div class="field" style="margin-top:12px"><label>شكل المنشورات</label>
-      <select value=${f.format_mode || "auto"} onChange=${(e) => set("format_mode", e.target.value)}>
-        <option value="auto">ريلز فقط لما تثبت النتائج إنها بتوصل أكتر من الصور (مستحسن)</option>
-        <option value="reels">ريلز فقط دائمًا</option>
-        <option value="mixed">صور وفيديو حسب عدد الفيديوهات في الأسبوع</option>
+    <div class="field" style="margin-top:12px"><label>الصور أم الفيديو (ريلز)</label>
+      <select value=${f.media_mix || "auto"} onChange=${(e) => set("media_mix", e.target.value)}>
+        <option value="auto">تلقائي من النتائج: فيديو أكثر إذا وصلت الريلز لناس أكثر من الصور (مستحسن)</option>
+        <option value="video_first">الفيديو أولًا: كل المنشورات ريلز إلا صورة واحدة في الأسبوع</option>
+        <option value="video_only">فيديو فقط: أوقف توليد الصور</option>
+        <option value="fixed">ثابت: حسب «فيديوهات في الأسبوع» فقط</option>
       </select>
       <p class="muted" style="margin:4px 0 0;font-size:13px">كل فيديو بصوتك يحتاج تسجيل سطوره من صفحة «صوتي».</p></div>
     <div class="field" style="margin-top:12px"><label>عند ضعف النتائج</label>
