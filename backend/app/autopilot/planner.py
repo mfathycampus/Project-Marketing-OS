@@ -146,6 +146,7 @@ class Insight:
     angle_scores: dict = field(default_factory=dict)  # angle -> (avg score, n)
     template_scores: dict = field(default_factory=dict)
     media_scores: dict = field(default_factory=dict)  # image / video
+    media_reach: dict = field(default_factory=dict)  # image / video -> (avg people reached, n); zero reach counts
     time_scores: dict = field(default_factory=dict)  # "HH:MM" -> (avg, n)
     top_headlines: list = field(default_factory=list)
     weak_headlines: list = field(default_factory=list)
@@ -154,7 +155,7 @@ class Insight:
     def as_dict(self) -> dict:
         return {"measured": self.measured, "engagement_rate": self.engagement_rate,
                 "angle_scores": self.angle_scores, "template_scores": self.template_scores,
-                "media_scores": self.media_scores, "time_scores": self.time_scores,
+                "media_scores": self.media_scores, "media_reach": self.media_reach, "time_scores": self.time_scores,
                 "top_headlines": self.top_headlines, "weak_headlines": self.weak_headlines}
 
 
@@ -167,10 +168,15 @@ def insight(session: Session, project: Project, today: date) -> Insight:
     rows = project_results(session, project.id)
     summary = project_summary(session, project.id)
     angles, templates, media, times = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
+    reach = defaultdict(list)
     scored = []
     campaigns: dict[str, Campaign] = {}
     for r in rows:
         m = r["metrics"] or {}
+        if m.get("reach") is not None:
+            # a post nobody saw has no engagement score (nothing to divide by), but its reach of 0 is the strongest
+            # signal there is about its format: images reaching nobody while reels do
+            reach[r.get("media_type") or "image"].append(float(m["reach"]))
         sc = engagement_score(m)
         if sc is None:
             continue
@@ -196,6 +202,7 @@ def insight(session: Session, project: Project, today: date) -> Insight:
         .order_by(ContentItem.planned_date.desc()).limit(12)).all()
     return Insight(measured=len(scored), engagement_rate=summary.get("engagement_rate"),
                    angle_scores=_avg(angles), template_scores=_avg(templates), media_scores=_avg(media),
+                   media_reach=_avg(reach),
                    time_scores=_avg(times), top_headlines=[h for _, h in scored[:3]],
                    weak_headlines=[h for _, h in scored[-2:]] if len(scored) >= 6 else [],
                    recent_headlines=list(dict.fromkeys(recent)))
@@ -237,18 +244,62 @@ def choose_times(cfg: AutopilotSettings, ins: Insight, n: int) -> tuple[list[str
     return [DEFAULT_TIMES[i % len(DEFAULT_TIMES)] for i in range(n)], "exploring"
 
 
-def choose_video_count(cfg: AutopilotSettings, ins: Insight, posts: int, days: int) -> int:
+VIDEO_LEAD = 2.0  # videos reaching this many times more people than images (or images reaching nobody): video-led
+MEDIA_MIX_LABELS = {"auto": "تلقائي من النتائج", "video_first": "الفيديو أولًا", "video_only": "فيديو فقط",
+                    "fixed": "حسب عدد الفيديوهات الأسبوعي"}
+
+
+def video_reach_lead(ins: Insight) -> float | None:
+    """How many times more people the videos (reels) reached than the images, once both are measured.
+    inf when images reached nobody and videos did; None while either is not measured yet."""
+    m = _measured(ins.media_reach)
+    if "video" not in m or "image" not in m:
+        return None
+    video, image = m["video"][0], m["image"][0]
+    if image <= 0:
+        return float("inf") if video > 0 else None
+    return video / image
+
+
+def video_plan(cfg: AutopilotSettings, ins: Insight, posts: int, days: int) -> tuple[int, str]:
+    """How many of the batch's posts are videos (reels), and why.
+
+    - video_only: every post is a video.
+    - video_first: every post is a video except one image a week (so images keep a small, measured share).
+    - auto (default): from `videos_per_week`, then the results decide: when videos reach far more people than
+      images (or images reach nobody) the batch becomes video-led like video_first; otherwise engagement per
+      person reached nudges the share up or down.
+    - fixed: exactly `videos_per_week`.
+    """
+    mix = getattr(cfg, "media_mix", None) or "auto"
+    if posts <= 0:
+        return 0, mix
+    if mix == "video_only":
+        return posts, "video_only"
+    if mix == "video_first":
+        return max(posts - max(1, days // 7), round(posts * 0.75)), "video_first"
     base = round(cfg.videos_per_week * days / 7)
     if cfg.videos_per_week > 0:
         base = max(base, 1)
+    if mix == "fixed":
+        return max(0, min(base, posts)), "fixed"
+    lead = video_reach_lead(ins)
+    if lead is not None and lead >= VIDEO_LEAD:
+        return max(posts - max(1, days // 7), round(posts * 0.75)), "learned_video_reach"
+    if lead is not None and lead >= 1.2:
+        base = max(base + 1, round(posts / 2))
     m = _measured(ins.media_scores)
     if "video" in m and "image" in m and m["image"][0] > 0:
         ratio = m["video"][0] / m["image"][0]
         if ratio >= 1.2:
             base += 1
-        elif ratio <= 0.8:
+        elif ratio <= 0.8 and (lead is None or lead < 1.2):
             base = max(0, base - 1)
-    return max(0, min(base, posts))
+    return max(0, min(base, posts)), "learned" if (lead is not None or m) else "settings"
+
+
+def choose_video_count(cfg: AutopilotSettings, ins: Insight, posts: int, days: int) -> int:
+    return video_plan(cfg, ins, posts, days)[0]
 
 
 def build_brief(angle: tuple, cfg: AutopilotSettings, ins: Insight, slots: list[date], start: date) -> str:
@@ -327,10 +378,15 @@ def plan_campaign(session: Session, project: Project, cfg: AutopilotSettings, sl
     brief = build_brief(angle, cfg, ins, slots, start)
     if corrective:
         brief = corrective_brief(health, ins) + "\n" + brief
+    videos, video_mode = video_plan(cfg, ins, len(slots), days)
+    if videos and videos >= len(slots) - max(1, days // 7):
+        brief += ("\nمعظم منشورات هذه الحملة ريلز (فيديو قصير عمودي): لأنها تصل لعدد أكبر بكثير من الصور. "
+                  "اجعل أول ثانيتين خطافًا بصريًا وكلاميًا يوقف التمرير، والفيديو قصيرًا (15-30 ثانية).")
     request = {"objective": objective, "duration_days": days, "post_count": len(slots),
                "platforms": list(cfg.platforms) or ["instagram"], "tone": angle[1], "start_date": start.isoformat(),
-               "brief": brief, "video_count": choose_video_count(cfg, ins, len(slots), days)}
+               "brief": brief, "video_count": videos}
     explanation = {"angle": angle[0], "angle_mode": angle_mode, "time_mode": time_mode, "objective": objective,
+                   "videos": videos, "video_mode": video_mode,
                    "slots": [{"date": d.isoformat(), "time": t} for d, t in zip(sorted(slots), times)],
                    "insight": ins.as_dict(), "corrective": corrective,
                    "health": {k: (health or {}).get(k) for k in ("state", "label", "reason")} if health else None}

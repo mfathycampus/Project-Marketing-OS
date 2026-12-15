@@ -149,6 +149,13 @@ function Settings({ s, busy, onSave, PLATFORMS }) {
       <div class="actions">${["instagram", "facebook", "linkedin", "tiktok", "x"].map((p) => html`<label class="check"><input type="checkbox" checked=${f.platforms.includes(p)} onChange=${() => togglePlatform(p)} />${PLATFORMS[p]}</label>`)}</div></div>
     <div class="field" style="margin-top:12px"><label>أوقات النشر (مثل 19:00، 21:30). اتركه فارغًا ليتعلم الطيار الآلي أفضل وقت من النتائج</label>
       <input value=${f.post_times} onInput=${(e) => set("post_times", e.target.value)} placeholder="فارغ = يتعلم تلقائيًا" /></div>
+    <div class="field" style="margin-top:12px"><label>الصور أم الفيديو (ريلز)</label>
+      <select value=${f.media_mix || "auto"} onChange=${(e) => set("media_mix", e.target.value)}>
+        <option value="auto">تلقائي من النتائج: فيديو أكثر إذا وصلت الريلز لناس أكثر من الصور (مستحسن)</option>
+        <option value="video_first">الفيديو أولًا: كل المنشورات ريلز إلا صورة واحدة في الأسبوع</option>
+        <option value="video_only">فيديو فقط: أوقف توليد الصور</option>
+        <option value="fixed">ثابت: حسب «فيديوهات في الأسبوع» فقط</option>
+      </select></div>
     <div class="field" style="margin-top:12px"><label>عند ضعف النتائج</label>
       <select value=${f.brake || "auto"} onChange=${(e) => set("brake", e.target.value)}>
         <option value="auto">خفّض النشر تلقائيًا واجعل الحملات تصحيحية (مستحسن)</option>

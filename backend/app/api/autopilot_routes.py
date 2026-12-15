@@ -25,6 +25,7 @@ class AutopilotIn(BaseModel):
     horizon_days: int = Field(default=14, ge=3, le=30)
     batch_days: int = Field(default=7, ge=2, le=14)
     videos_per_week: int = Field(default=1, ge=0, le=14)
+    media_mix: Literal["auto", "video_first", "video_only", "fixed"] = "auto"  # images vs reels
     post_times: list[str] = Field(default_factory=list, max_length=5)
     review_lead_days: int = Field(default=2, ge=0, le=7)
     guidance: str = Field(default="", max_length=2000)
