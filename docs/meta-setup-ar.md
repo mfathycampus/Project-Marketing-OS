@@ -24,6 +24,10 @@
 6. الصلاحيات المطلوبة: `pages_show_list` و`pages_read_engagement` و`pages_manage_posts` و`instagram_basic` و`instagram_content_publish`،
    ولقراءة الوصول والمشاهدات (بدونها لا يتعلم النظام شيئًا من النتائج): `read_insights` و`instagram_manage_insights`.
    إن كنت تستخدم `META_CONFIG_ID` فأضف هاتين الصلاحيتين إلى الـ Configuration في Meta.
+   ملاحظة: شاشة Configuration في Facebook Login for Business قد لا تعرض `read_insights` إطلاقًا. لا مشكلة: النظام
+   يرسل قائمة الصلاحيات مع `config_id` أيضًا، فتظهر `read_insights` في نافذة الموافقة عند إعادة الربط
+   (يكفي أن تكون مضافة في use case «Manage everything on your Page»). لإيقاف ذلك: `META_CONFIG_WITH_SCOPE=false`.
+   للتأكد بعد إعادة الربط افتح `/api/v1/projects/<id المشروع>/meta/diagnose`: يعرض صلاحيات كل حساب وردّ Meta على آخر منشور.
    (للتعليقات والرسائل الخاصة صلاحيات إضافية: شوف `docs/comments-ar.md`.)
 
 ## 2.5) التحويل إلى Live (ضروري ليرى جمهورك المنشورات)

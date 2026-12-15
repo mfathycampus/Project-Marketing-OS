@@ -68,7 +68,7 @@ def fetch_meta(session: Session, pub: Publication, client=None) -> PostMetric | 
         if pub.platform == "instagram":
             raw = client.ig_media_stats(pub.external_id, token)
         elif video:
-            raw = client.fb_video_stats(pub.external_id, token)
+            raw = client.fb_video_stats(pub.external_id, token, conn.account_id)
         else:
             raw = client.fb_post_stats(pub.external_id, token)
     except (MetaError, httpx.HTTPError) as exc:
@@ -88,8 +88,12 @@ def fetch_meta(session: Session, pub: Publication, client=None) -> PostMetric | 
         row.completion = round(min(1.0, raw["complete_views"] / row.views), 3)
     missing = [k for k in ("reach", "views") if getattr(row, k) is None]
     row.source, row.fetched_at = "meta", utcnow()
-    row.note = ("بعض الأرقام غير متاحة: أعد ربط الحساب مع صلاحيات النتائج (instagram_manage_insights, read_insights)"
-                if len(missing) == 2 else "")
+    if len(missing) < 2:
+        row.note = ""
+    elif raw.get("error"):  # say what Meta answered, so a missing permission is told from a retired metric
+        row.note = f"الوصول غير متاح، ردّ Meta: {raw['error']}"[:300]
+    else:
+        row.note = "بعض الأرقام غير متاحة: أعد ربط الحساب مع صلاحيات النتائج (instagram_manage_insights, read_insights)"
     session.commit()
     return row
 

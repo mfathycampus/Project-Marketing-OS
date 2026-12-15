@@ -165,3 +165,65 @@ def test_studio_results_and_lessons_feed_the_next_script(client, fake_llm, tmp_p
     fake_llm.responses.append({"title": "x", "scenes": ["a"], "broll": ["b"], "cta": "c"})
     client.post("/api/v1/studio/script", json={"prompt": "فيديو لمعين"})
     assert "<performance_lessons>" in fake_llm.calls[-1].stable_context
+
+
+def test_facebook_post_reach_uses_current_metric_names():
+    asked = []
+
+    def handler(req: httpx.Request):
+        m = req.url.params.get("metric")
+        if m is None:
+            return httpx.Response(200, json={"reactions": {"summary": {"total_count": 3}},
+                                             "comments": {"summary": {"total_count": 1}}})
+        asked.append(m)
+        rows = [{"name": "post_total_media_view_unique", "values": [{"value": 120}]},
+                {"name": "post_media_view", "values": [{"value": 180}]}, {"name": "post_clicks", "values": [{"value": 4}]}]
+        return httpx.Response(200, json={"data": rows})
+
+    client = meta.MetaClient(httpx.Client(transport=httpx.MockTransport(handler)))
+    out = client.fb_post_stats("P_1", "T")
+    assert out == {"likes": 3, "comments": 1, "shares": 0, "reach": 120, "views": 180, "clicks": 4}
+    assert "post_impressions_unique" not in asked[0]  # retired by Meta: it would fail the whole request
+
+
+def test_facebook_video_reach_comes_from_its_page_post():
+    def handler(req: httpx.Request):
+        m, path = req.url.params.get("metric"), req.url.path
+        if m is None:
+            return httpx.Response(200, json={"post_id": "PG_V1", "likes": {"summary": {"total_count": 2}}})
+        if path.endswith("/video_insights"):
+            return httpx.Response(200, json={"data": [{"name": "total_video_views", "values": [{"value": 90}]}]})
+        assert path.endswith("/PG_V1/insights")
+        return httpx.Response(200, json={"data": [{"name": "post_total_media_view_unique", "values": [{"value": 70}]}]})
+
+    client = meta.MetaClient(httpx.Client(transport=httpx.MockTransport(handler)))
+    out = client.fb_video_stats("V1", "T", "PG")
+    assert (out["reach"], out["views"], out["likes"]) == (70, 90, 2) and "error" not in out
+
+
+def test_missing_permission_is_kept_in_the_note(client, approved, session):  # noqa: F811
+    pid, body = approved
+
+    class NoInsights:
+        def fb_post_stats(self, post_id, token):
+            return {"likes": 1, "comments": 0, "shares": 0, "error": "(10) Application does not have permission"}
+
+    session.add(SocialConnection(project_id=uuid.UUID(pid), platform="facebook", account_id="PG", account_name="x",
+                                 token_enc=encrypt("T")))
+    session.commit()
+    pub = _published(session, pid, body["items"][0]["id"], "facebook", "PG_1")
+    row = metrics.fetch_meta(session, pub, NoInsights())
+    assert row.likes == 1 and row.reach is None and "(10) Application does not have permission" in row.note
+
+
+def test_meta_diagnose_lists_token_permissions(client, approved, session, monkeypatch):  # noqa: F811
+    pid, body = approved
+    session.add(SocialConnection(project_id=uuid.UUID(pid), platform="facebook", account_id="PG", account_name="x",
+                                 token_enc=encrypt("T")))
+    session.commit()
+    _published(session, pid, body["items"][0]["id"], "facebook", "PG_1")
+    monkeypatch.setattr(meta.MetaClient, "token_scopes", lambda self, t: ["pages_manage_posts"])
+    monkeypatch.setattr(meta.MetaClient, "fb_post_stats", lambda self, p, t: {"likes": 0, "error": "(10) no"})
+    out = client.get(f"/api/v1/projects/{pid}/meta/diagnose").json()
+    assert out["facebook"]["insights_permission"] is False and out["facebook"]["latest_post"]["result"]["error"] == "(10) no"
+    assert "T" not in str(out["facebook"].get("scopes"))
