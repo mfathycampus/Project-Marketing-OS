@@ -20,6 +20,9 @@ class AutopilotSettings(Base, IdMixin, TimestampMixin):
     horizon_days: Mapped[int] = mapped_column(Integer, default=14)  # how far ahead content must exist
     batch_days: Mapped[int] = mapped_column(Integer, default=7)  # days covered by one generated campaign
     videos_per_week: Mapped[int] = mapped_column(Integer, default=1)
+    # images vs videos (reels): "auto" follows the measured reach (video-led when reels reach far more people),
+    # "video_first" = all videos but one image a week, "video_only", "fixed" = exactly videos_per_week
+    media_mix: Mapped[str] = mapped_column(String(12), default="auto")
     post_times: Mapped[list] = mapped_column(JSON, default=list)  # ["19:00"]; empty = learn the best time
     review_lead_days: Mapped[int] = mapped_column(Integer, default=2)  # warn when a day this close is not approved
     guidance: Mapped[str] = mapped_column(Text, default="")  # standing instructions for every generated campaign

@@ -197,6 +197,33 @@ def test_video_share_follows_results():
     assert planner.choose_video_count(cfg(videos_per_week=0), planner.Insight(), posts=7, days=7) == 0
 
 
+def test_reels_lead_when_images_reach_nobody():
+    """Real case: images reached 0 people over many posts, reels reached 53-113: the batch becomes reels-led."""
+    ins = planner.Insight(media_reach={"image": (0.0, 17), "video": (80.0, 15)})
+    n, mode = planner.video_plan(cfg(videos_per_week=1), ins, posts=7, days=7)
+    assert (n, mode) == (6, "learned_video_reach")  # one image a week keeps images measured
+    ins.media_reach = {"image": (100.0, 5), "video": (110.0, 5)}
+    assert planner.video_plan(cfg(videos_per_week=1), ins, posts=7, days=7)[0] == 1  # no clear lead: settings
+    assert planner.video_plan(cfg(videos_per_week=1), planner.Insight(), posts=7, days=7) == (1, "settings")
+
+
+def test_media_mix_setting_overrides_learning():
+    ins = planner.Insight(media_reach={"image": (500.0, 9), "video": (10.0, 9)})  # even if images win
+    assert planner.video_plan(cfg(media_mix="video_only"), ins, posts=7, days=7) == (7, "video_only")
+    assert planner.video_plan(cfg(media_mix="video_first"), ins, posts=7, days=7) == (6, "video_first")
+    assert planner.video_plan(cfg(media_mix="video_first"), ins, posts=14, days=14)[0] == 12
+    assert planner.video_plan(cfg(media_mix="fixed", videos_per_week=2), ins, posts=7, days=7) == (2, "fixed")
+    ins = planner.Insight(media_reach={"image": (0.0, 17), "video": (80.0, 15)})
+    assert planner.video_plan(cfg(media_mix="fixed", videos_per_week=0), ins, posts=7, days=7)[0] == 0
+
+
+def test_media_mix_saved_and_validated(client):
+    pid = make_project(client)
+    body = client.put(f"/api/v1/projects/{pid}/autopilot", json={"media_mix": "video_first"}).json()
+    assert body["settings"]["media_mix"] == "video_first"
+    assert client.put(f"/api/v1/projects/{pid}/autopilot", json={"media_mix": "images"}).status_code == 422
+
+
 def test_brief_uses_best_templates_and_hooks():
     ins = planner.Insight(template_scores={"steps_square": (7.0, 3), "offer_square": (2.0, 4), "quote_square": (4.0, 3)},
                           top_headlines=["أفضل افتتاحية"], recent_headlines=["عنوان قديم"])
@@ -246,6 +273,7 @@ def test_insight_reads_real_results(client, ap, fake_llm):
     assert ins.top_headlines[0] == items[3].headline
     assert set(ins.time_scores) == {"20:00", "17:00"}  # 14:00 / 17:00 UTC in Riyadh time
     assert ins.angle_scores  # results are tied back to the autopilot campaign's angle
+    assert ins.media_reach["image"] == (100.0, 4)
 
 
 def test_preview_endpoint(client, ap):
