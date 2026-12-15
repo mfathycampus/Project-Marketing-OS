@@ -50,7 +50,11 @@ def test_login_url_scopes_and_config_id(monkeypatch):
     url = meta.login_url(uuid.uuid4())
     assert "client_id=123" in url and "pages_manage_posts" in url and "instagram_content_publish" in url
     monkeypatch.setattr(settings, "meta_config_id", "CFG")
-    assert "config_id=CFG" in meta.login_url(uuid.uuid4()) and "scope=" not in meta.login_url(uuid.uuid4())
+    url = meta.login_url(uuid.uuid4())
+    # read_insights is not offered on the Business Login configuration screen: the scope list goes along too
+    assert "config_id=CFG" in url and "scope=" in url and "read_insights" in url and "pages_manage_posts" in url
+    monkeypatch.setattr(settings, "meta_config_with_scope", False)
+    assert "scope=" not in meta.login_url(uuid.uuid4())
 
 
 def test_facebook_photo_post_sends_bytes_and_returns_url(session):

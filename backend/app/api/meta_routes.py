@@ -138,3 +138,45 @@ def check_public_url():
                 "detail": "reachable" if r.status_code == 200 else f"HTTP {r.status_code}"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "detail": f"not reachable: {exc}"}
+
+
+@router.get("/projects/{project_id}/meta/diagnose")
+def meta_diagnose(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """Why are Facebook / Instagram results missing? Permissions each connection's token carries, and what Meta
+    answers for the latest published post. Never returns tokens."""
+    import httpx
+
+    from app.models import ContentItem, Publication
+
+    client = meta.MetaClient()
+    out = {}
+    for conn in session.scalars(select(SocialConnection).where(
+            SocialConnection.project_id == project_id, SocialConnection.platform.in_(("facebook", "instagram")))):
+        token = decrypt(conn.token_enc)
+        info: dict = {"account": conn.account_name, "status": conn.status}
+        try:
+            scopes = client.token_scopes(token)
+            info["scopes"] = scopes
+            need = "read_insights" if conn.platform == "facebook" else "instagram_manage_insights"
+            info["insights_permission"] = need in scopes
+        except (meta.MetaError, httpx.HTTPError) as exc:
+            info["scopes_error"] = str(exc)[:300]
+        pub = session.scalar(select(Publication).where(
+            Publication.project_id == project_id, Publication.platform == conn.platform,
+            Publication.status == "published", Publication.external_id.is_not(None))
+            .order_by(Publication.published_at.desc()).limit(1))
+        if pub is not None:
+            item = session.get(ContentItem, pub.content_item_id)
+            try:
+                if conn.platform == "instagram":
+                    sample = client.ig_media_stats(pub.external_id, token)
+                elif item is not None and item.media_type == "video":
+                    sample = client.fb_video_stats(pub.external_id, token, conn.account_id)
+                else:
+                    sample = client.fb_post_stats(pub.external_id, token)
+            except (meta.MetaError, httpx.HTTPError) as exc:
+                sample = {"error": str(exc)[:300]}
+            info["latest_post"] = {"published_at": pub.published_at.isoformat() if pub.published_at else None,
+                                   "media_type": item.media_type if item else None, "result": sample}
+        out[conn.platform] = info
+    return out
