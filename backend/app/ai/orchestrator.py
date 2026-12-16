@@ -79,7 +79,7 @@ class AIOrchestrator:
         self.provider = provider
 
     def generate_campaign(self, project_id: uuid.UUID, req: CampaignRequest, before_commit=None,
-                          prompt: str = "campaign.v9") -> Campaign:
+                          prompt: str = "campaign.v10") -> Campaign:
         """`before_commit(campaign)` runs inside the same transaction that saves the campaign, so a caller
         (the campaign worker) can record the result atomically: a crash can never leave a saved campaign
         whose job still looks unfinished and gets generated again."""
@@ -105,8 +105,15 @@ class AIOrchestrator:
         seed = uuid.uuid4().hex
         formats = pick_formats(self.session, project_id, req.post_count, seed=seed)
         tests = assign(self.session, project_id, req.post_count, seed=seed)  # A/B: hook and CTA style per post
-        user_message += ("\n\n<item_formats>\n" + "\n".join(f"item {i + 1}: {FORMAT_TEXT[f]} | {prompt_line(tests[i])}"
-                                                          for i, f in enumerate(formats)) + "\n</item_formats>")
+        from app.content import voice
+
+        charter = voice.get(project)  # the owner's fixed voice: one conviction per post, in turn
+        convictions = (voice.assign_convictions(charter, req.post_count, voice.next_conviction(self.session, project_id))
+                       if charter else [])
+        user_message += ("\n\n<item_formats>\n" + "\n".join(
+            f"item {i + 1}: {FORMAT_TEXT[f]} | {prompt_line(tests[i], voice=bool(charter))}"
+            + (f" | conviction: {convictions[i]}" if convictions else "")
+            for i, f in enumerate(formats)) + "\n</item_formats>")
         said = recent_phrases(self.session, project_id)
         if said:
             user_message += "\n\n<recent_video_lines>\n" + "\n".join(f"- {x}" for x in said) + "\n</recent_video_lines>"
@@ -133,6 +140,8 @@ class AIOrchestrator:
                 picked = [it.design.fields.image_media_id for it in out.content_items if it.design.fields.image_media_id]
                 if len(picked) != len(set(picked)):
                     issues.append("the same image_media_id is used by two items: give each item a different picture")
+                if charter:
+                    issues += voice.issues(out.content_items, charter)
                 if issues:
                     valid_first.append(out)
                     raise ValueError("too repetitive; rewrite these parts with new ideas and new wording: "
@@ -168,6 +177,7 @@ class AIOrchestrator:
                     design={**item.design.model_dump(),
                             "video_media": [m if m in known_media else "" for m in item.design.video_media],
                             "story_format": formats[n % len(formats)], **tests[n % len(tests)],
+                            **({"conviction": convictions[n]} if convictions else {}),
                             "hashtags": clean_hashtags(item.hashtags)},
                     media_type=item.media_type,
                 )
@@ -240,7 +250,7 @@ class AIOrchestrator:
         targets = [p for p in dict.fromkeys(platforms) if p not in existing]
         if not targets:
             return []
-        instructions, prompt_version = _load_prompt("adapt.v1")
+        instructions, prompt_version = _load_prompt("adapt.v2")
         ctx = build_campaign_context(self.session, project, item.caption)
         forbidden = [r.text.lower() for r in project.rules if r.kind == "forbidden_word"]
         limits = ", ".join(f"{p}: max {CAPTION_LIMITS[p]} chars" for p in targets)
@@ -281,7 +291,7 @@ class AIOrchestrator:
         project = self.session.get(Project, project_id)
         if project is None:
             raise LookupError("project not found")
-        instructions, prompt_version = _load_prompt("comments.v1")
+        instructions, prompt_version = _load_prompt("comments.v2")
         ctx = build_campaign_context(self.session, project, "")
         forbidden = [r.text.lower() for r in project.rules if r.kind == "forbidden_word"]
         keys = {f"c{i + 1}": c for i, c in enumerate(comments)}

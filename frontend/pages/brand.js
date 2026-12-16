@@ -49,6 +49,7 @@ export function BrandBrain({ pid }) {
         <div class="field"><label>نقاط الألم</label><input value=${aud.pain_points.join("، ")} onInput=${(e) => A("pain_points", split(e.target.value))} /></div>
         <div class="field"><label>الأهداف</label><input value=${aud.goals.join("، ")} onInput=${(e) => A("goals", split(e.target.value))} /></div>
       </div>
+      <${VoiceCharter} value=${brand.voice_charter} onChange=${(v) => B("voice_charter", v)} />
       <p><button class="primary">حفظ</button></p>
     </form>
     <div class="card"><h2>المنتجات والخدمات</h2>
@@ -66,4 +67,24 @@ export function BrandBrain({ pid }) {
         <div class="field"><label>النص</label><input required value=${rule.text} onInput=${(e) => setRule({ ...rule, text: e.target.value })} /></div>
         <button class="primary">إضافة</button>
       </form></div>`;
+}
+
+/* The owner's fixed voice: first person, convictions, one light call to action, no price (backend content/voice.py). */
+function VoiceCharter({ value, onChange }) {
+  const v = { enabled: false, rule: "صوت ثابت، بداية متغيّرة، ونهاية واحدة واضحة", persona: "", convictions: [], no_price: true, ...(value || {}) };
+  const set = (k, x) => onChange({ ...v, [k]: x });
+  const setC = (i, k, x) => set("convictions", v.convictions.map((c, j) => (j === i ? { ...c, [k]: x } : c)));
+  return html`<fieldset class="card" style="margin:12px 0">
+    <legend>صوت صاحب المشروع</legend>
+    <p class="muted">صوت ثابت في كل منشور مهما تغيّرت الحملة: بصيغة المتكلم، بداية متغيّرة (موقف، سؤال، رقم، اعتراف)، ونهاية واحدة خفيفة (جرّب، راسلني، احفظ، شارك).</p>
+    <p><label><input type="checkbox" checked=${v.enabled} onChange=${(e) => set("enabled", e.target.checked)} /> تفعيل الصوت الثابت</label>
+      <label style="margin-inline-start:16px"><input type="checkbox" checked=${v.no_price} onChange=${(e) => set("no_price", e.target.checked)} /> بدون ذكر السعر أو دفع للبيع</label></p>
+    <p><label>القاعدة</label><input value=${v.rule} onInput=${(e) => set("rule", e.target.value)} /></p>
+    <p><label>من المتكلم</label><input value=${v.persona} onInput=${(e) => set("persona", e.target.value)} placeholder="أنا محمد، بنيت معين بنفسي" /></p>
+    ${v.convictions.map((c, i) => html`<div class="row">
+      <div class="field"><label>القناعة ${i + 1}</label><input value=${c.title} onInput=${(e) => setC(i, "title", e.target.value)} /></div>
+      <div class="field" style="flex:2"><label>اللحظات التي عشتها</label><textarea value=${c.story} onInput=${(e) => setC(i, "story", e.target.value)}></textarea></div>
+      <button type="button" class="danger" onClick=${() => set("convictions", v.convictions.filter((_, j) => j !== i))}>حذف</button></div>`)}
+    ${v.convictions.length < 5 && html`<p><button type="button" onClick=${() => set("convictions", [...v.convictions, { title: "", story: "" }])}>إضافة قناعة</button></p>`}
+  </fieldset>`;
 }

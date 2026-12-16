@@ -124,7 +124,9 @@ def put_brand(project_id: uuid.UUID, body: s.BrandProfileIn, session: Session = 
     if p.brand_profile is None:
         p.brand_profile = BrandProfile(**body.model_dump())
     else:
-        for k, v in body.model_dump().items():
+        # a client that does not send the voice charter (an older page, a script) keeps the saved one
+        keep = set() if "voice_charter" in body.model_fields_set else {"voice_charter"}
+        for k, v in body.model_dump(exclude=keep).items():
             setattr(p.brand_profile, k, v)
     session.commit()
     return p.brand_profile
@@ -210,9 +212,11 @@ def campaign_suggestion(project_id: uuid.UUID, session: Session = Depends(get_se
     _project(session, project_id)
     previous = list(session.scalars(select(Campaign).where(Campaign.project_id == project_id).order_by(Campaign.created_at)))
     used = " ".join(f"{c.name} {c.brief} {c.strategy}" for c in previous).casefold()
+    from app.content import voice
     from app.content.angles import ANGLES
 
-    options = [(a, t, b) for a, t, b, _ in ANGLES]
+    charter = voice.get(_project(session, project_id))
+    options = [(a, t, b) for a, t, b, _ in ANGLES if not voice.blocks_angle(charter, a)]
     for angle, tone, brief in options:
         if angle.casefold() not in used:
             return {"angle": angle, "tone": tone, "brief": brief, "used_campaigns": len(previous)}

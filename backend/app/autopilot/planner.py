@@ -216,6 +216,16 @@ def _measured(scores: dict) -> dict:
     return {k: v for k, v in scores.items() if v[1] >= MIN_SAMPLES}
 
 
+def _angles(session: Session, project_id: uuid.UUID) -> list[tuple]:
+    """Campaign angles this project may use: a price-led angle does not fit an owner voice that never repeats
+    the price (app.content.voice)."""
+    from app.content import voice
+    from app.models import Project
+
+    charter = voice.get(session.get(Project, project_id))
+    return [a for a in ANGLES if not voice.blocks_angle(charter, a[0])]
+
+
 def choose_angle(session: Session, project_id: uuid.UUID, ins: Insight) -> tuple[tuple, str]:
     """Exploit the best measured angle two batches out of three; explore the least used one otherwise.
     Never the same angle twice in a row."""
@@ -225,7 +235,7 @@ def choose_angle(session: Session, project_id: uuid.UUID, ins: Insight) -> tuple
     for c in autos:
         used[(c.autopilot or {}).get("angle")] += 1
     last = (autos[-1].autopilot or {}).get("angle") if autos else None
-    candidates = [a for a in ANGLES if a[0] != last] or list(ANGLES)
+    candidates = [a for a in _angles(session, project_id) if a[0] != last] or _angles(session, project_id)
     measured = {a: s for a, s in _measured(ins.angle_scores).items() if a != last}
     if measured and len(autos) % 3 != 2:
         best = max(measured, key=lambda a: measured[a][0])
@@ -345,7 +355,7 @@ def least_used_angle(session: Session, project_id: uuid.UUID) -> tuple:
     for c in autos:
         used[(c.autopilot or {}).get("angle")] += 1
     last = (autos[-1].autopilot or {}).get("angle") if autos else None
-    candidates = [a for a in ANGLES if a[0] != last] or list(ANGLES)
+    candidates = [a for a in _angles(session, project_id) if a[0] != last] or _angles(session, project_id)
     return min(candidates, key=lambda a: used[a[0]])
 
 
