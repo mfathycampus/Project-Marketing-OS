@@ -317,19 +317,34 @@ class MetaClient:
             out["error"] = f"({exc.code}) {exc}" if exc.code else str(exc)
         return out
 
+    # Videos posted to a Page are Reels now: their insights use reel names. Asked for without `metric`, Meta returns
+    # every metric that exists for that video, so no retired or wrong name can fail the request.
+    VIDEO_METRICS = {"fb_reels_total_plays": "views", "blue_reels_play_count": "views", "total_video_views": "views",
+                     "post_video_avg_time_watched": "avg_watch_ms", "total_video_avg_time_watched": "avg_watch_ms",
+                     "total_video_complete_views": "complete_views"}
+
     def fb_video_stats(self, video_id: str, token: str, page_id: str | None = None) -> dict:
         d = self._call("GET", _graph(f"/{video_id}"), params={
-            "fields": "post_id,likes.summary(true).limit(0),comments.summary(true).limit(0)", "access_token": token})
+            "fields": "post_id,post_views,likes.summary(true).limit(0),comments.summary(true).limit(0)",
+            "access_token": token})
         out = {"likes": ((d.get("likes") or {}).get("summary") or {}).get("total_count"),
                "comments": ((d.get("comments") or {}).get("summary") or {}).get("total_count")}
         try:
-            out |= self._insights(f"/{video_id}/video_insights", token, {
-                "total_video_views": "views", "total_video_avg_time_watched": "avg_watch_ms",
-                "total_video_complete_views": "complete_views"})
+            rows = self._call("GET", _graph(f"/{video_id}/video_insights"), params={"access_token": token})
+            # the first name in VIDEO_METRICS wins, whatever order Meta lists them in
+            for name, ours in self.VIDEO_METRICS.items():
+                for row in rows.get("data", []):
+                    val = (row.get("values") or [{}])[0].get("value")
+                    if row.get("name") == name and isinstance(val, (int, float)) and ours not in out:
+                        out[ours] = val
         except MetaError as exc:
             out["error"] = f"({exc.code}) {exc}" if exc.code else str(exc)
-        # reach of a video comes from the Page post that carries it
-        post_id = d.get("post_id") or (f"{page_id}_{video_id}" if page_id else None)
+        if out.get("views") is None and isinstance(d.get("post_views"), (int, float)):
+            out["views"] = d["post_views"]
+        # reach of a video comes from the Page post that carries it ("<page>_<post>")
+        post_id = str(d.get("post_id") or "") or (video_id if page_id else "")
+        if post_id and page_id and "_" not in post_id:
+            post_id = f"{page_id}_{post_id}"
         if post_id:
             try:
                 post = self._insights(f"/{post_id}/insights", token, self.POST_METRICS)
