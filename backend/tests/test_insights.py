@@ -187,18 +187,23 @@ def test_facebook_post_reach_uses_current_metric_names():
 
 
 def test_facebook_video_reach_comes_from_its_page_post():
+    """Page videos are Reels: reel metric names (seen on a real Moeen reel, Dec 2026), reach from '<page>_<post>'."""
     def handler(req: httpx.Request):
         m, path = req.url.params.get("metric"), req.url.path
-        if m is None:
-            return httpx.Response(200, json={"post_id": "PG_V1", "likes": {"summary": {"total_count": 2}}})
         if path.endswith("/video_insights"):
-            return httpx.Response(200, json={"data": [{"name": "total_video_views", "values": [{"value": 90}]}]})
-        assert path.endswith("/PG_V1/insights")
-        return httpx.Response(200, json={"data": [{"name": "post_total_media_view_unique", "values": [{"value": 70}]}]})
+            assert m is None  # no names asked for: Meta lists the ones that exist
+            return httpx.Response(200, json={"data": [
+                {"name": "post_video_avg_time_watched", "values": [{"value": 671}]},
+                {"name": "blue_reels_play_count", "values": [{"value": 1}]},
+                {"name": "fb_reels_total_plays", "values": [{"value": 3}]}]})
+        if path.endswith("/insights"):
+            assert path.endswith("/PG_122/insights")
+            return httpx.Response(200, json={"data": [{"name": "post_total_media_view_unique", "values": [{"value": 2}]}]})
+        return httpx.Response(200, json={"post_id": "122", "post_views": 0, "likes": {"summary": {"total_count": 2}}})
 
     client = meta.MetaClient(httpx.Client(transport=httpx.MockTransport(handler)))
     out = client.fb_video_stats("V1", "T", "PG")
-    assert (out["reach"], out["views"], out["likes"]) == (70, 90, 2) and "error" not in out
+    assert (out["reach"], out["views"], out["avg_watch_ms"], out["likes"]) == (2, 3, 671, 2) and "error" not in out
 
 
 def test_missing_permission_is_kept_in_the_note(client, approved, session):  # noqa: F811
