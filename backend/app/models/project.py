@@ -49,6 +49,8 @@ class BrandProfile(Base, IdMixin, TimestampMixin):
     video_voice: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto")  # auto | off
     website: Mapped[str] = mapped_column(String(120), default="", server_default="")  # shown on the video end card
     offer: Mapped[str] = mapped_column(String(120), default="", server_default="")  # e.g. "جرّب مجانًا 7 أيام"
+    # the owner's fixed voice: first person, his convictions, one light CTA, no price (app.content.voice)
+    voice_charter: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
 
     project: Mapped[Project] = relationship(back_populates="brand_profile")
 

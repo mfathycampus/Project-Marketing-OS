@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from app.content.voice import VoiceCharter
+
 FieldKey = Annotated[str, StringConstraints(max_length=40)]
 FieldText = Annotated[str, StringConstraints(max_length=300)]  # one line on a design (description is the longest)
 SceneText = Annotated[str, StringConstraints(max_length=200)]  # one video scene / stat / comparison / search term
@@ -33,6 +35,7 @@ class BrandProfileIn(BaseModel):
     video_voice: Literal["auto", "off", "mine", "clone"] = "auto"  # off = music and on-screen text only; mine = my recordings
     website: str = Field(default="", max_length=120)
     offer: str = Field(default="", max_length=120)
+    voice_charter: VoiceCharter = Field(default_factory=VoiceCharter)  # the owner's fixed voice (content.voice)
 
     @field_validator("video_template")
     @classmethod

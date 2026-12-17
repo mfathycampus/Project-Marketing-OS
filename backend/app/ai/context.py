@@ -40,6 +40,11 @@ def build_campaign_context(session: Session, project: Project, brief: str) -> Co
             f"pain_points:\n{_bullets(audience.pain_points)}\n"
             f"goals:\n{_bullets(audience.goals)}\n</audience>"
         )
+    from app.content import voice
+
+    charter = voice.get(project)
+    if charter:
+        stable_parts.append(voice.context_block(charter))
     rules = project.rules
     if rules:
         stable_parts.append(
@@ -66,8 +71,10 @@ def build_campaign_context(session: Session, project: Project, brief: str) -> Co
     products = _rank_products(project, brief)[:MAX_PRODUCTS]
     volatile = ""
     if products:
+        hide_price = bool(charter and charter.no_price)  # the owner's voice never repeats the price
         volatile = "<products>\n" + "\n".join(
-            f"- {p.name} | price: {p.price} | {p.description} | features: {', '.join(p.features)}"
+            f"- {p.name}" + ("" if hide_price else f" | price: {p.price}")
+            + f" | {p.description} | features: {', '.join(p.features)}"
             for p in products
         ) + "\n</products>"
     from app.voice_studio import notes_text
