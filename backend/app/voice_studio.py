@@ -28,6 +28,7 @@ from app.storage.local import LocalStorage
 
 log = logging.getLogger(__name__)
 MAX_TAKE_SECONDS = 30
+MAX_VOICEOVER_SECONDS = 180
 MAX_ANSWER_SECONDS = 240
 WAITING = ("ai_generated", "draft")  # a video post waits for the owner's voice before it is designed
 TRAIN = "train:"  # voice notes whose key starts so are training recordings (read sentences), not answers
@@ -124,6 +125,8 @@ def take_paths(item: ContentItem, storage: LocalStorage | None = None) -> list[s
 
 def needs_voice(session: Session, item: ContentItem) -> bool:
     if item.media_type != "video" or voice_mode(session, item.project_id) != "mine":
+        return False
+    if voiceover_path(item):  # one uploaded audio for the whole video: no line is waiting for him
         return False
     if missing(item):
         adopt_recorded(session, item)  # a line he already recorded for another post is not asked again
@@ -274,6 +277,72 @@ def design_when_ready(session: Session, item: ContentItem) -> bool:
 
 
 RERECORDABLE = WAITING + ("design_pending", "design_ready", "pending_approval")
+
+
+# ---------------------------------------------------------------- one uploaded audio for the whole video
+def voiceover_of(item: ContentItem) -> dict:
+    return dict((item.design or {}).get("voiceover") or {})
+
+
+def voiceover_path(item: ContentItem, storage: LocalStorage | None = None) -> str:
+    """The audio file he uploaded to replace the whole video's voice, or "" (the usual voice is used)."""
+    vo = voiceover_of(item)
+    if not vo.get("key"):
+        return ""
+    path = (storage or LocalStorage())._path(vo["key"])
+    return str(path) if path.is_file() else ""
+
+
+def save_voiceover(session: Session, item: ContentItem, data: bytes, filename: str = "",
+                   storage: LocalStorage | None = None) -> dict:
+    """Keep an audio file (mp3, m4a, wav, a phone recording...) as the voice of the whole video. The video is then
+    made with it in place of the generated voice or the recorded lines, until he removes it."""
+    if item.media_type != "video":
+        raise VoiceError("المنشور ده صورة مش فيديو")
+    if item.status not in RERECORDABLE:
+        raise VoiceError("المنشور ده اتعتمد: ارفضه الأول لو عايز تغيّر صوته")
+    wav, secs = to_wav(data, MAX_VOICEOVER_SECONDS)
+    storage = storage or LocalStorage()
+    digest = hashlib.sha1(wav).hexdigest()[:16]  # a new file is a new path: the video digest changes with it
+    key = f"voice/{item.project_id}/{item.id}/voiceover-{digest}.wav"
+    storage.put(key, wav)
+    vo = {"key": key, "ms": int(secs * 1000), "name": (filename or "")[:120]}
+    item.design = {**(item.design or {}), "voiceover": vo}
+    session.commit()
+    return vo
+
+
+def remake(session: Session, item: ContentItem) -> None:
+    """Make the video again now (after its voice-over changed): one waiting for approval is withdrawn and comes
+    back to approval by itself when the new video is ready."""
+    from app.content.service import move
+    from app.content.state_machine import ContentStatus as S
+    from app.designs.factory import get_design_provider
+    from app.designs.service import DesignService
+
+    if item.status in ("design_ready", "pending_approval"):
+        rerender(session, item)
+        return
+    if needs_voice(session, item):
+        return  # still waiting for lines he records: designed when they are in
+    try:
+        if item.status == "draft":
+            move(session, item, S.AI_GENERATED, "voice-over uploaded")
+        DesignService(session, get_design_provider(session)).enqueue(item.id, force=True)
+    except Exception as exc:
+        session.rollback()
+        log.exception("remake after voice-over failed for %s", item.id)
+        raise VoiceError("تعذّر إعادة إنتاج الفيديو الآن: جرّب تاني بعد شوية") from exc
+
+
+def delete_voiceover(session: Session, item: ContentItem) -> bool:
+    if not voiceover_of(item):
+        return False
+    if item.status not in RERECORDABLE:
+        raise VoiceError("المنشور ده اتعتمد: ارفضه الأول لو عايز تغيّر صوته")
+    item.design = {k: v for k, v in (item.design or {}).items() if k != "voiceover"}
+    session.commit()
+    return True
 
 
 def rerender(session: Session, item: ContentItem) -> None:
@@ -723,7 +792,8 @@ def _not_in_his_voice(session: Session, project_id) -> list[ContentItem]:
 
     items = session.scalars(select(ContentItem).where(
         ContentItem.project_id == project_id, ContentItem.status.not_in(_SKIP_STATUS))).all()
-    videos = [it for it in items if it.media_type == "video" and it.has_video and (missing(it) or _stale_generated(it))]
+    videos = [it for it in items if it.media_type == "video" and it.has_video and not voiceover_of(it)
+              and (missing(it) or _stale_generated(it))]
     back = [it for it in items if it.media_type == "image" and (it.design or {}).get("video_scenes") and takes_of(it)
             and it.planned_date and it.planned_date > date.today()]
     return videos + back
