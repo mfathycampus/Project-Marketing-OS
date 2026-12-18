@@ -83,6 +83,39 @@ async def record_line(item_id: uuid.UUID, index: int, file: UploadFile = File(..
     return out
 
 
+@router.post("/content-items/{item_id}/voiceover")
+async def upload_voiceover(item_id: uuid.UUID, file: UploadFile = File(...),
+                           session: Session = Depends(get_session, scope="function")):
+    """His own audio file for the whole video (in place of the current voice); the video is made again with it."""
+    item = _item(session, item_id)
+    try:
+        vo = vs.save_voiceover(session, item, await _read(file), file.filename or "")
+        vs.remake(session, item)
+    except vs.VoiceError as exc:
+        raise HTTPException(422 if item.status in vs.RERECORDABLE else 409, str(exc))
+    return {"voiceover": vo, "status": item.status}
+
+
+@router.get("/content-items/{item_id}/voiceover")
+def play_voiceover(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    path = vs.voiceover_path(_item(session, item_id))
+    if not path:
+        raise HTTPException(404, "لا يوجد صوت مرفوع لهذا الفيديو")
+    return Response(open(path, "rb").read(), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/content-items/{item_id}/voiceover")
+def delete_voiceover(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """Back to the usual voice (generated or his recorded lines): the video is made again without the upload."""
+    item = _item(session, item_id)
+    try:
+        if vs.delete_voiceover(session, item):
+            vs.remake(session, item)
+    except vs.VoiceError as exc:
+        raise HTTPException(409, str(exc))
+    return {"status": item.status}
+
+
 @router.get("/projects/{project_id}/voice/jobs")
 def voice_jobs(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
     """Where each video in his voice is: waiting, generating, done or failed (with why), plus the voice sample."""

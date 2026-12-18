@@ -15,7 +15,7 @@ from app.content.state_machine import ContentStatus as S
 from app.designs.provider import DesignProvider, DesignRequest
 from app.designs.assets import choose_best_image, find_light_logo, looks_like_logo
 from app.designs.pro_templates import LOOKS
-from app.voice_studio import take_paths
+from app.voice_studio import take_paths, voiceover_path
 from app.designs.registry import REGISTRY, DesignSpecError, build_values
 from app.models import ContentItem, DesignAsset, DesignJob, Project, VideoAsset
 from app.storage.local import LocalStorage
@@ -209,6 +209,8 @@ class DesignService:
         if video_signature and video_signature.get("video_template") == "classic":
             # Preserve hashes for old/default renders; custom template choices must invalidate cached videos.
             video_signature = {k: v for k, v in video_signature.items() if k != "video_template"}
+        if video_signature is not None and not video_signature.get("voiceover"):
+            video_signature = {k: v for k, v in video_signature.items() if k != "voiceover"}  # old hashes stay valid
         digest = hashlib.sha256(
             json.dumps([RENDER_VERSION, getattr(self.provider, "name", "video"), template_key, values, req.primary_color, req.secondary_color, req.logo, req.logo_light,
                         req.image_path, req.image_focus, req.look,
@@ -229,11 +231,13 @@ class DesignService:
         if media_ids != list(item.design.get("video_media") or []):
             # kept on the post: the next render shows the same screens, and later posts know these were shown
             item.design = {**item.design, "video_media": media_ids}
+        uploaded = voiceover_path(item)  # his own audio for the whole video wins over every other voice
         return VideoRequest(scenes=scenes, cta=item.cta, brand_name=req.brand_name, primary_color=req.primary_color,
                             secondary_color=req.secondary_color, aspect=PLATFORM_ASPECT.get(item.platform, "9:16"),
                             music_seed=str(item.id), music_project=str(item.project_id),
-                            voice="" if req.video_voice in ("off", "mine", "clone") else voice.current_voice(),
-                            takes=take_paths(item) if req.video_voice in ("mine", "clone") else [],
+                            voice="" if uploaded or req.video_voice in ("off", "mine", "clone") else voice.current_voice(),
+                            takes=take_paths(item) if req.video_voice in ("mine", "clone") and not uploaded else [],
+                            voiceover=uploaded,
                             broll=[q for q in item.design.get("video_broll") or [] if q.strip()] if broll.enabled() else [],
                             media=[get_library().resolve(m, str(item.project_id)) or "" for m in media_ids],
                             stats=list(item.design.get("video_stats") or []), logo=req.logo, logo_light=req.logo_light,
@@ -289,7 +293,7 @@ class DesignService:
             # pending write holds SQLite's lock the whole time ("database is locked" for every other writer).
             from app.heavy import HEAVY
 
-            if item.media_type == "video" and req.video_voice == "clone":
+            if item.media_type == "video" and req.video_voice == "clone" and not voiceover_path(item):
                 from app import voice_studio
 
                 with HEAVY:  # the lines he did not record, generated in his voice (CPU-heavy, like a render)

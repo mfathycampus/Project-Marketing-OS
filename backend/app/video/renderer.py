@@ -77,6 +77,7 @@ class VideoRequest:
     music: str = "auto"  # auto (your tracks, else generated) | none | generated | path of an audio file
     sfx: bool = True  # whoosh / pop / chime / click sound effects under the music (app/video/sfx.py)
     takes: list[str] = field(default_factory=list)  # per scene: the owner's own recording (WAV) of that line, or ""
+    voiceover: str = ""  # path of one uploaded WAV for the whole video; replaces every other voice when set
     video_template: str = "classic"  # composition preset; classic preserves the historical renderer path
 
 
@@ -95,6 +96,29 @@ class VideoResult:
 def _ts(sec: float) -> str:
     ms = int(round(sec * 1000))
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def heard_words(path: str) -> list[tuple[float, float, str]]:
+    """Words (with times) heard in an uploaded voice-over, cached beside it; [] when Whisper is not installed."""
+    import json
+
+    from app.video import transcribe
+
+    cache = Path(path + ".words.json")
+    if cache.is_file():
+        try:
+            return [tuple(w) for w in json.loads(cache.read_text(encoding="utf-8"))]
+        except (OSError, ValueError):
+            pass
+    if not transcribe.available():
+        return []
+    try:
+        words = transcribe.transcribe(path)
+    except transcribe.TranscribeError as exc:
+        log.warning("uploaded voice-over not transcribed, captions follow the lines: %s", exc)
+        return []
+    cache.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+    return words
 
 
 def ffmpeg_exe() -> str:
@@ -471,6 +495,8 @@ class VideoRenderer:
         shows = [i < len(req.media) and bool(req.media[i]) for i in range(n)]
         silent = [min(6.0, max(4.5, _scene_seconds(t))) if shows[i] else _scene_seconds(t)
                   for i, t in enumerate(req.scenes)], [], [None] * n
+        if req.voiceover and Path(req.voiceover).is_file():
+            return VideoRenderer._uploaded_voice(req)
         if any(req.takes):
             return VideoRenderer._own_voice(req, silent[0], shows)
         if not req.voice:
@@ -509,6 +535,46 @@ class VideoRenderer:
             durs.append(dur)
             at += dur
         return durs, clips, words
+
+    @staticmethod
+    def _uploaded_voice(req: VideoRequest):
+        """One audio file he uploaded for the whole video, played from the start in one take. The scenes share its
+        length: by the words Whisper heard when it is installed (scene cuts on real word times, captions show what
+        he actually said), otherwise in proportion to each line's length (captions show the lines)."""
+        wav = Path(req.voiceover).read_bytes()
+        secs = voice.wav_seconds(wav)
+        n = len(req.scenes)
+        heard = heard_words(req.voiceover)
+        counts = [max(1, len(t.split())) for t in req.scenes]
+        if len(heard) >= n:
+            total_c, cuts, acc = sum(counts), [0], 0
+            for c in counts[:-1]:
+                acc += c
+                cuts.append(min(len(heard) - (n - len(cuts)), max(cuts[-1] + 1, round(len(heard) * acc / total_c))))
+            cuts.append(len(heard))
+            starts = [0.0]
+            for k in range(1, n):  # the text appears just before its first word is heard
+                starts.append(max(starts[-1] + 0.7, VOICE_LEAD + heard[cuts[k]][0] - 0.1))
+            end = max(VOICE_LEAD + secs + 0.45, starts[-1] + 1.4)
+            durs = [b - a for a, b in zip(starts, starts[1:] + [end])]
+            words = [[(VOICE_LEAD + a - starts[k], VOICE_LEAD + b - starts[k], tok) for a, b, tok in heard[cuts[k]:cuts[k + 1]]]
+                     for k in range(n)]
+            return durs, [(VOICE_LEAD, wav)], words
+        weights = [max(1, len(t.replace(" ", ""))) for t in req.scenes]
+        total_w = sum(weights)
+        spoken = [secs * w / total_w for w in weights]
+        durs, words = [], []
+        for k, (text, sp) in enumerate(zip(req.scenes, spoken)):
+            lead = VOICE_LEAD if k == 0 else 0.0
+            toks = text.split()
+            tw = [len(t) + 2 for t in toks] or [1]
+            a, ws = 0.0, []
+            for tok, wgt in zip(toks, tw):  # no timings for a person without Whisper: spread over the words
+                ws.append((lead + a, lead + a + sp * wgt / sum(tw), tok))
+                a += sp * wgt / sum(tw)
+            words.append(ws)
+            durs.append(lead + sp + (0.45 if k == n - 1 else 0.0))
+        return durs, [(VOICE_LEAD, wav)], words
 
     @staticmethod
     def _narrated(req: VideoRequest):

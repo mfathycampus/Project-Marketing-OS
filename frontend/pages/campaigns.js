@@ -1,6 +1,6 @@
 /* Campaigns: the list and new-campaign form, a campaign's posts (review, edit, platforms, schedule), approvals. */
 import { useState, useEffect, useRef } from "preact/hooks";
-import { html, API, STATUS, PSTATUS, PLATFORMS, OBJECTIVES, TEMPLATE_LABELS, toastSetter, can, api, postBlob,
+import { html, API, STATUS, PSTATUS, PLATFORMS, OBJECTIVES, TEMPLATE_LABELS, toastSetter, can, api, postBlob, upload,
   DesignEngine, useFetch, mediaPath, fmtTime, iso, arDate, Badge, Busy, MediaPicker, FocusEditor, session } from "../lib.js";
 import { Quality, approvePath } from "./quality.js";
 
@@ -127,6 +127,35 @@ function MultiPlatformPreview({ it, onClose }) {
 }
 
 /* ---------- Campaign review ---------- */
+const VOICEOVER_OK = ["ai_generated", "draft", "design_pending", "design_ready", "pending_approval"];
+
+/* his own audio file (mp3, m4a, wav...) as the voice of the whole video: uploading it makes the video again */
+function VoiceoverRow({ it, busy, setBusy, reload }) {
+  const input = useRef(null);
+  const vo = it.design?.voiceover;
+  const send = async (file) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const fd = new FormData(); fd.append("file", file);
+      await upload(`/content-items/${it.id}/voiceover`, fd);
+      toastSetter("اتحفظ الصوت ✓ الفيديو بيتعمل من جديد بيه، وهيرجع للموافقة لوحده", true); reload();
+    } catch {} finally { setBusy(false); if (input.current) input.current.value = ""; }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try { await api(`/content-items/${it.id}/voiceover`, { method: "DELETE" }); toastSetter("اتشال الصوت المرفوع ✓ الفيديو بيتعمل بالصوت المعتاد", true); reload(); }
+    catch {} finally { setBusy(false); }
+  };
+  return html`<div class="actions" style="margin-bottom:8px">
+    <input ref=${input} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac,.opus,.webm" style="display:none" onChange=${(e) => send(e.target.files[0])} />
+    <button disabled=${busy} title="ملف صوت واحد للفيديو كله (حتى 3 دقائق) بدل الصوت الحالي، ويتعاد توليد الفيديو بيه"
+      onClick=${() => input.current && input.current.click()}>🔊 ${vo ? "تغيير الصوت المرفوع" : "رفع صوت للفيديو"}</button>
+    ${vo && html`<span class="badge">صوت مرفوع${vo.name ? `: ${vo.name}` : ""} · ${Math.round((vo.ms || 0) / 1000)} ث</span>
+      <audio src=${`${API}/content-items/${it.id}/voiceover?k=${encodeURIComponent(vo.key || "")}`} controls preload="none" style="height:32px;max-width:220px"></audio>
+      <button disabled=${busy} onClick=${remove}>إزالته والرجوع للصوت المعتاد</button>`}
+  </div>`;
+}
 function ItemCard({ it, pubs, reload, onEdit, pid }) {
   const [busy, setBusy] = useState(false);
   const [platOpen, setPlatOpen] = useState(false);
@@ -154,6 +183,7 @@ function ItemCard({ it, pubs, reload, onEdit, pid }) {
       ${it.media_type === "video" && it.status === "pending_approval" && html`<a class="btn" href=${`#/p/${pid}/voice`}
         title="لو كلمة مش واضحة: سجّل سطرها بصوتك من «صوتي» وأعد إنتاج الفيديو">🎙 سجّل سطوره بصوتي</a>`}
     </div>
+    ${it.media_type === "video" && VOICEOVER_OK.includes(it.status) && html`<${VoiceoverRow} it=${it} busy=${busy} setBusy=${setBusy} reload=${reload} />`}
     <div class="actions">
       <${Badge} status=${it.status} />
       ${hasImg && html`<button onClick=${() => setPreviewOpen(true)}>معاينة المنصات</button>`}
