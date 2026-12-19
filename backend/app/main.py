@@ -20,6 +20,7 @@ from app.api.auth_routes import router as auth_router
 from app.api.voice_routes import router as voice_router
 from app.api.dashboard_routes import router as dashboard_router
 from app.api.comments_routes import router as comments_router
+from app.api.integration_routes import router as integration_router
 from app import heartbeat
 from app.config import settings
 from app.auth import auth_middleware
@@ -101,6 +102,7 @@ app.include_router(auth_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(voice_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(dashboard_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(comments_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(integration_router, prefix="/api/v1")  # own API-key auth, no session/project guard
 from app.api.system_routes import router as system_router  # noqa: E402
 
 app.include_router(system_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
