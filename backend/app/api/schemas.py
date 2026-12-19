@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from app.content.topics import FeatureTopic
 from app.content.voice import VoiceCharter
 
 FieldKey = Annotated[str, StringConstraints(max_length=40)]
@@ -36,6 +37,7 @@ class BrandProfileIn(BaseModel):
     website: str = Field(default="", max_length=120)
     offer: str = Field(default="", max_length=120)
     voice_charter: VoiceCharter = Field(default_factory=VoiceCharter)  # the owner's fixed voice (content.voice)
+    feature_topics: list[FeatureTopic] = Field(default_factory=list, max_length=16)  # one per post (content.topics)
 
     @field_validator("video_template")
     @classmethod

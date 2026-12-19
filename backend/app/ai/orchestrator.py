@@ -110,10 +110,17 @@ class AIOrchestrator:
         charter = voice.get(project)  # the owner's fixed voice: one conviction per post, in turn
         convictions = (voice.assign_convictions(charter, req.post_count, voice.next_conviction(self.session, project_id))
                        if charter else [])
+        from app.content import topics as feature_topics
+
+        features = feature_topics.get(project)  # the product's features: one per post, the least shown first
+        assigned = feature_topics.assign(features, req.post_count, *feature_topics.recent_usage(self.session, project_id))
         user_message += ("\n\n<item_formats>\n" + "\n".join(
             f"item {i + 1}: {FORMAT_TEXT[f]} | {prompt_line(tests[i], voice=bool(charter))}"
             + (f" | conviction: {convictions[i]}" if convictions else "")
+            + (f" | {feature_topics.item_line(assigned[i])}" if assigned else "")
             for i, f in enumerate(formats)) + "\n</item_formats>")
+        if features:
+            user_message += "\n\n" + feature_topics.prompt_block(features)
         standing = voice.standing(project)  # the brand's fixed closing line is the post's one call to action
         if standing:
             user_message += "\n\n" + voice.standing_prompt(standing)
@@ -125,6 +132,7 @@ class AIOrchestrator:
             usage = media_usage(self.session, project_id)
             user_message += f"\n\n<media_library>\n{describe_for_ai(library, usage=usage)}\n</media_library>"
         known_media = {m["id"] for m in library}
+        media_kinds = {m["id"]: m["kind"] for m in library}
         llm_req = LLMRequest(
             instructions=instructions,
             stable_context=ctx.stable,
@@ -166,7 +174,18 @@ class AIOrchestrator:
         )
         self.session.flush()
         campaign.ai_run_id = run_ok.id
+        used_images = {it.design.fields.image_media_id for it in parsed.content_items if it.design.fields.image_media_id}
         for n, item in enumerate(parsed.content_items):
+            design = {**item.design.model_dump(),
+                      "video_media": [m if m in known_media else "" for m in item.design.video_media],
+                      "story_format": formats[n % len(formats)], **tests[n % len(tests)],
+                      **({"conviction": convictions[n]} if convictions else {}),
+                      "hashtags": clean_hashtags(item.hashtags)}
+            if assigned:
+                topic = assigned[n % len(assigned)]
+                kinds = {k: v for k, v in media_kinds.items() if k not in used_images or item.media_type == "video"}
+                design = {**feature_topics.apply_media(design, topic, item.media_type, kinds), "feature": topic.title}
+                used_images.add((design.get("fields") or {}).get("image_media_id") or "")
             campaign.items.append(
                 ContentItem(
                     project_id=project_id,
@@ -178,11 +197,7 @@ class AIOrchestrator:
                     caption=item.caption,
                     cta=(standing.standing_cta_short.strip() if standing and standing.standing_cta_short.strip()
                          else item.cta),
-                    design={**item.design.model_dump(),
-                            "video_media": [m if m in known_media else "" for m in item.design.video_media],
-                            "story_format": formats[n % len(formats)], **tests[n % len(tests)],
-                            **({"conviction": convictions[n]} if convictions else {}),
-                            "hashtags": clean_hashtags(item.hashtags)},
+                    design=design,
                     media_type=item.media_type,
                 )
             )

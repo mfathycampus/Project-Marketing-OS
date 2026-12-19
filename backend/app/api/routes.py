@@ -121,11 +121,14 @@ def put_brand(project_id: uuid.UUID, body: s.BrandProfileIn, session: Session = 
     for mid in (body.logo_media_id, body.logo_light_media_id):
         if mid and not get_library().belongs(mid, project_id):
             raise HTTPException(422, "الشعار يجب أن يكون صورة من وسائط هذا المشروع")
+    for topic in body.feature_topics:
+        if any(not get_library().belongs(mid, project_id) for mid in topic.media_ids):
+            raise HTTPException(422, f"شاشات الميزة «{topic.title}» يجب أن تكون من وسائط هذا المشروع")
     if p.brand_profile is None:
         p.brand_profile = BrandProfile(**body.model_dump())
     else:
         # a client that does not send the voice charter (an older page, a script) keeps the saved one
-        keep = set() if "voice_charter" in body.model_fields_set else {"voice_charter"}
+        keep = {k for k in ("voice_charter", "feature_topics") if k not in body.model_fields_set}
         for k, v in body.model_dump(exclude=keep).items():
             setattr(p.brand_profile, k, v)
     _stamp_standing_cta(p.brand_profile)

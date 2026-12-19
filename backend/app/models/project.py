@@ -51,6 +51,8 @@ class BrandProfile(Base, IdMixin, TimestampMixin):
     offer: Mapped[str] = mapped_column(String(120), default="", server_default="")  # e.g. "جرّب مجانًا 7 أيام"
     # the owner's fixed voice: first person, his convictions, one light CTA, no price (app.content.voice)
     voice_charter: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    # the product's features, one per post in turn, each with its own screens (app.content.topics)
+    feature_topics: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     project: Mapped[Project] = relationship(back_populates="brand_profile")
 
