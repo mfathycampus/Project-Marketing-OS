@@ -1,15 +1,15 @@
 """Brand feature topics: the product's features, one per post in turn, each with its own screens.
 
-Revision ID: 0033
-Revises: 0032
+Revision ID: 0034
+Revises: 0033
 """
 from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = "0033"
-down_revision: Union[str, Sequence[str], None] = "0032"
+revision: str = "0034"
+down_revision: Union[str, Sequence[str], None] = "0033"
 branch_labels = None
 depends_on = None
 
