@@ -1,5 +1,6 @@
 """Comments tab: answers that wait for approval, and "write <keyword> in the comments" rules."""
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -29,7 +30,8 @@ class RuleIn(BaseModel):
     active: bool = True
     code_server: str = Field("", max_length=300)  # the app's activation server (its /admin issues codes)
     code_key: str = Field("", max_length=300)  # its admin token: stored encrypted, never sent back
-    code_days: int = Field(7, ge=1, le=365)
+    code_days: int = Field(7, ge=1, le=3650)
+    code_tier: Literal["trial", "free"] = "trial"
 
 
 class RulePatch(BaseModel):
@@ -40,7 +42,8 @@ class RulePatch(BaseModel):
     active: bool | None = None
     code_server: str | None = Field(None, max_length=300)
     code_key: str | None = Field(None, max_length=300)  # "" keeps the saved one
-    code_days: int | None = Field(None, ge=1, le=365)
+    code_days: int | None = Field(None, ge=1, le=3650)
+    code_tier: Literal["trial", "free"] | None = None
 
 
 def _project(session: Session, pid: uuid.UUID) -> Project:
@@ -69,11 +72,14 @@ def _rule_dict(r: CommentRule, session: Session) -> dict:
     return {"id": str(r.id), "keyword": r.keyword, "message": r.message, "public_reply": r.public_reply,
             "content_item_id": str(r.content_item_id) if r.content_item_id else None,
             "post": item.headline if item else "", "active": r.active, "sent_count": r.sent_count,
-            "code_server": r.code_server, "has_code_key": bool(r.code_key_enc), "code_days": r.code_days,
+            "code_server": r.code_server, "has_code_key": bool(r.code_key_enc), "code_days": r.code_days, "code_tier": r.code_tier,
             "gives_code": trial_codes.wants_code(r.message)}
 
 
-def _code_settings(r: CommentRule, server: str | None, key: str | None, days: int | None) -> None:
+def _code_settings(r: CommentRule, server: str | None, key: str | None, days: int | None,
+                   tier: str | None = None) -> None:
+    if tier is not None:
+        r.code_tier = tier
     if server is not None:
         server = server.strip().rstrip("/")
         if server and not server.startswith("https://"):
@@ -155,8 +161,8 @@ def reopen(comment_id: uuid.UUID, session: Session = Depends(get_session, scope=
 @router.post("/projects/{project_id}/comment-rules", status_code=201)
 def add_rule(project_id: uuid.UUID, body: RuleIn, session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
-    r = CommentRule(project_id=project_id, **body.model_dump(exclude={"code_server", "code_key", "code_days"}))
-    _code_settings(r, body.code_server, body.code_key, body.code_days)
+    r = CommentRule(project_id=project_id, **body.model_dump(exclude={"code_server", "code_key", "code_days", "code_tier"}))
+    _code_settings(r, body.code_server, body.code_key, body.code_days, body.code_tier)
     session.add(r)
     session.commit()
     return _rule_dict(r, session)
@@ -165,11 +171,11 @@ def add_rule(project_id: uuid.UUID, body: RuleIn, session: Session = Depends(get
 @router.patch("/comment-rules/{rule_id}")
 def edit_rule(rule_id: uuid.UUID, body: RulePatch, session: Session = Depends(get_session, scope="function")):
     r = _rule(session, rule_id)
-    codes = {"code_server", "code_key", "code_days"}
+    codes = {"code_server", "code_key", "code_days", "code_tier"}
     for k, v in body.model_dump(exclude_unset=True, exclude=codes).items():
         if v is not None or k == "content_item_id":
             setattr(r, k, v)
-    _code_settings(r, body.code_server, body.code_key, body.code_days)
+    _code_settings(r, body.code_server, body.code_key, body.code_days, body.code_tier)
     session.commit()
     return _rule_dict(r, session)
 
