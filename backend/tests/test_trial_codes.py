@@ -15,7 +15,7 @@ from tests.test_api import REQ, campaign_payload
 from tests.test_comments import NOW, FakeMeta, _row, _setup, key  # noqa: F401 - key: the encryption key fixture
 from tests.test_owner_voice import with_voice
 
-LINE = "حمّل معين من هنا: https://is.gd/4JNSFO واكتب «تجربة» في تعليق وأبعت لك كود تفعيل التجربة المجانية 7 أيام."
+LINE = "حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق وأبعت لك كود تفعيل التجربة المجانية 7 أيام."
 SERVER = "https://vtaw-license.example.workers.dev"
 REAL_CLIENT = httpx.Client
 
@@ -37,7 +37,7 @@ class CodeServer:
 
 def _code_rule(client, pid, **kw):
     return client.post(f"/api/v1/projects/{pid}/comment-rules", json={
-        "keyword": "تجربة", "message": "أهلًا! كود تجربتك المجانية 7 أيام: {code}\nحمّل معين: https://is.gd/4JNSFO",
+        "keyword": "تجربة", "message": "أهلًا! كود تجربتك المجانية 7 أيام: {code}\nحمّل معين: https://getmaeen.com/",
         "public_reply": "بعتنالك الكود في رسالة خاصة 📩", "code_server": SERVER, "code_key": "ADMIN", **kw})
 
 
@@ -104,10 +104,10 @@ def test_standing_cta_ends_every_meta_caption_once(client, session, fake_llm):
     item = session.get(ContentItem, uuid.UUID(r.json()["items"][0]["id"]))
     assert item.cta == "اكتب «تجربة» بالتعليقات"
     cap = caption_for(item, "instagram")
-    assert cap.count("https://is.gd/4JNSFO") == 1 and LINE in cap
-    assert "is.gd" not in caption_for(item, "linkedin")  # «تجربة» comments are not read there
-    item.caption = item.caption + "\nhttps://is.gd/4JNSFO"
-    assert caption_for(item, "facebook").count("https://is.gd/4JNSFO") == 1
+    assert cap.count("https://getmaeen.com/") == 1 and LINE in cap
+    assert "getmaeen.com" not in caption_for(item, "linkedin")  # «تجربة» comments are not read there
+    item.caption = item.caption + "\nhttps://getmaeen.com/"
+    assert caption_for(item, "facebook").count("https://getmaeen.com/") == 1
 
 
 def test_caption_line_can_be_switched_off(client, session, fake_llm):
@@ -115,7 +115,7 @@ def test_caption_line_can_be_switched_off(client, session, fake_llm):
     fake_llm.responses.append(campaign_payload(n=1))
     r = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1})
     item = session.get(ContentItem, uuid.UUID(r.json()["items"][0]["id"]))
-    assert "is.gd" not in caption_for(item, "instagram")
+    assert "getmaeen.com" not in caption_for(item, "instagram")
 
 
 def test_every_post_new_and_old_gets_the_line_as_a_comment(client, session, fake_llm, monkeypatch):
@@ -148,3 +148,15 @@ def test_every_post_new_and_old_gets_the_line_as_a_comment(client, session, fake
     session.commit()
     assert svc.backfill_cta(session, uuid.UUID(pid), fake)["commented"] == 1  # a post published after the line too
     assert fake.posted[-1] == ("facebook", "F9", LINE)
+
+
+def test_free_plan_tier_is_asked_for_when_chosen(client, session, fake_llm, monkeypatch):
+    pid, iid, pub = _setup(client, session, fake_llm)
+    r = _code_rule(client, pid, code_tier="free", code_days=365)
+    assert r.status_code == 201 and r.json()["code_tier"] == "free"
+    srv = CodeServer()
+    monkeypatch.setattr(trial_codes.httpx, "Client", lambda **kw: srv.client())
+    svc.sync(session, uuid.UUID(pid), FakeMeta({"M1": [_row("C1", "تجربة")]}))
+    body = srv.calls[0][2]
+    assert body["tier"] == "free" and body["managed"] is True and body["days"] == 365
+    assert _code_rule(client, pid, code_tier="gold").status_code == 422

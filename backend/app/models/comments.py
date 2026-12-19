@@ -53,3 +53,4 @@ class CommentRule(Base, IdMixin, TimestampMixin):
     code_server: Mapped[str] = mapped_column(String(300), default="")
     code_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # the server's admin token, encrypted
     code_days: Mapped[int] = mapped_column(Integer, default=7)
+    code_tier: Mapped[str] = mapped_column(String(20), default="trial")  # trial | free (the monthly free plan)

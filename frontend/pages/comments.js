@@ -7,7 +7,7 @@ const STATUS = { new: "بدون رد لسه", draft: "رد جاهز للاعتم
 const DM = { sent: "📩 اتبعتله رسالة خاصة", skipped: "📩 ما اتبعتش (اتبعتله قبل كده أو فات 7 أيام)", failed: "📩 الرسالة الخاصة ما اترسلتش" };
 
 function Rules({ pid, rules, reload }) {
-  const empty = { keyword: "", message: "", public_reply: "بعتنالك رسالة خاصة 📩", code_server: "", code_key: "", code_days: 7 };
+  const empty = { keyword: "", message: "", public_reply: "بعتنالك رسالة خاصة 📩", code_server: "", code_key: "", code_days: 7, code_tier: "trial" };
   const [f, setF] = useState(empty);
   const [busy, setBusy] = useState(false);
   const add = async () => {
@@ -33,7 +33,7 @@ function Rules({ pid, rules, reload }) {
     ${rules.map((r) => html`<div class="rule-row" key=${r.id}>
       <div><b>«${r.keyword}»</b> ← ${r.message}${r.public_reply ? html`<br /><span class="muted">رد في التعليقات: ${r.public_reply}</span>` : null}
         <br /><span class="muted">${r.post ? `على منشور: ${r.post} · ` : ""}اتبعت ${r.sent_count} رسالة</span>
-        ${r.gives_code && html`<br /><span class="muted">🔑 كل شخص بياخد كود تجربة جديد ${r.code_days} أيام من ${r.code_server || "؟"}${r.has_code_key ? "" : " (ناقص رمز الإدارة)"}</span>`}</div>
+        ${r.gives_code && html`<br /><span class="muted">🔑 كل شخص بياخد كود ${r.code_tier === "free" ? "الخطة المجانية" : "تجربة"} جديد ${r.code_days} يوم من ${r.code_server || "؟"}${r.has_code_key ? "" : " (ناقص رمز الإدارة)"}</span>`}</div>
       ${can("approve") && html`<div class="row-actions">${r.gives_code && can("admin") && html`<button onClick=${() => setServer(r)}>خادم الأكواد</button>`}<button onClick=${() => toggle(r)}>${r.active ? "إيقاف" : "تشغيل"}</button><button class="danger" onClick=${() => del(r)}>حذف</button></div>`}
     </div>`)}
     ${can("approve") && html`<div class="rule-form">
@@ -42,7 +42,8 @@ function Rules({ pid, rules, reload }) {
       <p class="muted" style="font-size:13px">اكتب <b>{code}</b> في الرسالة عشان كل شخص ياخد كود تجربة جديد بيتعمل له تلقائيًا من موقع الأكواد.</p>
       ${withCode && html`<div class="field"><label>عنوان خادم الأكواد</label><input dir="ltr" value=${f.code_server} placeholder="https://vtaw-license.....workers.dev" onInput=${(e) => setF({ ...f, code_server: e.target.value })} /></div>
         <div class="field"><label>رمز الإدارة (ADMIN_TOKEN)</label><input type="password" dir="ltr" value=${f.code_key} onInput=${(e) => setF({ ...f, code_key: e.target.value })} /></div>
-        <div class="field" style="max-width:140px"><label>مدة الكود (أيام)</label><input type="number" min="1" max="365" value=${f.code_days} onInput=${(e) => setF({ ...f, code_days: +e.target.value || 7 })} /></div>`}
+        <div class="field" style="max-width:220px"><label>نوع الكود</label><select value=${f.code_tier} onChange=${(e) => setF({ ...f, code_tier: e.target.value })}><option value="trial">تجربة كاملة لمدة محددة</option><option value="free">الخطة المجانية (30 دقيقة شهريًا)</option></select></div>
+        <div class="field" style="max-width:140px"><label>مدة الكود (أيام)</label><input type="number" min="1" max="3650" value=${f.code_days} onInput=${(e) => setF({ ...f, code_days: +e.target.value || 7 })} /></div>`}
       <div class="field"><label>رد قصير تحت التعليق (اختياري)</label><input value=${f.public_reply} onInput=${(e) => setF({ ...f, public_reply: e.target.value })} /></div>
       <button class="primary" disabled=${busy || !f.keyword.trim() || !f.message.trim() || (withCode && (!f.code_server.trim() || !f.code_key.trim()))} onClick=${add}>إضافة</button>
     </div>`}

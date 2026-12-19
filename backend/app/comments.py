@@ -160,7 +160,8 @@ def _message(session: Session, rule: CommentRule, c: SocialComment, http=None) -
     if not c.trial_code:
         key = decrypt(rule.code_key_enc) if rule.code_key_enc else ""
         c.trial_code = trial_codes.issue(rule.code_server, key, rule.code_days or 7,
-                                         note=f"{c.platform} · {c.author_name}"[:120], http=http)
+                                         note=f"{c.platform} · {c.author_name}"[:120], http=http,
+                                         tier=rule.code_tier or "trial")
         session.commit()
     return rule.message.replace(trial_codes.PLACEHOLDER, c.trial_code)
 

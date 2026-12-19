@@ -8,6 +8,9 @@ token) and sends it in the private reply.
 import httpx
 
 PLACEHOLDER = "{code}"
+# trial: full app for `days` days. free: Moeen's free plan (30 managed minutes a month, watermark); the server
+# sets its minutes, device count and wallet itself for tier "free".
+TIERS = ("trial", "free")
 
 
 class TrialCodeError(RuntimeError):
@@ -18,14 +21,19 @@ def wants_code(message: str) -> bool:
     return PLACEHOLDER in (message or "")
 
 
-def issue(server: str, admin_key: str, days: int = 7, note: str = "", http: httpx.Client | None = None) -> str:
-    """One new trial code (one device, `days` days from activation) from the activation server."""
+def issue(server: str, admin_key: str, days: int = 7, note: str = "", http: httpx.Client | None = None,
+          tier: str = "trial") -> str:
+    """One new code (one device, `days` days from activation) of the given tier from the activation server."""
     server, admin_key = (server or "").strip().rstrip("/"), (admin_key or "").strip()
     if not server or not admin_key:
         raise TrialCodeError("خادم أكواد التجربة غير مضبوط في القاعدة: أدخل عنوانه ورمز الإدارة")
     days = max(1, int(days or 7))
-    body = {"count": 1, "days": days, "max_days": days, "tier": "trial", "max_devices": 1,
-            "plan": f"تجربة · {days} أيام", "note": (note or "تعليق «تجربة»")[:120]}
+    tier = tier if tier in TIERS else "trial"
+    body = {"count": 1, "days": days, "max_days": days, "tier": tier, "max_devices": 1,
+            "plan": f"تجربة · {days} أيام" if tier == "trial" else f"مجاني · 30 دقيقة شهريًا · {days} يومًا",
+            "note": (note or "تعليق «تجربة»")[:120]}
+    if tier == "free":
+        body["managed"] = True
     client = http or httpx.Client(timeout=20)
     try:
         r = client.post(f"{server}/admin/codes", json=body, headers={"authorization": f"Bearer {admin_key}"})
