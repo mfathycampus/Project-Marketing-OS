@@ -114,6 +114,9 @@ class AIOrchestrator:
             f"item {i + 1}: {FORMAT_TEXT[f]} | {prompt_line(tests[i], voice=bool(charter))}"
             + (f" | conviction: {convictions[i]}" if convictions else "")
             for i, f in enumerate(formats)) + "\n</item_formats>")
+        standing = voice.standing(project)  # the brand's fixed closing line is the post's one call to action
+        if standing:
+            user_message += "\n\n" + voice.standing_prompt(standing)
         said = recent_phrases(self.session, project_id)
         if said:
             user_message += "\n\n<recent_video_lines>\n" + "\n".join(f"- {x}" for x in said) + "\n</recent_video_lines>"
@@ -173,7 +176,8 @@ class AIOrchestrator:
                     planned_date=start + timedelta(days=item.day_offset),
                     headline=item.headline,
                     caption=item.caption,
-                    cta=item.cta,
+                    cta=(standing.standing_cta_short.strip() if standing and standing.standing_cta_short.strip()
+                         else item.cta),
                     design={**item.design.model_dump(),
                             "video_media": [m if m in known_media else "" for m in item.design.video_media],
                             "story_format": formats[n % len(formats)], **tests[n % len(tests)],

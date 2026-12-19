@@ -49,6 +49,14 @@ class VoiceCharter(BaseModel):
     persona: str = Field(default="", max_length=400)  # who speaks: e.g. «أنا محمد، بنيت معين بنفسي»
     convictions: list[Conviction] = Field(default_factory=list, max_length=5)
     no_price: bool = True  # never repeat the price or push a sale
+    # the standing call to action (Moeen, Dec 2026): one fixed closing line on every Facebook/Instagram post, e.g.
+    # «حمّل معين من هنا: https://is.gd/4JNSFO واكتب «تجربة» في تعليق وأبعت لك كود تفعيل التجربة المجانية 7 أيام.»
+    # It is the post's one call to action, and works whether or not the fixed voice is switched on.
+    standing_cta: str = Field(default="", max_length=400)  # added to the end of every caption (Facebook, Instagram)
+    standing_cta_short: str = Field(default="", max_length=40)  # on the design / last video scene: «اكتب تجربة بالتعليقات»
+    standing_cta_since: str = ""  # set by the server when the line is first saved
+    cta_backfill: bool = False  # the page comments the line on every Facebook/Instagram post, new and old
+    standing_cta_in_caption: bool = True  # ...and/or it ends the caption of every new post
 
 
 def get(project) -> VoiceCharter | None:
@@ -61,6 +69,40 @@ def get(project) -> VoiceCharter | None:
         return None
     charter.convictions = [c for c in charter.convictions if c.title.strip()]  # a blank row from the form
     return charter if charter.enabled and charter.convictions else None
+
+
+STANDING_CTA_PLATFORMS = ("facebook", "instagram")  # where «تجربة» comments are read and answered
+
+
+def standing(project) -> VoiceCharter | None:
+    """The brand's saved charter when it has a standing call to action (on or off the fixed voice), else None."""
+    brand = getattr(project, "brand_profile", None)
+    try:
+        charter = VoiceCharter.model_validate((getattr(brand, "voice_charter", None) or {}) if brand else {})
+    except ValueError:
+        return None
+    return charter if charter.standing_cta.strip() else None
+
+
+def with_standing_cta(caption: str, charter: VoiceCharter | None, platform: str, limit: int = 2200) -> str:
+    """The caption ending with the standing call to action, once (not added again, nor past the platform limit)."""
+    line = (charter.standing_cta.strip() if charter and charter.standing_cta_in_caption else "")
+    if not line or platform not in STANDING_CTA_PLATFORMS:
+        return caption
+    links = re.findall(r"https?://\S+", line)
+    if line in caption or any(u.rstrip(".،,)»") in caption for u in links):
+        return caption
+    out = f"{caption.rstrip()}\n\n{line}"
+    return out if len(out) <= limit else caption
+
+
+def standing_prompt(charter: VoiceCharter) -> str:
+    """Told to the model so the post keeps exactly one call to action: the fixed line, added by the code."""
+    return ("<standing_cta>\nEvery Facebook/Instagram caption ends with this fixed line, added automatically after "
+            f"your caption: «{charter.standing_cta.strip()}». It is the post's only call to action: do not write "
+            "another call to action, link or 'comment' request in the caption, and do not repeat this line."
+            + (f" The cta field is exactly: «{charter.standing_cta_short.strip()}»." if charter.standing_cta_short.strip()
+               else "") + "\n</standing_cta>")
 
 
 def context_block(charter: VoiceCharter) -> str:

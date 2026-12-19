@@ -249,6 +249,11 @@ class MetaClient:
         path = f"/{comment_id}/replies" if platform == "instagram" else f"/{comment_id}/comments"
         return self._call("POST", _graph(path), data={"message": text, "access_token": token}).get("id", "")
 
+    def comment_on_post(self, platform: str, object_id: str, token: str, text: str) -> str:
+        """The page's own top-level comment on one of its posts; returns the comment's id."""
+        return self._call("POST", _graph(f"/{object_id}/comments"),
+                          data={"message": text, "access_token": token}).get("id", "")
+
     def private_reply(self, page_id: str, token: str, comment_id: str, text: str) -> str:
         """Meta's "private reply": one private message to the person who wrote the comment (Facebook and
         Instagram both go through the Page), allowed once per comment and within 7 days of it."""

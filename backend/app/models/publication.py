@@ -31,6 +31,10 @@ class Publication(Base, IdMixin, TimestampMixin):
     external_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # the page's own comment with the standing call to action, added to a post published before it was in captions
+    cta_comment_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    cta_commented_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    comments_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PublicationAttempt(Base, IdMixin):

@@ -129,15 +129,18 @@ def list_publications(project_id: uuid.UUID, status: str | None = None, since: d
     # one query for all items (with their platform variants) and one for their campaigns, instead of two per row;
     # _out's session.get() then finds them in the session instead of asking the database again
     item_ids = {p.content_item_id for p in pubs}
-    ctx = None
+    ctx, keep = None, []
     if item_ids:
         items = session.scalars(select(ContentItem).where(ContentItem.id.in_(item_ids))
                                 .options(selectinload(ContentItem.variants))).all()
-        session.scalars(select(Campaign).where(Campaign.id.in_({i.campaign_id for i in items}))).all()
+        # held until the rows are built: the session's identity map is weak, so unreferenced rows can be dropped
+        keep = session.scalars(select(Campaign).where(Campaign.id.in_({i.campaign_id for i in items}))).all()
         # the pre-flight lookups (design, video, connections) for every scheduled row at once
         ctx = preflight.prefetch(session, [i for i in items if i.id in {p.content_item_id for p in pubs
                                                                          if p.status == "scheduled"}])
-    return [_out(session, p, ctx) for p in pubs]
+    out = [_out(session, p, ctx) for p in pubs]
+    del keep
+    return out
 
 
 @router.post("/publications/{pub_id}/cancel")

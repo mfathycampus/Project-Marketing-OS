@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     publish_poll_interval_s: float = 5.0
     comments_poll_minutes: float = 15.0  # how often new comments on recent Meta posts are read (0 = never)
     comments_days: int = 14  # comments are read on posts published in the last N days
+    cta_watch_days: int = 90  # ...and on older posts that got the standing call-to-action comment, for N days after it
+    old_posts_check_minutes: float = 60.0  # how often those older posts are read (fewer calls to Meta)
+    cta_backfill_per_run: int = 5  # older posts that get the call-to-action comment per comments check
     metrics_refresh_hours: float = 6.0  # how often results of published Meta posts are fetched (0 = never)
     publish_default_time: str = "19:00"  # local project time
     auto_schedule_on_approval: bool = True  # create platform publications after approval
