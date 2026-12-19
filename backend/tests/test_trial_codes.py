@@ -110,7 +110,15 @@ def test_standing_cta_ends_every_meta_caption_once(client, session, fake_llm):
     assert caption_for(item, "facebook").count("https://is.gd/4JNSFO") == 1
 
 
-def test_older_posts_get_the_line_as_a_comment_then_are_watched(client, session, fake_llm, monkeypatch):
+def test_caption_line_can_be_switched_off(client, session, fake_llm):
+    pid = with_voice(client, {"standing_cta": LINE, "standing_cta_in_caption": False})
+    fake_llm.responses.append(campaign_payload(n=1))
+    r = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1})
+    item = session.get(ContentItem, uuid.UUID(r.json()["items"][0]["id"]))
+    assert "is.gd" not in caption_for(item, "instagram")
+
+
+def test_every_post_new_and_old_gets_the_line_as_a_comment(client, session, fake_llm, monkeypatch):
     pid, iid, pub = _setup(client, session, fake_llm)
     pub.published_at = NOW - timedelta(days=40)  # past the 14 days comments are normally read
     session.commit()
@@ -134,3 +142,9 @@ def test_older_posts_get_the_line_as_a_comment_then_are_watched(client, session,
     assert svc.sync(session, uuid.UUID(pid), fake)["new"] == 1  # now watched
     p = session.get(Publication, pub.id)
     assert p.cta_comment_id == "PC1" and p.comments_checked_at is not None
+    new = Publication(content_item_id=pub.content_item_id, project_id=pub.project_id, platform="facebook",
+                      provider="meta", status="published", scheduled_at=NOW, published_at=NOW, external_id="F9")
+    session.add(new)
+    session.commit()
+    assert svc.backfill_cta(session, uuid.UUID(pid), fake)["commented"] == 1  # a post published after the line too
+    assert fake.posted[-1] == ("facebook", "F9", LINE)

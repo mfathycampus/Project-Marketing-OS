@@ -54,8 +54,9 @@ class VoiceCharter(BaseModel):
     # It is the post's one call to action, and works whether or not the fixed voice is switched on.
     standing_cta: str = Field(default="", max_length=400)  # added to the end of every caption (Facebook, Instagram)
     standing_cta_short: str = Field(default="", max_length=40)  # on the design / last video scene: «اكتب تجربة بالتعليقات»
-    standing_cta_since: str = ""  # set by the server when the line is first saved: posts before it never had it
-    cta_backfill: bool = False  # add the line as the page's comment on posts published before `since`
+    standing_cta_since: str = ""  # set by the server when the line is first saved
+    cta_backfill: bool = False  # the page comments the line on every Facebook/Instagram post, new and old
+    standing_cta_in_caption: bool = True  # ...and/or it ends the caption of every new post
 
 
 def get(project) -> VoiceCharter | None:
@@ -85,7 +86,7 @@ def standing(project) -> VoiceCharter | None:
 
 def with_standing_cta(caption: str, charter: VoiceCharter | None, platform: str, limit: int = 2200) -> str:
     """The caption ending with the standing call to action, once (not added again, nor past the platform limit)."""
-    line = (charter.standing_cta.strip() if charter else "")
+    line = (charter.standing_cta.strip() if charter and charter.standing_cta_in_caption else "")
     if not line or platform not in STANDING_CTA_PLATFORMS:
         return caption
     links = re.findall(r"https?://\S+", line)

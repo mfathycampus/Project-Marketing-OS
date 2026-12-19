@@ -224,12 +224,13 @@ def retry_rule(session: Session, c: SocialComment, client=None, now: datetime | 
     return apply_rules(session, c, client, now)
 
 
-# ---------- the standing call to action on older posts ----------
+# ---------- the standing call to action as the page's comment on every post ----------
 def backfill_cta(session: Session, project_id: uuid.UUID | None = None, client=None, now: datetime | None = None,
                  limit: int | None = None) -> dict:
-    """Add the brand's standing call to action as the page's own comment on posts published before the line was
-    part of every caption (only where the brand switched this on). A few posts per run, newest first, so Meta
-    does not see a burst; those posts are then watched for «تجربة» comments (sync)."""
+    """Add the brand's standing call to action as the page's own comment on every published post that does not
+    have it yet, new and old (only where the brand switched this on). A few posts per run, newest first, so a new
+    post gets it within one run and Meta does not see a burst; those posts are then watched for «تجربة»
+    comments (sync)."""
     from app.content import voice
     from app.models import Project
 
@@ -242,11 +243,10 @@ def backfill_cta(session: Session, project_id: uuid.UUID | None = None, client=N
         charter = voice.standing(session.get(Project, pid))
         if not charter or not charter.cta_backfill:
             continue
-        since = _parse_time(charter.standing_cta_since) or now
         todo = list(session.scalars(select(Publication).where(
             Publication.project_id == pid, Publication.status == "published",
             Publication.platform.in_(PLATFORMS), Publication.external_id.is_not(None),
-            Publication.cta_comment_id.is_(None), Publication.published_at < since)
+            Publication.cta_comment_id.is_(None))
             .order_by(Publication.published_at.desc())))
         for pub in todo:
             if done + failed >= limit:
@@ -283,10 +283,9 @@ def backfill_state(session: Session, project_id: uuid.UUID) -> dict:
     charter = voice.standing(session.get(Project, project_id))
     if not charter:
         return {"on": False, "done": 0, "left": 0}
-    since = _parse_time(charter.standing_cta_since) or utcnow()
     base = select(func.count()).select_from(Publication).where(
         Publication.project_id == project_id, Publication.status == "published",
-        Publication.platform.in_(PLATFORMS), Publication.external_id.is_not(None), Publication.published_at < since)
+        Publication.platform.in_(PLATFORMS), Publication.external_id.is_not(None))
     return {"on": charter.cta_backfill,
             "done": session.scalar(base.where(Publication.cta_commented_at.is_not(None))) or 0,
             "left": session.scalar(base.where(Publication.cta_comment_id.is_(None))) or 0}

@@ -87,9 +87,10 @@ function VoiceCharter({ value, onChange }) {
       <button type="button" class="danger" onClick=${() => set("convictions", v.convictions.filter((_, j) => j !== i))}>حذف</button></div>`)}
     ${v.convictions.length < 5 && html`<p><button type="button" onClick=${() => set("convictions", [...v.convictions, { title: "", story: "" }])}>إضافة قناعة</button></p>`}
     <h3>نهاية ثابتة لكل منشور (فيسبوك وإنستغرام)</h3>
-    <p class="muted">بتتضاف آخر كل منشور جديد، وبتبقى هي الدعوة الوحيدة فيه. شغّالة حتى لو الصوت الثابت مقفول.</p>
+    <p class="muted">بتبقى الدعوة الوحيدة في المنشور. شغّالة حتى لو الصوت الثابت مقفول.</p>
     <p><label>الجملة</label><textarea rows="2" value=${v.standing_cta || ""} onInput=${(e) => set("standing_cta", e.target.value)} placeholder="حمّل معين من هنا: https://... واكتب «تجربة» في تعليق وأبعت لك كود التجربة المجانية 7 أيام."></textarea></p>
     <p><label>نسخة قصيرة للتصميم والفيديو (40 حرف)</label><input maxlength="40" value=${v.standing_cta_short || ""} onInput=${(e) => set("standing_cta_short", e.target.value)} placeholder="اكتب «تجربة» في التعليقات" /></p>
-    <p><label><input type="checkbox" checked=${!!v.cta_backfill} onChange=${(e) => set("cta_backfill", e.target.checked)} /> اكتبها كتعليق على المنشورات القديمة كمان</label></p>
+    <p><label><input type="checkbox" checked=${!!v.cta_backfill} onChange=${(e) => set("cta_backfill", e.target.checked)} /> الصفحة تكتبها تعليق على كل منشور (الجديد أول ما يتنشر، والقديم)</label>
+      <label style="margin-inline-start:16px"><input type="checkbox" checked=${v.standing_cta_in_caption !== false} onChange=${(e) => set("standing_cta_in_caption", e.target.checked)} /> وكمان في آخر نص كل منشور جديد</label></p>
   </fieldset>`;
 }
