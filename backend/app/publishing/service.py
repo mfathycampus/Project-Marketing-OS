@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.config import settings
 from app.content.state_machine import ContentStatus
@@ -36,17 +36,39 @@ def platforms_of(item: ContentItem) -> list[str]:
 HASHTAG_PLATFORMS = ("instagram", "facebook", "linkedin", "tiktok", "x")
 
 
+def _standing(item: ContentItem):
+    """The brand's standing call to action, looked up once per project for a few seconds (a page of 100 posts
+    asks once, and a long-lived session still sees a change soon)."""
+    import time as _time
+
+    from app.content import voice
+
+    db = object_session(item)
+    if db is None or not item.project_id:
+        return None
+    cache = db.info.setdefault("standing_cta", {})
+    hit = cache.get(item.project_id)
+    if hit and _time.monotonic() - hit[0] < 30:
+        return hit[1]
+    charter = voice.standing(db.get(Project, item.project_id))
+    cache[item.project_id] = (_time.monotonic(), charter)
+    return charter
+
+
 def caption_for(item: ContentItem, platform: str) -> str:
-    """The caption as published: the platform's variant (or the main caption) plus the item's hashtags, as many
-    as fit the platform's limit."""
+    """The caption as published: the platform's variant (or the main caption), the brand's standing call to
+    action (Facebook, Instagram), then the item's hashtags, as many as fit the platform's limit."""
     from app.ai.orchestrator import clean_hashtags
     from app.ai.schemas import CAPTION_LIMITS
 
+    from app.content import voice
+
+    limit = CAPTION_LIMITS.get(platform, 2200)
     caption = next((v.caption for v in item.variants if v.platform == platform), item.caption)
+    caption = voice.with_standing_cta(caption, _standing(item), platform, limit)  # the fixed closing line
     tags = [t for t in clean_hashtags((item.design or {}).get("hashtags") or []) if t not in caption]
     if platform not in HASHTAG_PLATFORMS or not tags:
         return caption
-    limit = CAPTION_LIMITS.get(platform, 2200)
     while tags and len(caption) + 2 + len(" ".join(tags)) > limit:
         tags.pop()
     return f"{caption}\n\n{' '.join(tags)}" if tags else caption

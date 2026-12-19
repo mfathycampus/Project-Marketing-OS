@@ -86,5 +86,10 @@ function VoiceCharter({ value, onChange }) {
       <div class="field" style="flex:2"><label>اللحظات التي عشتها</label><textarea value=${c.story} onInput=${(e) => setC(i, "story", e.target.value)}></textarea></div>
       <button type="button" class="danger" onClick=${() => set("convictions", v.convictions.filter((_, j) => j !== i))}>حذف</button></div>`)}
     ${v.convictions.length < 5 && html`<p><button type="button" onClick=${() => set("convictions", [...v.convictions, { title: "", story: "" }])}>إضافة قناعة</button></p>`}
+    <h3>نهاية ثابتة لكل منشور (فيسبوك وإنستغرام)</h3>
+    <p class="muted">بتتضاف آخر كل منشور جديد، وبتبقى هي الدعوة الوحيدة فيه. شغّالة حتى لو الصوت الثابت مقفول.</p>
+    <p><label>الجملة</label><textarea rows="2" value=${v.standing_cta || ""} onInput=${(e) => set("standing_cta", e.target.value)} placeholder="حمّل معين من هنا: https://... واكتب «تجربة» في تعليق وأبعت لك كود التجربة المجانية 7 أيام."></textarea></p>
+    <p><label>نسخة قصيرة للتصميم والفيديو (40 حرف)</label><input maxlength="40" value=${v.standing_cta_short || ""} onInput=${(e) => set("standing_cta_short", e.target.value)} placeholder="اكتب «تجربة» في التعليقات" /></p>
+    <p><label><input type="checkbox" checked=${!!v.cta_backfill} onChange=${(e) => set("cta_backfill", e.target.checked)} /> اكتبها كتعليق على المنشورات القديمة كمان</label></p>
   </fieldset>`;
 }

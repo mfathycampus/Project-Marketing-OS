@@ -14,9 +14,10 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app import trial_codes
 from app.ai.orchestrator import normalize_ar
 from app.config import settings
 from app.db import utcnow
@@ -102,9 +103,12 @@ def sync(session: Session, project_id: uuid.UUID | None = None, client=None, now
     """Read new comments on recent posts and run the keyword rules on them."""
     now = now or utcnow()
     client = _client(client)
+    recent = now - timedelta(days=settings.comments_days)
+    # older posts are read too once they got the standing call-to-action comment ("write تجربة"), less often
     q = select(Publication).where(Publication.status == "published", Publication.platform.in_(PLATFORMS),
                                   Publication.external_id.is_not(None),
-                                  Publication.published_at >= now - timedelta(days=settings.comments_days))
+                                  or_(Publication.published_at >= recent,
+                                      Publication.cta_commented_at >= now - timedelta(days=settings.cta_watch_days)))
     if project_id:
         q = q.where(Publication.project_id == project_id)
     found, errors, fresh = 0, 0, []
@@ -112,6 +116,11 @@ def sync(session: Session, project_id: uuid.UUID | None = None, client=None, now
         conn = _active(session, pub.project_id, pub.platform)
         if conn is None:
             continue
+        checked = _aware(pub.comments_checked_at)
+        if (project_id is None and _aware(pub.published_at) and _aware(pub.published_at) < recent and checked
+                and now - checked < timedelta(minutes=settings.old_posts_check_minutes)):
+            continue
+        pub.comments_checked_at = now
         try:
             rows = client.comments(pub.platform, pub.external_id, decrypt(conn.token_enc))
         except Exception as exc:  # noqa: BLE001 - one post must not stop the rest
@@ -143,7 +152,21 @@ def rules_for(session: Session, project_id: uuid.UUID) -> list[CommentRule]:
                                 .order_by(CommentRule.created_at)))
 
 
-def apply_rules(session: Session, c: SocialComment, client=None, now: datetime | None = None) -> bool:
+def _message(session: Session, rule: CommentRule, c: SocialComment, http=None) -> str:
+    """The rule's private message; {code} becomes a new trial code for this person (kept on the comment, so a
+    retry sends the same code instead of issuing another)."""
+    if not trial_codes.wants_code(rule.message):
+        return rule.message
+    if not c.trial_code:
+        key = decrypt(rule.code_key_enc) if rule.code_key_enc else ""
+        c.trial_code = trial_codes.issue(rule.code_server, key, rule.code_days or 7,
+                                         note=f"{c.platform} · {c.author_name}"[:120], http=http)
+        session.commit()
+    return rule.message.replace(trial_codes.PLACEHOLDER, c.trial_code)
+
+
+def apply_rules(session: Session, c: SocialComment, client=None, now: datetime | None = None,
+                code_http=None) -> bool:
     """Send the first matching rule's private message (and public reply). True when a rule matched."""
     now = now or utcnow()
     pub = session.get(Publication, c.publication_id) if c.publication_id else None
@@ -171,13 +194,17 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
             errors.append("لا توجد صفحة فيسبوك مربوطة لإرسال الرسالة")
     else:
         try:
-            client.private_reply(page_id, token, c.external_id, rule.message)
+            client.private_reply(page_id, token, c.external_id, _message(session, rule, c, code_http))
             c.dm_status = "sent"
             rule.sent_count = (rule.sent_count or 0) + 1
+        except trial_codes.TrialCodeError as exc:
+            c.dm_status = "failed"
+            errors.append(str(exc))
         except Exception as exc:  # noqa: BLE001
             c.dm_status = "failed"
             errors.append(explain(exc, "dm"))
-    if rule.public_reply.strip():
+    # "we sent you a message" is only said when the message went (or went before, to the same person)
+    if rule.public_reply.strip() and c.dm_status != "failed" and not c.reply_external_id:
         try:
             c.reply_external_id = client.reply_comment(c.platform, c.external_id, token, rule.public_reply.strip())
             c.reply_text, c.replied_at = rule.public_reply.strip(), now
@@ -187,6 +214,82 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
     c.status = "sent" if (c.dm_status == "sent" or c.replied_at) else ("failed" if errors else "ignored")
     session.commit()
     return True
+
+
+def retry_rule(session: Session, c: SocialComment, client=None, now: datetime | None = None) -> bool:
+    """Send a rule's message again after it failed (e.g. the code server was not set yet). Same code if one was
+    already issued. False when the comment is not a failed rule message."""
+    if c.dm_status != "failed" or not c.dm_rule_id:
+        return False
+    return apply_rules(session, c, client, now)
+
+
+# ---------- the standing call to action on older posts ----------
+def backfill_cta(session: Session, project_id: uuid.UUID | None = None, client=None, now: datetime | None = None,
+                 limit: int | None = None) -> dict:
+    """Add the brand's standing call to action as the page's own comment on posts published before the line was
+    part of every caption (only where the brand switched this on). A few posts per run, newest first, so Meta
+    does not see a burst; those posts are then watched for «تجربة» comments (sync)."""
+    from app.content import voice
+    from app.models import Project
+
+    now = now or utcnow()
+    client = _client(client)
+    limit = settings.cta_backfill_per_run if limit is None else limit
+    done, failed, left = 0, 0, 0
+    pids = [project_id] if project_id else list(session.scalars(select(Project.id)))
+    for pid in pids:
+        charter = voice.standing(session.get(Project, pid))
+        if not charter or not charter.cta_backfill:
+            continue
+        since = _parse_time(charter.standing_cta_since) or now
+        todo = list(session.scalars(select(Publication).where(
+            Publication.project_id == pid, Publication.status == "published",
+            Publication.platform.in_(PLATFORMS), Publication.external_id.is_not(None),
+            Publication.cta_comment_id.is_(None), Publication.published_at < since)
+            .order_by(Publication.published_at.desc())))
+        for pub in todo:
+            if done + failed >= limit:
+                left += 1
+                continue
+            conn = _active(session, pid, pub.platform)
+            if conn is None:
+                left += 1
+                continue
+            try:
+                cid = client.comment_on_post(pub.platform, pub.external_id, decrypt(conn.token_enc),
+                                             charter.standing_cta.strip())
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                conn.comments_error = explain(exc)
+                code = getattr(exc, "code", None)
+                if code in PERMISSION_CODES or code == 190:
+                    session.commit()
+                    left += len(todo)  # the account cannot comment: stop until it is fixed
+                    break
+                pub.cta_comment_id = "-"  # this post refuses comments (deleted, comments off): not tried again
+                session.commit()
+                continue
+            pub.cta_comment_id, pub.cta_commented_at = cid or "-", now
+            done += 1
+            session.commit()
+    return {"commented": done, "failed": failed, "left": left}
+
+
+def backfill_state(session: Session, project_id: uuid.UUID) -> dict:
+    from app.content import voice
+    from app.models import Project
+
+    charter = voice.standing(session.get(Project, project_id))
+    if not charter:
+        return {"on": False, "done": 0, "left": 0}
+    since = _parse_time(charter.standing_cta_since) or utcnow()
+    base = select(func.count()).select_from(Publication).where(
+        Publication.project_id == project_id, Publication.status == "published",
+        Publication.platform.in_(PLATFORMS), Publication.external_id.is_not(None), Publication.published_at < since)
+    return {"on": charter.cta_backfill,
+            "done": session.scalar(base.where(Publication.cta_commented_at.is_not(None))) or 0,
+            "left": session.scalar(base.where(Publication.cta_comment_id.is_(None))) or 0}
 
 
 # ---------- AI answers (wait for approval) ----------
@@ -246,7 +349,7 @@ def as_dict(session: Session, c: SocialComment, items: dict | None = None) -> di
     return {"id": str(c.id), "platform": c.platform, "author": c.author_name, "text": c.text,
             "at": _aware(c.commented_at).isoformat() if c.commented_at else None, "status": c.status, "kind": c.kind,
             "reply": c.reply_text, "replied_at": _aware(c.replied_at).isoformat() if c.replied_at else None,
-            "handled_by": c.handled_by, "dm_status": c.dm_status, "error": c.error,
+            "handled_by": c.handled_by, "dm_status": c.dm_status, "error": c.error, "trial_code": c.trial_code,
             "post": {"headline": item.headline if item else "", "url": pub.external_url if pub else None}}
 
 
@@ -267,12 +370,19 @@ def state(session: Session, project_id: uuid.UUID) -> dict:
                                                            SocialConnection.platform.in_(PLATFORMS))).all()
     return {"connected": [c.platform for c in conns if c.status == "active"],
             "errors": {c.platform: c.comments_error for c in conns if c.comments_error},
-            "polling_minutes": settings.comments_poll_minutes}
+            "polling_minutes": settings.comments_poll_minutes, "cta_backfill": backfill_state(session, project_id)}
 
 
 def run_all(session: Session, client=None, llm=None) -> dict:
-    """The worker's step: read comments for every project, then draft answers where the AI is available."""
-    res = sync(session, client=client)
+    """The worker's step: add the standing call to action to a few older posts, read comments for every project,
+    then draft answers where the AI is available."""
+    try:
+        cta = backfill_cta(session, client=client)
+    except Exception:  # noqa: BLE001 - reading comments must still run
+        session.rollback()
+        log.exception("comments: call-to-action backfill failed")
+        cta = {}
+    res = sync(session, client=client) | {"cta_comments": cta.get("commented", 0)}
     drafted = 0
     pids = set(session.scalars(select(SocialComment.project_id).where(SocialComment.status == "new").distinct()))
     if pids:

@@ -1,0 +1,136 @@
+"""«اكتب تجربة في تعليق»: a new trial code per person from the app's activation server, sent privately; the
+standing call to action at the end of every Facebook/Instagram caption; and the same line added as a comment on
+older posts, which are then watched for «تجربة» comments."""
+import json
+import uuid
+from datetime import timedelta
+
+import httpx
+
+from app import comments as svc
+from app import trial_codes
+from app.models import CommentRule, ContentItem, Publication, SocialComment
+from app.publishing.service import caption_for
+from tests.test_api import REQ, campaign_payload
+from tests.test_comments import NOW, FakeMeta, _row, _setup, key  # noqa: F401 - key: the encryption key fixture
+from tests.test_owner_voice import with_voice
+
+LINE = "حمّل معين من هنا: https://is.gd/4JNSFO واكتب «تجربة» في تعليق وأبعت لك كود تفعيل التجربة المجانية 7 أيام."
+SERVER = "https://vtaw-license.example.workers.dev"
+REAL_CLIENT = httpx.Client
+
+
+class CodeServer:
+    def __init__(self, status=200):
+        self.status, self.calls, self.n = status, [], 0
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append((str(request.url), request.headers.get("authorization"), json.loads(request.content)))
+        if self.status != 200:
+            return httpx.Response(self.status, json={"error": "رمز الإدارة غير صحيح."})
+        self.n += 1
+        return httpx.Response(200, json={"ok": True, "codes": [f"VTAW-AAAA-BBBB-CCCC-{self.n:04d}"]})
+
+    def client(self):
+        return REAL_CLIENT(transport=httpx.MockTransport(self.handler))
+
+
+def _code_rule(client, pid, **kw):
+    return client.post(f"/api/v1/projects/{pid}/comment-rules", json={
+        "keyword": "تجربة", "message": "أهلًا! كود تجربتك المجانية 7 أيام: {code}\nحمّل معين: https://is.gd/4JNSFO",
+        "public_reply": "بعتنالك الكود في رسالة خاصة 📩", "code_server": SERVER, "code_key": "ADMIN", **kw})
+
+
+def test_issue_asks_the_server_for_one_trial_code():
+    srv = CodeServer()
+    code = trial_codes.issue(SERVER + "/", "ADMIN", 7, note="instagram · sara", http=srv.client())
+    assert code == "VTAW-AAAA-BBBB-CCCC-0001"
+    url, auth, body = srv.calls[0]
+    assert url == SERVER + "/admin/codes" and auth == "Bearer ADMIN"
+    assert body["days"] == 7 and body["count"] == 1 and body["tier"] == "trial" and body["max_devices"] == 1
+
+
+def test_trial_comment_gets_its_own_code_once_per_person(client, session, fake_llm, monkeypatch):
+    pid, iid, pub = _setup(client, session, fake_llm)
+    r = _code_rule(client, pid)
+    assert r.status_code == 201, r.text
+    assert r.json()["gives_code"] and r.json()["has_code_key"] and "code_key" not in r.json()
+    srv = CodeServer()
+    monkeypatch.setattr(trial_codes.httpx, "Client", lambda **kw: srv.client())
+    fake = FakeMeta({"M1": [_row("C1", "تجربه"), _row("C2", "عايز تجربة", author="ali"),
+                            _row("C3", "تجربة لو سمحت")]})  # sara again: no second code
+    assert svc.sync(session, uuid.UUID(pid), fake)["by_rule"] == 3
+    assert [d[2].split(": ")[1].split("\n")[0] for d in fake.dms] == ["VTAW-AAAA-BBBB-CCCC-0001",
+                                                                       "VTAW-AAAA-BBBB-CCCC-0002"]
+    assert "{code}" not in fake.dms[0][2] and len(srv.calls) == 2
+    c1 = session.query(SocialComment).filter_by(external_id="C1").one()
+    assert c1.trial_code == "VTAW-AAAA-BBBB-CCCC-0001" and c1.status == "sent"
+    assert session.query(SocialComment).filter_by(external_id="C3").one().dm_status == "skipped"
+
+
+def test_code_server_refusal_is_explained_no_false_reply_and_retry_works(client, session, fake_llm, monkeypatch):
+    pid, iid, pub = _setup(client, session, fake_llm)
+    _code_rule(client, pid)
+    srv = CodeServer(status=401)
+    monkeypatch.setattr(trial_codes.httpx, "Client", lambda **kw: srv.client())
+    fake = FakeMeta({"M1": [_row("C1", "تجربة")]})
+    svc.sync(session, uuid.UUID(pid), fake)
+    c = session.query(SocialComment).filter_by(external_id="C1").one()
+    assert (c.status, c.dm_status) == ("failed", "failed") and "رمز الإدارة" in c.error
+    assert fake.dms == [] and fake.replies == []  # never "we sent you the code" when nothing was sent
+    srv.status = 200
+    monkeypatch.setattr(svc, "_client", lambda c=None: fake)
+    r = client.post(f"/api/v1/comments/{c.id}/retry")
+    assert r.status_code == 200 and r.json()["status"] == "sent" and r.json()["trial_code"]
+    assert len(fake.dms) == 1 and len(fake.replies) == 1
+
+
+def test_a_code_rule_needs_its_server(client, session, fake_llm):
+    pid, iid, pub = _setup(client, session, fake_llm)
+    r = client.post(f"/api/v1/projects/{pid}/comment-rules", json={"keyword": "تجربة", "message": "كودك: {code}"})
+    assert r.status_code == 422
+    r = _code_rule(client, pid, code_server="http://insecure")
+    assert r.status_code == 422
+
+
+def test_standing_cta_ends_every_meta_caption_once(client, session, fake_llm):
+    pid = with_voice(client, {"enabled": False, "standing_cta": LINE, "standing_cta_short": "اكتب «تجربة» بالتعليقات"})
+    saved = client.get(f"/api/v1/projects/{pid}/brand-brain").json()["brand"]["voice_charter"]
+    assert saved["standing_cta_since"]  # stamped by the server
+    fake_llm.responses.append(campaign_payload(n=1))
+    r = client.post(f"/api/v1/projects/{pid}/campaigns", json={**REQ, "post_count": 1})
+    assert r.status_code == 201, r.text
+    assert "<standing_cta>" in fake_llm.calls[0].user_message
+    item = session.get(ContentItem, uuid.UUID(r.json()["items"][0]["id"]))
+    assert item.cta == "اكتب «تجربة» بالتعليقات"
+    cap = caption_for(item, "instagram")
+    assert cap.count("https://is.gd/4JNSFO") == 1 and LINE in cap
+    assert "is.gd" not in caption_for(item, "linkedin")  # «تجربة» comments are not read there
+    item.caption = item.caption + "\nhttps://is.gd/4JNSFO"
+    assert caption_for(item, "facebook").count("https://is.gd/4JNSFO") == 1
+
+
+def test_older_posts_get_the_line_as_a_comment_then_are_watched(client, session, fake_llm, monkeypatch):
+    pid, iid, pub = _setup(client, session, fake_llm)
+    pub.published_at = NOW - timedelta(days=40)  # past the 14 days comments are normally read
+    session.commit()
+    client.put(f"/api/v1/projects/{pid}/brand", json={"name": "معين", "voice_charter": {
+        "standing_cta": LINE, "cta_backfill": True}})
+
+    class Commenting(FakeMeta):
+        posted = []
+
+        def comment_on_post(self, platform, object_id, token, text):
+            self.posted.append((platform, object_id, text))
+            return "PC1"
+
+    fake = Commenting({"M1": [_row("C1", "تجربة")]})
+    assert svc.sync(session, uuid.UUID(pid), fake)["new"] == 0  # old post, no line yet: not read
+    monkeypatch.setattr(svc, "_client", lambda c=None: fake)
+    r = client.post(f"/api/v1/projects/{pid}/comments/cta-backfill").json()
+    assert r["commented"] == 1 and r["state"] == {"on": True, "done": 1, "left": 0}
+    assert fake.posted == [("instagram", "M1", LINE)]
+    assert svc.backfill_cta(session, uuid.UUID(pid), fake)["commented"] == 0  # never twice
+    assert svc.sync(session, uuid.UUID(pid), fake)["new"] == 1  # now watched
+    p = session.get(Publication, pub.id)
+    assert p.cta_comment_id == "PC1" and p.comments_checked_at is not None

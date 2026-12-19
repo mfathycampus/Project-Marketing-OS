@@ -128,8 +128,19 @@ def put_brand(project_id: uuid.UUID, body: s.BrandProfileIn, session: Session = 
         keep = set() if "voice_charter" in body.model_fields_set else {"voice_charter"}
         for k, v in body.model_dump(exclude=keep).items():
             setattr(p.brand_profile, k, v)
+    _stamp_standing_cta(p.brand_profile)
     session.commit()
     return p.brand_profile
+
+
+def _stamp_standing_cta(brand: BrandProfile) -> None:
+    """When the standing call to action is first saved, remember when: posts published before it never had it in
+    their caption (they can get it as a comment), posts after it do."""
+    vc = dict(brand.voice_charter or {})
+    if (vc.get("standing_cta") or "").strip() and not vc.get("standing_cta_since"):
+        from app.db import utcnow
+        vc["standing_cta_since"] = utcnow().isoformat()
+        brand.voice_charter = vc
 
 
 @router.put("/projects/{project_id}/audience", response_model=s.AudienceIn)
