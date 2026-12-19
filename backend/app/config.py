@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     publish_default_time: str = "19:00"  # local project time
     auto_schedule_on_approval: bool = True  # create platform publications after approval
     alert_poll_interval_s: float = 300.0
-    alert_webhook_url: str = ""  # optional Slack/Teams-compatible JSON webhook
+    alert_webhook_url: str = ""
+    integration_api_key_hash: str = ""  # SHA-256 hex of Muse API key; empty disables /integration
     telegram_bot_token: str = ""  # optional: notices (approval needed, gaps, failures) to Telegram via @BotFather bot
     telegram_chat_id: str = ""  # your chat id (send /start to the bot, then see docs/autopilot-ar.md)
     ai_monthly_budget_usd: float = 30.0  # per project, unless the project sets its own (0 = no cap)
