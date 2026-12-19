@@ -1,6 +1,6 @@
 /* Brand Brain: brand profile, audience, rules and logos. */
 import { useState, useEffect } from "preact/hooks";
-import { html, api, useFetch, mediaPath, Busy, LogoPicker } from "../lib.js";
+import { html, api, API, useFetch, mediaPath, Busy, LogoPicker } from "../lib.js";
 
 /* ---------- Brand Brain ---------- */
 export function BrandBrain({ pid }) {
@@ -50,6 +50,7 @@ export function BrandBrain({ pid }) {
         <div class="field"><label>الأهداف</label><input value=${aud.goals.join("، ")} onInput=${(e) => A("goals", split(e.target.value))} /></div>
       </div>
       <${VoiceCharter} value=${brand.voice_charter} onChange=${(v) => B("voice_charter", v)} />
+      <${FeatureTopics} pid=${pid} value=${brand.feature_topics} media=${media} onChange=${(v) => B("feature_topics", v)} />
       <p><button class="primary">حفظ</button></p>
     </form>
     <div class="card"><h2>المنتجات والخدمات</h2>
@@ -92,5 +93,39 @@ function VoiceCharter({ value, onChange }) {
     <p><label>نسخة قصيرة للتصميم والفيديو (40 حرف)</label><input maxlength="40" value=${v.standing_cta_short || ""} onInput=${(e) => set("standing_cta_short", e.target.value)} placeholder="اكتب «تجربة» في التعليقات" /></p>
     <p><label><input type="checkbox" checked=${!!v.cta_backfill} onChange=${(e) => set("cta_backfill", e.target.checked)} /> الصفحة تكتبها تعليق على كل منشور (الجديد أول ما يتنشر، والقديم)</label>
       <label style="margin-inline-start:16px"><input type="checkbox" checked=${v.standing_cta_in_caption !== false} onChange=${(e) => set("standing_cta_in_caption", e.target.checked)} /> وكمان في آخر نص كل منشور جديد</label></p>
+  </fieldset>`;
+}
+
+/* The product's features: every post (and every reel) shows one of them in turn, with its own screens
+   (backend content/topics.py), so the content is not about one feature only. */
+function FeatureTopics({ pid, value, media, onChange }) {
+  const rows = value || [];
+  const screens = (media || []).filter((m) => m.kind !== "audio");
+  const setR = (i, k, x) => onChange(rows.map((r, j) => (j === i ? { ...r, [k]: x } : r)));
+  const toggle = (i, id) => {
+    const ids = rows[i].media_ids || [];
+    setR(i, "media_ids", ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id].slice(0, 6));
+  };
+  return html`<fieldset class="card" style="margin:12px 0">
+    <legend>مميزات المنتج (محاور المحتوى)</legend>
+    <p class="muted">كل منشور وكل ريل بيتكلم عن ميزة واحدة من دول بالدور، الأقل ظهورًا الأول، وبيعرض شاشاتها هي. اختار لكل ميزة شاشاتها من <a href=${`#/media?p=${pid}`}>وسائط المشروع</a> (حتى 6).</p>
+    ${rows.map((r, i) => html`<div class="card" style="margin:8px 0">
+      <div class="row">
+        <div class="field" style="flex:0 0 220px"><label>الميزة ${i + 1}</label><input maxlength="80" value=${r.title} onInput=${(e) => setR(i, "title", e.target.value)} placeholder="سجّلني" /></div>
+        <div class="field" style="flex:2"><label>بتعمل إيه ولمين (اللحظة اللي بتوفرها)</label><textarea maxlength="500" value=${r.pitch} onInput=${(e) => setR(i, "pitch", e.target.value)}></textarea></div>
+        <label style="flex:0 0 auto"><input type="checkbox" checked=${r.enabled !== false} onChange=${(e) => setR(i, "enabled", e.target.checked)} /> ضمن الدور</label>
+        <button type="button" class="danger" onClick=${() => onChange(rows.filter((_, j) => j !== i))}>حذف</button>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        ${screens.map((m) => {
+          const on = (r.media_ids || []).includes(m.id);
+          return html`<button type="button" title=${m.description || m.filename} onClick=${() => toggle(i, m.id)}
+            style=${`padding:2px;border-radius:8px;border:2px solid ${on ? "var(--primary, #0F766E)" : "transparent"};opacity:${on ? 1 : 0.55}`}>
+            <img src=${`${API}/media/${m.id}/poster`} alt="" style="height:64px;max-width:90px;object-fit:cover;border-radius:6px" />
+            ${m.kind === "video" && html`<div style="font-size:11px">🎬</div>`}</button>`;
+        })}
+        ${!screens.length && html`<span class="muted">مفيش وسائط في المشروع لسه.</span>`}
+      </div></div>`)}
+    ${rows.length < 16 && html`<p><button type="button" onClick=${() => onChange([...rows, { title: "", pitch: "", media_ids: [], enabled: true }])}>إضافة ميزة</button></p>`}
   </fieldset>`;
 }
