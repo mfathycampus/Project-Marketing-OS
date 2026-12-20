@@ -2,13 +2,18 @@
 
 No publish/approve endpoints exist here by design. Auth is X-API-Key whose
 SHA-256 hex digest is configured as INTEGRATION_API_KEY_HASH (never the raw key).
+
+Media drafts: Muse generates the voiceover/video itself and uploads it here;
+the upload becomes a pending_approval draft only. A human approves it in
+Marketing OS, and the system then schedules/publishes/measures as usual.
 """
 import hashlib
 import hmac
 import uuid
 from datetime import date
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,9 +21,16 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.content.state_machine import ContentStatus
 from app.db import get_session
-from app.models import Campaign, ContentItem, Project, Publication
+from app.media.library import AUDIO_EXT, VIDEO_EXT, MediaError, get_library
+from app.models import Campaign, ContentItem, DesignJob, Project, Publication, VideoAsset
 
 router = APIRouter(prefix="/integration", tags=["integration"])
+
+# Stricter than the media library's 300 MB: Muse uploads short voiceovers/Reels.
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_VIDEO_BYTES = 100 * 1024 * 1024
+PINNED_COMMENT = ("حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق "
+                  "وأبعت لك كود الخطة المجانية: 30 دقيقة كل شهر.")
 
 
 def require_api_key(x_api_key: str = Header(default="")) -> None:
@@ -35,6 +47,17 @@ def _project(session: Session, project_id: uuid.UUID) -> Project:
     if p is None:
         raise HTTPException(404, "project not found")
     return p
+
+
+def _claude_campaign(session: Session, project_id: uuid.UUID) -> Campaign:
+    campaign = session.scalar(select(Campaign).where(
+        Campaign.project_id == project_id, Campaign.name == "Muse drafts"))
+    if campaign is None:
+        campaign = Campaign(project_id=project_id, name="Muse drafts",
+                            objective="drafts for approval", source="manual")
+        session.add(campaign)
+        session.flush()
+    return campaign
 
 
 @router.get("/projects", dependencies=[Depends(require_api_key)])
@@ -81,13 +104,7 @@ class DraftIn(BaseModel):
 def create_draft(project_id: uuid.UUID, body: DraftIn,
                  session: Session = Depends(get_session, scope="function")):
     _project(session, project_id)
-    campaign = session.scalar(select(Campaign).where(
-        Campaign.project_id == project_id, Campaign.name == "Muse drafts"))
-    if campaign is None:
-        campaign = Campaign(project_id=project_id, name="Muse drafts",
-                            objective="drafts for approval", source="manual")
-        session.add(campaign)
-        session.flush()
+    campaign = _claude_campaign(session, project_id)
     item = ContentItem(project_id=project_id, campaign_id=campaign.id,
                        platform=body.platform, headline=body.headline, caption=body.caption,
                        cta=body.cta, planned_date=body.planned_date,
@@ -96,3 +113,81 @@ def create_draft(project_id: uuid.UUID, body: DraftIn,
     session.add(item)
     session.commit()
     return {"id": str(item.id), "status": item.status, "platform": item.platform}
+
+
+class _LimitedReader:
+    """Counts bytes while the library streams the upload to disk; stops past the cap."""
+
+    def __init__(self, fileobj, limit: int):
+        self._fileobj, self._limit, self._seen = fileobj, limit, 0
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._fileobj.read(size)
+        self._seen += len(chunk)
+        if self._seen > self._limit:
+            raise MediaError(f"الملف أكبر من {self._limit // (1024 * 1024)} ميجابايت")
+        return chunk
+
+
+@router.post("/projects/{project_id}/media-drafts", status_code=201,
+             dependencies=[Depends(require_api_key)])
+def create_media_draft(project_id: uuid.UUID, file: UploadFile = File(...),
+                       platform: str = Form(..., min_length=1, max_length=30),
+                       headline: str = Form("", max_length=300),
+                       caption: str = Form("", max_length=5000),
+                       cta: str = Form("", max_length=200),
+                       planned_date: date | None = Form(None),
+                       planned_time: str | None = Form(None, pattern=r"^\d{2}:\d{2}$"),
+                       session: Session = Depends(get_session, scope="function")):
+    """Upload a Muse voiceover (audio) or finished video; creates a pending_approval draft.
+
+    Audio becomes the draft's voiceover (design.voiceover, the same slot an uploaded
+    voice uses) so the renderer builds the video with Muse's voice after approval.
+    Video becomes a ready VideoAsset, publishable as-is once approved. Nothing here
+    approves, schedules or publishes.
+    """
+    _project(session, project_id)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext in AUDIO_EXT:
+        kind, limit = "audio", MAX_AUDIO_BYTES
+    elif ext in VIDEO_EXT:
+        kind, limit = "video", MAX_VIDEO_BYTES
+    else:
+        raise HTTPException(422, "نوع الملف غير مدعوم: ارفع صوت (MP3/M4A/WAV) أو فيديو (MP4/MOV/WEBM)")
+    if file.size is not None and file.size > limit:
+        raise HTTPException(413, f"الملف أكبر من {limit // (1024 * 1024)} ميجابايت")
+    lib = get_library()
+    try:
+        meta = lib.add_stream(file.filename or "", _LimitedReader(file.file, limit),
+                              headline or caption[:300], project_id=str(project_id))
+    except MediaError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if meta["kind"] != kind:  # extension lied about the content the library probed
+        lib.delete(meta["id"])
+        raise HTTPException(422, "محتوى الملف لا يطابق نوعه")
+    storage_key = f"media/{meta['id']}/{meta['file']}"
+    design = {"source": "muse", "media_id": meta["id"], "pinned_comment": PINNED_COMMENT}
+    if kind == "audio":
+        design["voiceover"] = {"key": storage_key, "media_id": meta["id"], "source": "muse"}
+    else:
+        design["video_media"] = [meta["id"]]
+    campaign = _claude_campaign(session, project_id)
+    item = ContentItem(project_id=project_id, campaign_id=campaign.id, platform=platform,
+                       headline=headline, caption=caption, cta=cta, planned_date=planned_date,
+                       planned_time=planned_time, media_type="video", design=design,
+                       status=ContentStatus.PENDING_APPROVAL.value)
+    session.add(item)
+    session.flush()
+    if kind == "video":
+        job = DesignJob(content_item_id=item.id, provider="muse-upload", status="completed",
+                        idempotency_key=f"muse-upload-{meta['id']}")
+        session.add(job)
+        session.flush()
+        session.add(VideoAsset(content_item_id=item.id, job_id=job.id, storage_key=storage_key,
+                               mime_type=file.content_type or "video/mp4",
+                               width=meta.get("width") or 0, height=meta.get("height") or 0,
+                               duration_ms=meta.get("duration_ms") or 0))
+    session.commit()
+    return {"id": str(item.id), "status": item.status, "platform": item.platform,
+            "media_id": meta["id"], "kind": kind, "duration_ms": meta.get("duration_ms"),
+            "pinned_comment": PINNED_COMMENT}
