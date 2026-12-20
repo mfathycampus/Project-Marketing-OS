@@ -30,8 +30,8 @@ class RuleIn(BaseModel):
     active: bool = True
     code_server: str = Field("", max_length=300)  # the app's activation server (its /admin issues codes)
     code_key: str = Field("", max_length=300)  # its admin token: stored encrypted, never sent back
-    code_days: int = Field(7, ge=1, le=3650)
-    code_tier: Literal["trial", "free"] = "trial"
+    code_days: int = Field(365, ge=1, le=366)
+    code_tier: Literal["trial", "free"] = "free"
 
 
 class RulePatch(BaseModel):
@@ -42,7 +42,7 @@ class RulePatch(BaseModel):
     active: bool | None = None
     code_server: str | None = Field(None, max_length=300)
     code_key: str | None = Field(None, max_length=300)  # "" keeps the saved one
-    code_days: int | None = Field(None, ge=1, le=3650)
+    code_days: int | None = Field(None, ge=1, le=366)
     code_tier: Literal["trial", "free"] | None = None
 
 
@@ -82,15 +82,18 @@ def _code_settings(r: CommentRule, server: str | None, key: str | None, days: in
         r.code_tier = tier
     if server is not None:
         server = server.strip().rstrip("/")
-        if server and not server.startswith("https://"):
-            raise HTTPException(422, "عنوان خادم الأكواد يجب أن يبدأ بـ https://")
+        if server:
+            try:
+                server = trial_codes.validate_server(server)
+            except trial_codes.TrialCodeError as exc:
+                raise HTTPException(422, str(exc))
         r.code_server = server
     if key:
         r.code_key_enc = encrypt(key.strip())
     if days is not None:
         r.code_days = days
     if trial_codes.wants_code(r.message) and not (r.code_server and r.code_key_enc):
-        raise HTTPException(422, "الرسالة فيها {code}: أدخل عنوان خادم أكواد التجربة ورمز الإدارة")
+        raise HTTPException(422, "الرسالة فيها {code}: أدخل عنوان خادم الأكواد ورمز الإصدار المحدود")
 
 
 @router.get("/projects/{project_id}/comments")

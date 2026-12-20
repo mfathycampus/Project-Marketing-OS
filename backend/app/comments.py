@@ -152,17 +152,41 @@ def rules_for(session: Session, project_id: uuid.UUID) -> list[CommentRule]:
                                 .order_by(CommentRule.created_at)))
 
 
-def _message(session: Session, rule: CommentRule, c: SocialComment, http=None) -> str:
-    """The rule's private message; {code} becomes a new trial code for this person (kept on the comment, so a
-    retry sends the same code instead of issuing another)."""
+def _codes_today(session: Session, project_id, now: datetime) -> int:
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return session.scalar(select(func.count()).select_from(SocialComment).where(
+        SocialComment.project_id == project_id, SocialComment.trial_code.is_not(None),
+        SocialComment.code_issued_at >= day)) or 0
+
+
+def _message(session: Session, rule: CommentRule, c: SocialComment, http=None,
+             now: datetime | None = None) -> str:
+    """The rule's private message; {code} becomes one new free-plan code for this person (kept on the comment,
+    so a retry sends the same code instead of issuing another). Daily cap per project; the owner is notified
+    after every issuance (never with the code itself)."""
     if not trial_codes.wants_code(rule.message):
         return rule.message
     if not c.trial_code:
+        now = now or utcnow()
+        cap = settings.code_daily_cap
+        if cap <= 0 or _codes_today(session, c.project_id, now) >= cap:
+            raise trial_codes.TrialCodeError(
+                f"وصلنا حد أكواد اليوم ({cap})، هيتبعت الكود بكرة أو راجع الإعدادات")
         key = decrypt(rule.code_key_enc) if rule.code_key_enc else ""
-        c.trial_code = trial_codes.issue(rule.code_server, key, rule.code_days or 7,
+        c.trial_code = trial_codes.issue(rule.code_server, key, rule.code_days or 365,
                                          note=f"{c.platform} · {c.author_name}"[:120], http=http,
-                                         tier=rule.code_tier or "trial")
+                                         tier=rule.code_tier or "free",
+                                         request_id=f"mos-{c.id}")
+        c.code_issued_at = now
         session.commit()
+        try:
+            from app import notify
+            notify.send(f"🎟️ اتصدر كود خطة مجانية جديد لطالب «تجربة» على {c.platform} "
+                        f"({c.author_name or 'بدون اسم'}) — {_codes_today(session, c.project_id, now)}/{cap} النهاردة. "
+                        "الكود اتبعت له في رسالة خاصة.",
+                        link=f"/ui/#/p/{c.project_id}/comments")
+        except Exception:  # noqa: BLE001 - a failed notice must not undo the issuance
+            log.exception("code issuance notice failed")
     return rule.message.replace(trial_codes.PLACEHOLDER, c.trial_code)
 
 
@@ -183,9 +207,14 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
         session.commit()
         return True
     token = decrypt(conn.token_enc)
-    again = c.author_id and session.scalar(select(SocialComment.id).where(
+    same_person = []
+    if c.author_id:
+        same_person.append(SocialComment.author_id == c.author_id)
+    if (c.author_name or "").strip():
+        same_person.append(func.lower(SocialComment.author_name) == c.author_name.strip().lower())
+    again = same_person and session.scalar(select(SocialComment.id).where(
         SocialComment.project_id == c.project_id, SocialComment.dm_rule_id == rule.id,
-        SocialComment.author_id == c.author_id, SocialComment.dm_status == "sent", SocialComment.id != c.id).limit(1))
+        or_(*same_person), SocialComment.dm_status == "sent", SocialComment.id != c.id).limit(1))
     old = _aware(c.commented_at) and now - _aware(c.commented_at) > timedelta(days=PRIVATE_REPLY_DAYS)
     page_id = _page_id(session, c.project_id)
     errors = []
@@ -195,7 +224,7 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
             errors.append("لا توجد صفحة فيسبوك مربوطة لإرسال الرسالة")
     else:
         try:
-            client.private_reply(page_id, token, c.external_id, _message(session, rule, c, code_http))
+            client.private_reply(page_id, token, c.external_id, _message(session, rule, c, code_http, now))
             c.dm_status = "sent"
             rule.sent_count = (rule.sent_count or 0) + 1
         except trial_codes.TrialCodeError as exc:
