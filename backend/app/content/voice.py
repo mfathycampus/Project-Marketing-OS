@@ -50,7 +50,7 @@ class VoiceCharter(BaseModel):
     convictions: list[Conviction] = Field(default_factory=list, max_length=5)
     no_price: bool = True  # never repeat the price or push a sale
     # the standing call to action (Moeen, Dec 2026): one fixed closing line on every Facebook/Instagram post, e.g.
-    # «حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق وأبعت لك كود تفعيل التجربة المجانية 7 أيام.»
+    # «حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق وأبعت لك كود الخطة المجانية: 30 دقيقة كل شهر.»
     # It is the post's one call to action, and works whether or not the fixed voice is switched on.
     standing_cta: str = Field(default="", max_length=400)  # added to the end of every caption (Facebook, Instagram)
     standing_cta_short: str = Field(default="", max_length=40)  # on the design / last video scene: «اكتب تجربة بالتعليقات»

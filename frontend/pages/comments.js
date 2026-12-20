@@ -7,7 +7,7 @@ const STATUS = { new: "بدون رد لسه", draft: "رد جاهز للاعتم
 const DM = { sent: "📩 اتبعتله رسالة خاصة", skipped: "📩 ما اتبعتش (اتبعتله قبل كده أو فات 7 أيام)", failed: "📩 الرسالة الخاصة ما اترسلتش" };
 
 function Rules({ pid, rules, reload }) {
-  const empty = { keyword: "", message: "", public_reply: "بعتنالك رسالة خاصة 📩", code_server: "", code_key: "", code_days: 7, code_tier: "trial" };
+  const empty = { keyword: "", message: "", public_reply: "بعتنالك رسالة خاصة 📩", code_server: "", code_key: "", code_days: 365, code_tier: "free" };
   const [f, setF] = useState(empty);
   const [busy, setBusy] = useState(false);
   const add = async () => {
@@ -33,17 +33,17 @@ function Rules({ pid, rules, reload }) {
     ${rules.map((r) => html`<div class="rule-row" key=${r.id}>
       <div><b>«${r.keyword}»</b> ← ${r.message}${r.public_reply ? html`<br /><span class="muted">رد في التعليقات: ${r.public_reply}</span>` : null}
         <br /><span class="muted">${r.post ? `على منشور: ${r.post} · ` : ""}اتبعت ${r.sent_count} رسالة</span>
-        ${r.gives_code && html`<br /><span class="muted">🔑 كل شخص بياخد كود ${r.code_tier === "free" ? "الخطة المجانية" : "تجربة"} جديد ${r.code_days} يوم من ${r.code_server || "؟"}${r.has_code_key ? "" : " (ناقص رمز الإدارة)"}</span>`}</div>
+        ${r.gives_code && html`<br /><span class="muted">🔑 كل شخص بياخد كود ${r.code_tier === "free" ? "الخطة المجانية" : "تجربة"} جديد ${r.code_tier === "free" ? 365 : r.code_days} يوم من ${r.code_server || "؟"}${r.has_code_key ? "" : " (ناقص رمز الإدارة)"}</span>`}</div>
       ${can("approve") && html`<div class="row-actions">${r.gives_code && can("admin") && html`<button onClick=${() => setServer(r)}>خادم الأكواد</button>`}<button onClick=${() => toggle(r)}>${r.active ? "إيقاف" : "تشغيل"}</button><button class="danger" onClick=${() => del(r)}>حذف</button></div>`}
     </div>`)}
     ${can("approve") && html`<div class="rule-form">
       <div class="field"><label>الكلمة</label><input value=${f.keyword} placeholder="معين" onInput=${(e) => setF({ ...f, keyword: e.target.value })} /></div>
       <div class="field"><label>الرسالة الخاصة</label><textarea rows="2" value=${f.message} placeholder="أهلًا! ده رابط تجربة معين: ..." onInput=${(e) => setF({ ...f, message: e.target.value })}></textarea></div>
-      <p class="muted" style="font-size:13px">اكتب <b>{code}</b> في الرسالة عشان كل شخص ياخد كود تجربة جديد بيتعمل له تلقائيًا من موقع الأكواد.</p>
+      <p class="muted" style="font-size:13px">اكتب <b>{code}</b> في سطر لوحده في الرسالة عشان كل شخص ياخد كود الخطة المجانية (365 يوم، 30 دقيقة كل شهر) بيتعمل له تلقائيًا من موقع الأكواد، وترتيبه ما يتلخبطش وسط العربي. مثال: «أهلًا! ده كود الخطة المجانية (30 دقيقة كل شهر):» وبعده سطر فيه {code} وبعده «حمّل معين من هنا: https://getmaeen.com/».</p>
       ${withCode && html`<div class="field"><label>عنوان خادم الأكواد</label><input dir="ltr" value=${f.code_server} placeholder="https://vtaw-license.....workers.dev" onInput=${(e) => setF({ ...f, code_server: e.target.value })} /></div>
         <div class="field"><label>رمز الإدارة (ADMIN_TOKEN)</label><input type="password" dir="ltr" value=${f.code_key} onInput=${(e) => setF({ ...f, code_key: e.target.value })} /></div>
-        <div class="field" style="max-width:220px"><label>نوع الكود</label><select value=${f.code_tier} onChange=${(e) => setF({ ...f, code_tier: e.target.value })}><option value="trial">تجربة كاملة لمدة محددة</option><option value="free">الخطة المجانية (30 دقيقة شهريًا)</option></select></div>
-        <div class="field" style="max-width:140px"><label>مدة الكود (أيام)</label><input type="number" min="1" max="3650" value=${f.code_days} onInput=${(e) => setF({ ...f, code_days: +e.target.value || 7 })} /></div>`}
+        <div class="field" style="max-width:220px"><label>نوع الكود</label><select value=${f.code_tier} onChange=${(e) => setF({ ...f, code_tier: e.target.value, code_days: e.target.value === "free" ? 365 : f.code_days })}><option value="trial">تجربة كاملة لمدة محددة</option><option value="free">الخطة المجانية (30 دقيقة شهريًا)</option></select></div>
+        <div class="field" style="max-width:140px"><label>مدة الكود (أيام)</label><input type="number" min="1" max="366" disabled=${f.code_tier === "free"} value=${f.code_tier === "free" ? 365 : f.code_days} onInput=${(e) => setF({ ...f, code_days: +e.target.value || 365 })} /></div>`}
       <div class="field"><label>رد قصير تحت التعليق (اختياري)</label><input value=${f.public_reply} onInput=${(e) => setF({ ...f, public_reply: e.target.value })} /></div>
       <button class="primary" disabled=${busy || !f.keyword.trim() || !f.message.trim() || (withCode && (!f.code_server.trim() || !f.code_key.trim()))} onClick=${add}>إضافة</button>
     </div>`}
