@@ -37,7 +37,8 @@ class CodeServer:
 
 def _code_rule(client, pid, **kw):
     return client.post(f"/api/v1/projects/{pid}/comment-rules", json={
-        "keyword": "تجربة", "message": "أهلًا! كود تجربتك المجانية 7 أيام: {code}\nحمّل معين: https://getmaeen.com/",
+        "keyword": "تجربة",
+        "message": "أهلًا! ده كود الخطة المجانية (30 دقيقة كل شهر):\n{code}\nحمّل معين من هنا: https://getmaeen.com/",
         "public_reply": "بعتنالك الكود في رسالة خاصة 📩", "code_server": SERVER, "code_key": "ADMIN", **kw})
 
 
@@ -69,8 +70,10 @@ def test_trial_comment_gets_its_own_code_once_per_person(client, session, fake_l
     fake = FakeMeta({"M1": [_row("C1", "تجربه"), _row("C2", "عايز تجربة", author="ali"),
                             _row("C3", "تجربة لو سمحت")]})  # sara again: no second code
     assert svc.sync(session, uuid.UUID(pid), fake)["by_rule"] == 3
-    assert [d[2].split(": ")[1].split("\n")[0] for d in fake.dms] == ["VTAW-AAAA-BBBB-CCCC-0001",
-                                                                       "VTAW-AAAA-BBBB-CCCC-0002"]
+    # the code sits alone on its own direction-isolated line, Arabic and link untouched around it
+    assert fake.dms[0][2] == ("أهلًا! ده كود الخطة المجانية (30 دقيقة كل شهر):\n"
+                              "\u2066VTAW-AAAA-BBBB-CCCC-0001\u2069\nحمّل معين من هنا: https://getmaeen.com/")
+    assert "\u2066VTAW-AAAA-BBBB-CCCC-0002\u2069" in fake.dms[1][2].splitlines()
     assert "{code}" not in fake.dms[0][2] and len(srv.calls) == 2
     c1 = session.query(SocialComment).filter_by(external_id="C1").one()
     assert c1.trial_code == "VTAW-AAAA-BBBB-CCCC-0001" and c1.status == "sent"
@@ -165,14 +168,42 @@ def test_every_post_new_and_old_gets_the_line_as_a_comment(client, session, fake
 
 def test_free_plan_tier_is_asked_for_when_chosen(client, session, fake_llm, monkeypatch):
     pid, iid, pub = _setup(client, session, fake_llm)
-    r = _code_rule(client, pid, code_tier="free", code_days=365)
-    assert r.status_code == 201 and r.json()["code_tier"] == "free"
+    # an old rule's 7 days is not allowed for the free plan: saved and issued as 365
+    r = _code_rule(client, pid, code_tier="free", code_days=7)
+    assert r.status_code == 201 and r.json()["code_tier"] == "free" and r.json()["code_days"] == 365
     srv = CodeServer()
     monkeypatch.setattr(trial_codes.httpx, "Client", lambda **kw: srv.client())
     svc.sync(session, uuid.UUID(pid), FakeMeta({"M1": [_row("C1", "تجربة")]}))
     body = srv.calls[0][2]
     assert body["tier"] == "free" and body["managed"] is True and body["days"] == 365
+    assert body["max_days"] == 365 and "365" in body["plan"]
     assert _code_rule(client, pid, code_tier="gold").status_code == 422
+
+
+def test_render_message_puts_code_on_its_own_isolated_line():
+    code = "VTAW-AAAA-BBBB-CCCC-0001"
+    iso = f"\u2066{code}\u2069"
+    # the old inline template: code pulled onto its own line, wording and link preserved
+    old = "أهلًا! كود تجربتك المجانية 7 أيام: {code}\nحمّل معين: https://getmaeen.com/"
+    assert trial_codes.render_message(old, code) == \
+        f"أهلًا! كود تجربتك المجانية 7 أيام:\n{iso}\nحمّل معين: https://getmaeen.com/"
+    inline = "أهلًا! ده كودك: {code} حمّل معين من هنا: https://getmaeen.com/"
+    assert trial_codes.render_message(inline, code) == \
+        f"أهلًا! ده كودك:\n{iso}\nحمّل معين من هنا: https://getmaeen.com/"
+    own = "أهلًا! ده كود الخطة المجانية (30 دقيقة كل شهر):\n{code}\nحمّل معين من هنا: https://getmaeen.com/"
+    assert trial_codes.render_message(own, code) == own.replace("{code}", iso)
+    assert trial_codes.render_message("من غير كود https://getmaeen.com/", code) == "من غير كود https://getmaeen.com/"
+
+
+def test_free_code_is_always_365_days_and_trial_keeps_its_length():
+    srv = CodeServer()
+    trial_codes.issue(SERVER, "ISSUE", 7, http=srv.client(), tier="free")
+    assert srv.calls[-1][2]["days"] == 365 and srv.calls[-1][2]["max_days"] == 365
+    trial_codes.issue(SERVER, "ISSUE", 7, http=srv.client(), tier="trial")
+    assert srv.calls[-1][2]["days"] == 7 and srv.calls[-1][2]["tier"] == "trial"
+    assert trial_codes.effective_days(7, "free") == 365
+    assert trial_codes.effective_days(None, "free") == 365
+    assert trial_codes.effective_days(7, "trial") == 7
 
 
 def test_daily_cap_stops_issuance_and_owner_is_notified(client, session, fake_llm, monkeypatch):
@@ -191,3 +222,17 @@ def test_daily_cap_stops_issuance_and_owner_is_notified(client, session, fake_ll
     c2 = session.query(SocialComment).filter_by(external_id="C2").one()
     assert c2.dm_status == "failed" and "حد أكواد اليوم" in c2.error and not c2.trial_code
     assert len(notes) == 1 and "VTAW-" not in notes[0]  # notified, without the code itself
+
+
+def test_old_free_rule_still_saying_7_issues_365_and_heals(client, session, fake_llm, monkeypatch):
+    pid, iid, pub = _setup(client, session, fake_llm)
+    _code_rule(client, pid, code_tier="free", code_days=365)
+    rule = session.query(CommentRule).one()
+    rule.code_days = 7  # as saved before the free plan existed
+    session.commit()
+    srv = CodeServer()
+    monkeypatch.setattr(trial_codes.httpx, "Client", lambda **kw: srv.client())
+    svc.sync(session, uuid.UUID(pid), FakeMeta({"M1": [_row("C1", "تجربة")]}))
+    assert srv.calls[0][2]["days"] == 365
+    session.refresh(rule)
+    assert rule.code_days == 365

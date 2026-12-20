@@ -72,7 +72,8 @@ def _rule_dict(r: CommentRule, session: Session) -> dict:
     return {"id": str(r.id), "keyword": r.keyword, "message": r.message, "public_reply": r.public_reply,
             "content_item_id": str(r.content_item_id) if r.content_item_id else None,
             "post": item.headline if item else "", "active": r.active, "sent_count": r.sent_count,
-            "code_server": r.code_server, "has_code_key": bool(r.code_key_enc), "code_days": r.code_days, "code_tier": r.code_tier,
+            "code_server": r.code_server, "has_code_key": bool(r.code_key_enc),
+            "code_days": trial_codes.effective_days(r.code_days, r.code_tier), "code_tier": r.code_tier,
             "gives_code": trial_codes.wants_code(r.message)}
 
 
@@ -92,6 +93,8 @@ def _code_settings(r: CommentRule, server: str | None, key: str | None, days: in
         r.code_key_enc = encrypt(key.strip())
     if days is not None:
         r.code_days = days
+    if (r.code_tier or "free") == "free":
+        r.code_days = trial_codes.FREE_CODE_DAYS  # a free-plan code is 365 days, never an old rule's 7
     if trial_codes.wants_code(r.message) and not (r.code_server and r.code_key_enc):
         raise HTTPException(422, "الرسالة فيها {code}: أدخل عنوان خادم الأكواد ورمز الإصدار المحدود")
 

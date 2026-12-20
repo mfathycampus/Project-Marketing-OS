@@ -173,7 +173,10 @@ def _message(session: Session, rule: CommentRule, c: SocialComment, http=None,
             raise trial_codes.TrialCodeError(
                 f"وصلنا حد أكواد اليوم ({cap})، هيتبعت الكود بكرة أو راجع الإعدادات")
         key = decrypt(rule.code_key_enc) if rule.code_key_enc else ""
-        c.trial_code = trial_codes.issue(rule.code_server, key, rule.code_days or 365,
+        if (rule.code_tier or "free") == "free":
+            rule.code_days = trial_codes.FREE_CODE_DAYS  # heal an old rule that still says 7
+        c.trial_code = trial_codes.issue(rule.code_server, key,
+                                         trial_codes.effective_days(rule.code_days, rule.code_tier),
                                          note=f"{c.platform} · {c.author_name}"[:120], http=http,
                                          tier=rule.code_tier or "free",
                                          request_id=f"mos-{c.id}")
@@ -187,7 +190,7 @@ def _message(session: Session, rule: CommentRule, c: SocialComment, http=None,
                         link=f"/ui/#/p/{c.project_id}/comments")
         except Exception:  # noqa: BLE001 - a failed notice must not undo the issuance
             log.exception("code issuance notice failed")
-    return rule.message.replace(trial_codes.PLACEHOLDER, c.trial_code)
+    return trial_codes.render_message(rule.message, c.trial_code)
 
 
 def apply_rules(session: Session, c: SocialComment, client=None, now: datetime | None = None,

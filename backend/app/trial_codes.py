@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 from app.config import settings
 
 PLACEHOLDER = "{code}"
+FREE_CODE_DAYS = 365  # the free plan's code lasts a year; never the old 7-day trial length
+_LRI, _PDI = "\u2066", "\u2069"  # left-to-right isolate … pop: keeps a Latin code in order inside Arabic text
 # trial: full app for `days` days. free: Moeen's free plan (30 managed minutes a month, watermark); the server
 # sets its minutes, device count and wallet itself for tier "free".
 TIERS = ("trial", "free")
@@ -35,6 +37,42 @@ def wants_code(message: str) -> bool:
     return PLACEHOLDER in (message or "")
 
 
+def effective_days(days: int | None, tier: str | None) -> int:
+    """How long an issued code lasts. A free-plan code is always 365 days, whatever an old rule
+    saved (rules made before the free plan still say 7); a trial code keeps its chosen length."""
+    if (tier or "free") not in TIERS or (tier or "free") == "free":
+        return FREE_CODE_DAYS
+    return min(366, max(1, int(days or FREE_CODE_DAYS)))
+
+
+def render_message(message: str, code: str) -> str:
+    """The rule's message with {code} replaced by the code on its own line, direction-isolated.
+
+    Inline in an Arabic (RTL) sentence the code's hyphen-separated groups render in the wrong
+    order, so wherever the owner put {code} — including old templates like «كودك: {code} حمّل…» —
+    the code ends up alone on a line between LRI/PDI marks, and the rest of the message (the
+    Arabic wording and the download link) is kept as written."""
+    isolated = f"{_LRI}{code}{_PDI}"
+    parts = (message or "").split(PLACEHOLDER)
+    if len(parts) == 1:
+        return message
+    out = parts[0]
+    for part in parts[1:]:
+        if out and not out.endswith("\n"):
+            out = out.rstrip(" \t") + "\n"
+        out += isolated
+        if part[:1] in ".,!?،؛":  # sentence punctuation stays with the sentence, after the code line
+            out += part[0]
+            part = part[1:]
+        if part.startswith("\n"):
+            out += part
+        elif part.strip():
+            out += "\n" + part.lstrip(" \t")
+        else:
+            out += part
+    return out
+
+
 def issue(server: str, admin_key: str, days: int = 365, note: str = "", http: httpx.Client | None = None,
           tier: str = "free", request_id: str = "") -> str:
     """One new code (one device, `days` days from activation) of the given tier from the activation server."""
@@ -42,8 +80,8 @@ def issue(server: str, admin_key: str, days: int = 365, note: str = "", http: ht
     if not (server or "").strip() or not admin_key:
         raise TrialCodeError("خادم أكواد التجربة غير مضبوط في القاعدة: أدخل عنوانه ورمز الإدارة")
     server = validate_server(server)
-    days = min(366, max(1, int(days or 365)))
     tier = tier if tier in TIERS else "free"
+    days = effective_days(days, tier)
     body = {"count": 1, "days": days, "max_days": days, "tier": tier, "max_devices": 1,
             "plan": f"تجربة · {days} أيام" if tier == "trial" else f"مجاني · 30 دقيقة شهريًا · {days} يومًا",
             "note": (note or "تعليق «تجربة»")[:120], "request_id": (request_id or "")[:128]}
