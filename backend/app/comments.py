@@ -17,18 +17,22 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app import trial_codes
+from app import trial_codes, whatsapp_codes
 from app.ai.orchestrator import normalize_ar
 from app.config import settings
 from app.db import utcnow
-from app.designs.canva.crypto import decrypt
-from app.models import CommentRule, ContentItem, Publication, SocialComment, SocialConnection
+from app.designs.canva.crypto import decrypt, encrypt
+from app.models import (CommentRule, ContentItem, Publication, SocialComment, SocialConnection,
+                        WhatsappCodeClaim)
 
 log = logging.getLogger("comments")
 PLATFORMS = ("facebook", "instagram")
 PRIVATE_REPLY_DAYS = 7
 DRAFT_BATCH = 20
 WAITING = ("new", "draft", "failed")
+ASK_WHATSAPP = ("أهلًا بيك في معين! عشان نبعتلك كود الخطة المجانية (30 دقيقة كل شهر) "
+                "ابعت هنا رقم الواتساب بتاعك بصيغة دولية، مثال: +9665xxxxxxxx\n"
+                "هنبعت الكود على الرقم ده، وكل رقم له كود واحد.")
 PERMISSION_CODES = {3, 10, 200, 230, 551}  # missing permission / feature not allowed for the app
 
 
@@ -159,35 +163,161 @@ def _codes_today(session: Session, project_id, now: datetime) -> int:
         SocialComment.code_issued_at >= day)) or 0
 
 
+def _issue_code(session: Session, rule: CommentRule, c: SocialComment, now: datetime,
+                http=None, where: str = "رسالة خاصة") -> str:
+    """One new code for this comment (kept on it, so a retry reuses it). Daily cap per
+    project; the owner is notified after every issuance (never with the code itself)."""
+    if c.trial_code:
+        return c.trial_code
+    cap = settings.code_daily_cap
+    if cap <= 0 or _codes_today(session, c.project_id, now) >= cap:
+        raise trial_codes.TrialCodeError(
+            f"وصلنا حد أكواد اليوم ({cap})، هيتبعت الكود بكرة أو راجع الإعدادات")
+    key = decrypt(rule.code_key_enc) if rule.code_key_enc else ""
+    c.trial_code = trial_codes.issue(rule.code_server, key, rule.code_days or 365,
+                                     note=f"{c.platform} · {c.author_name}"[:120], http=http,
+                                     tier=rule.code_tier or "free",
+                                     request_id=f"mos-{c.id}")
+    c.code_issued_at = now
+    session.commit()
+    try:
+        from app import notify
+        notify.send(f"🎟️ اتصدر كود خطة مجانية جديد لطالب «تجربة» على {c.platform} "
+                    f"({c.author_name or 'بدون اسم'}) — {_codes_today(session, c.project_id, now)}/{cap} النهاردة. "
+                    f"الكود اتبعت له على {where}.",
+                    link=f"/ui/#/p/{c.project_id}/comments")
+    except Exception:  # noqa: BLE001 - a failed notice must not undo the issuance
+        log.exception("code issuance notice failed")
+    return c.trial_code
+
+
 def _message(session: Session, rule: CommentRule, c: SocialComment, http=None,
              now: datetime | None = None) -> str:
-    """The rule's private message; {code} becomes one new free-plan code for this person (kept on the comment,
-    so a retry sends the same code instead of issuing another). Daily cap per project; the owner is notified
-    after every issuance (never with the code itself)."""
+    """The rule's private message; {code} becomes one new free-plan code for this person.
+    With require_whatsapp no code is issued yet: the DM asks for a WhatsApp number and
+    process_whatsapp_replies() finishes the job when the person answers."""
     if not trial_codes.wants_code(rule.message):
         return rule.message
-    if not c.trial_code:
-        now = now or utcnow()
-        cap = settings.code_daily_cap
-        if cap <= 0 or _codes_today(session, c.project_id, now) >= cap:
-            raise trial_codes.TrialCodeError(
-                f"وصلنا حد أكواد اليوم ({cap})، هيتبعت الكود بكرة أو راجع الإعدادات")
-        key = decrypt(rule.code_key_enc) if rule.code_key_enc else ""
-        c.trial_code = trial_codes.issue(rule.code_server, key, rule.code_days or 365,
-                                         note=f"{c.platform} · {c.author_name}"[:120], http=http,
-                                         tier=rule.code_tier or "free",
-                                         request_id=f"mos-{c.id}")
-        c.code_issued_at = now
-        session.commit()
-        try:
-            from app import notify
-            notify.send(f"🎟️ اتصدر كود خطة مجانية جديد لطالب «تجربة» على {c.platform} "
-                        f"({c.author_name or 'بدون اسم'}) — {_codes_today(session, c.project_id, now)}/{cap} النهاردة. "
-                        "الكود اتبعت له في رسالة خاصة.",
-                        link=f"/ui/#/p/{c.project_id}/comments")
-        except Exception:  # noqa: BLE001 - a failed notice must not undo the issuance
-            log.exception("code issuance notice failed")
+    if rule.require_whatsapp and not c.trial_code:
+        c.whatsapp_status = "awaiting"
+        return ASK_WHATSAPP
+    _issue_code(session, rule, c, now or utcnow(), http)
     return rule.message.replace(trial_codes.PLACEHOLDER, c.trial_code)
+
+
+# ---------- WhatsApp-bound codes ----------
+def _dm_back(session: Session, c: SocialComment, client, text: str) -> None:
+    """Best-effort Messenger/Instagram follow-up inside Meta's 24h window."""
+    page_id = _page_id(session, c.project_id)
+    conn = _active(session, c.project_id, c.platform)
+    if not (page_id and conn and c.author_id):
+        return
+    try:
+        client.send_message(page_id, decrypt(conn.token_enc), c.author_id, text)
+    except Exception:  # noqa: BLE001 - the WhatsApp code is the deliverable, not this note
+        log.exception("whatsapp follow-up DM failed")
+
+
+def complete_whatsapp(session: Session, c: SocialComment, number: str, client=None,
+                      now: datetime | None = None, code_http=None, wa_http=None) -> str:
+    """Record the number, refuse a second code for it, issue and WhatsApp the code.
+    Returns sent | duplicate | failed. Safe to retry: same claim, same code."""
+    now = now or utcnow()
+    client = _client(client)
+    rule = session.get(CommentRule, c.dm_rule_id) if c.dm_rule_id else None
+    if rule is None:
+        c.whatsapp_status, c.error = "failed", "قاعدة الكود اتحذفت"
+        session.commit()
+        return "failed"
+    c.whatsapp_hash = whatsapp_codes.phone_hash(number)
+    c.whatsapp_enc = encrypt(number)
+    claim = session.scalar(select(WhatsappCodeClaim).where(
+        WhatsappCodeClaim.project_id == c.project_id,
+        WhatsappCodeClaim.phone_hash == c.whatsapp_hash))
+    if claim is not None and claim.comment_id != c.id:
+        c.whatsapp_status = "duplicate"
+        c.error = "رقم الواتساب ده أخد كود خطة مجانية قبل كده"
+        session.commit()
+        _dm_back(session, c, client,
+                 "الرقم ده مسجّل عندنا وأخد كود الخطة المجانية قبل كده، فمش هنقدر نبعت كود تاني لنفس الرقم. "
+                 "لو الكود ضاع منك كلّمنا وهنساعدك.")
+        return "duplicate"
+    if not whatsapp_codes.configured() and not c.trial_code:
+        c.whatsapp_status = "failed"
+        c.error = ("واتساب غير مضبوط في Marketing OS (WHATSAPP_PHONE_NUMBER_ID / "
+                   "WHATSAPP_ACCESS_TOKEN): الرقم اتسجّل والكود ما اتصدرش لحد ما يتضبط")
+        session.commit()
+        return "failed"
+    if claim is None:
+        claim = WhatsappCodeClaim(project_id=c.project_id, phone_hash=c.whatsapp_hash, comment_id=c.id)
+        session.add(claim)
+        try:
+            session.commit()
+        except Exception:  # noqa: BLE001 - unique race: another account claimed it first
+            session.rollback()
+            return complete_whatsapp(session, c, number, client, now, code_http, wa_http)
+    try:
+        code = _issue_code(session, rule, c, now, code_http, where=f"واتساب …{number[-3:]}")
+        claim.code = code
+        session.commit()
+        whatsapp_codes.send_code(number, code, http=wa_http)
+    except (trial_codes.TrialCodeError, whatsapp_codes.WhatsAppError) as exc:
+        c.whatsapp_status, c.error = "failed", str(exc)
+        session.commit()
+        return "failed"
+    c.whatsapp_status, c.error, c.status = "sent", None, "sent"
+    session.commit()
+    _dm_back(session, c, client, "تمام! بعتنا كود الخطة المجانية على رقم الواتساب بتاعك 📩")
+    return "sent"
+
+
+def process_whatsapp_replies(session: Session, client=None, now: datetime | None = None,
+                             code_http=None, wa_http=None) -> dict:
+    """Read Page conversations for people we asked for a WhatsApp number, and finish
+    their code. Also retries failed WhatsApp sends whose number is already recorded."""
+    now = now or utcnow()
+    client = _client(client)
+    pending = list(session.scalars(select(SocialComment).where(
+        SocialComment.whatsapp_status.in_(("awaiting", "failed")),
+        SocialComment.dm_status == "sent").order_by(SocialComment.commented_at)))
+    done = {"sent": 0, "duplicate": 0, "failed": 0, "waiting": 0}
+    threads: dict[tuple, list] = {}
+    for c in pending:
+        if c.whatsapp_enc and c.whatsapp_status == "failed":
+            number = decrypt(c.whatsapp_enc)
+            done[complete_whatsapp(session, c, number, client, now, code_http, wa_http)] += 1
+            continue
+        key = (c.project_id, c.platform)
+        if key not in threads:
+            page_id = _page_id(session, c.project_id)
+            conn = _active(session, c.project_id, c.platform)
+            try:
+                threads[key] = (client.conversations(page_id, decrypt(conn.token_enc), c.platform)
+                                if page_id and conn else [])
+            except Exception as exc:  # noqa: BLE001 - one inbox must not stop the rest
+                log.warning("conversations read failed: %s", explain(exc))
+                threads[key] = []
+        number = None
+        for conv in threads[key]:
+            parts = conv.get("participants") or []
+            mine = any((c.author_id and p["id"] == c.author_id) or
+                       (c.author_name and p["name"].lower() == c.author_name.strip().lower())
+                       for p in parts)
+            if not mine:
+                continue
+            for m in conv.get("messages") or []:  # newest first from Meta
+                if c.author_id and m["from_id"] != c.author_id:
+                    continue
+                number = whatsapp_codes.normalize_phone(m["text"], settings.whatsapp_default_country)
+                if number:
+                    break
+            if number:
+                break
+        if not number:
+            done["waiting"] += 1
+            continue
+        done[complete_whatsapp(session, c, number, client, now, code_http, wa_http)] += 1
+    return done
 
 
 def apply_rules(session: Session, c: SocialComment, client=None, now: datetime | None = None,
@@ -379,6 +509,8 @@ def as_dict(session: Session, c: SocialComment, items: dict | None = None) -> di
             "at": _aware(c.commented_at).isoformat() if c.commented_at else None, "status": c.status, "kind": c.kind,
             "reply": c.reply_text, "replied_at": _aware(c.replied_at).isoformat() if c.replied_at else None,
             "handled_by": c.handled_by, "dm_status": c.dm_status, "error": c.error, "trial_code": c.trial_code,
+            "whatsapp_status": c.whatsapp_status,
+            "whatsapp_masked": ("…" + decrypt(c.whatsapp_enc)[-3:]) if c.whatsapp_enc else None,
             "post": {"headline": item.headline if item else "", "url": pub.external_url if pub else None}}
 
 
@@ -412,6 +544,11 @@ def run_all(session: Session, client=None, llm=None) -> dict:
         log.exception("comments: call-to-action backfill failed")
         cta = {}
     res = sync(session, client=client) | {"cta_comments": cta.get("commented", 0)}
+    try:
+        res["whatsapp"] = process_whatsapp_replies(session, client=client)
+    except Exception:  # noqa: BLE001 - drafting answers must still run
+        session.rollback()
+        log.exception("whatsapp code replies failed")
     drafted = 0
     pids = set(session.scalars(select(SocialComment.project_id).where(SocialComment.status == "new").distinct()))
     if pids:

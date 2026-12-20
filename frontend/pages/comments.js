@@ -7,7 +7,7 @@ const STATUS = { new: "بدون رد لسه", draft: "رد جاهز للاعتم
 const DM = { sent: "📩 اتبعتله رسالة خاصة", skipped: "📩 ما اتبعتش (اتبعتله قبل كده أو فات 7 أيام)", failed: "📩 الرسالة الخاصة ما اترسلتش" };
 
 function Rules({ pid, rules, reload }) {
-  const empty = { keyword: "", message: "", public_reply: "بعتنالك رسالة خاصة 📩", code_server: "", code_key: "", code_days: 7, code_tier: "trial" };
+  const empty = { keyword: "", message: "", public_reply: "بعتنالك رسالة خاصة 📩", code_server: "", code_key: "", code_days: 7, code_tier: "trial", require_whatsapp: false };
   const [f, setF] = useState(empty);
   const [busy, setBusy] = useState(false);
   const add = async () => {
@@ -33,6 +33,7 @@ function Rules({ pid, rules, reload }) {
     ${rules.map((r) => html`<div class="rule-row" key=${r.id}>
       <div><b>«${r.keyword}»</b> ← ${r.message}${r.public_reply ? html`<br /><span class="muted">رد في التعليقات: ${r.public_reply}</span>` : null}
         <br /><span class="muted">${r.post ? `على منشور: ${r.post} · ` : ""}اتبعت ${r.sent_count} رسالة</span>
+        ${r.require_whatsapp && html`<br /><span class="muted">📱 الكود مربوط برقم واتساب: بنطلب الرقم في الرسالة الخاصة والكود بيتبعت عليه، مرة واحدة لكل رقم</span>`}
         ${r.gives_code && html`<br /><span class="muted">🔑 كل شخص بياخد كود ${r.code_tier === "free" ? "الخطة المجانية" : "تجربة"} جديد ${r.code_days} يوم من ${r.code_server || "؟"}${r.has_code_key ? "" : " (ناقص رمز الإدارة)"}</span>`}</div>
       ${can("approve") && html`<div class="row-actions">${r.gives_code && can("admin") && html`<button onClick=${() => setServer(r)}>خادم الأكواد</button>`}<button onClick=${() => toggle(r)}>${r.active ? "إيقاف" : "تشغيل"}</button><button class="danger" onClick=${() => del(r)}>حذف</button></div>`}
     </div>`)}
@@ -43,6 +44,7 @@ function Rules({ pid, rules, reload }) {
       ${withCode && html`<div class="field"><label>عنوان خادم الأكواد</label><input dir="ltr" value=${f.code_server} placeholder="https://vtaw-license.....workers.dev" onInput=${(e) => setF({ ...f, code_server: e.target.value })} /></div>
         <div class="field"><label>رمز الإدارة (ADMIN_TOKEN)</label><input type="password" dir="ltr" value=${f.code_key} onInput=${(e) => setF({ ...f, code_key: e.target.value })} /></div>
         <div class="field" style="max-width:220px"><label>نوع الكود</label><select value=${f.code_tier} onChange=${(e) => setF({ ...f, code_tier: e.target.value })}><option value="trial">تجربة كاملة لمدة محددة</option><option value="free">الخطة المجانية (30 دقيقة شهريًا)</option></select></div>
+        <label class="check"><input type="checkbox" checked=${f.require_whatsapp} onChange=${(e) => setF({ ...f, require_whatsapp: e.target.checked })} /> اربط الكود برقم واتساب (نطلب الرقم في الخاص ونبعت الكود عليه، مرة واحدة لكل رقم — يحتاج WhatsApp Business API في .env)</label>
         <div class="field" style="max-width:140px"><label>مدة الكود (أيام)</label><input type="number" min="1" max="3650" value=${f.code_days} onInput=${(e) => setF({ ...f, code_days: +e.target.value || 7 })} /></div>`}
       <div class="field"><label>رد قصير تحت التعليق (اختياري)</label><input value=${f.public_reply} onInput=${(e) => setF({ ...f, public_reply: e.target.value })} /></div>
       <button class="primary" disabled=${busy || !f.keyword.trim() || !f.message.trim() || (withCode && (!f.code_server.trim() || !f.code_key.trim()))} onClick=${add}>إضافة</button>
@@ -83,6 +85,7 @@ function Comment({ c, reload }) {
     <p class="comment-text">${c.text}</p>
     ${c.dm_status && html`<p class="muted" style="font-size:13px">${DM[c.dm_status]}</p>`}
     ${c.trial_code && html`<p class="muted" style="font-size:13px">🔑 كود التجربة: <code dir="ltr">${c.trial_code}</code></p>`}
+    ${c.whatsapp_status && html`<p class="muted" style="font-size:13px">📱 واتساب: ${{ awaiting: "مستنيين الرقم في الرسالة الخاصة", sent: "الكود اتبعت على الرقم", duplicate: "الرقم أخد كود قبل كده", failed: "الإرسال على واتساب فشل" }[c.whatsapp_status] || c.whatsapp_status}${c.whatsapp_masked ? ` (${c.whatsapp_masked})` : ""}</p>`}
     ${c.error && html`<p class="error">${c.error}</p>`}
     ${c.dm_status === "failed" && can("approve") && html`<button disabled=${busy} onClick=${() => act("retry")}>ابعت الرسالة تاني</button>`}
     ${open ? html`<textarea rows="2" value=${text} placeholder=${c.status === "new" ? "لسه ما اتكتبلوش رد: اكتبه أو استنى الذكاء الاصطناعي" : ""} onInput=${(e) => setText(e.target.value)}></textarea>

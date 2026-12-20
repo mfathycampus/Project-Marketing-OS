@@ -261,6 +261,35 @@ class MetaClient:
                        json={"recipient": {"comment_id": comment_id}, "message": {"text": text}})
         return d.get("message_id", "") or d.get("recipient_id", "")
 
+    def conversations(self, page_id: str, token: str, platform: str = "facebook",
+                      limit: int = 25) -> list[dict]:
+        """Recent Page inbox threads as {participants:[{id,name}], messages:[{id,text,from_id,at}]}.
+        Used to read a WhatsApp number someone replied with after a «تجربة» private reply.
+        Instagram threads come through the same Page with platform=instagram."""
+        params = {"fields": "participants,messages.limit(10){id,message,from,created_time}",
+                  "limit": limit, "access_token": token}
+        if platform == "instagram":
+            params["platform"] = "instagram"
+        d = self._call("GET", _graph(f"/{page_id}/conversations"), params=params)
+        out = []
+        for conv in d.get("data", []):
+            parts = [{"id": str(x.get("id") or ""), "name": x.get("name") or x.get("username") or ""}
+                     for x in ((conv.get("participants") or {}).get("data") or [])]
+            msgs = [{"id": m.get("id") or "", "text": m.get("message") or "",
+                     "from_id": str((m.get("from") or {}).get("id") or ""),
+                     "at": m.get("created_time")}
+                    for m in ((conv.get("messages") or {}).get("data") or [])]
+            out.append({"id": conv.get("id") or "", "participants": parts, "messages": msgs})
+        return out
+
+    def send_message(self, page_id: str, token: str, recipient_id: str, text: str) -> str:
+        """A normal Messenger/Instagram message to someone who wrote to the Page
+        (inside Meta's 24-hour window after their message)."""
+        d = self._call("POST", _graph(f"/{page_id}/messages"), params={"access_token": token},
+                       json={"recipient": {"id": recipient_id}, "message": {"text": text},
+                             "messaging_type": "RESPONSE"})
+        return d.get("message_id", "") or d.get("recipient_id", "")
+
     # ---------- results (the learning loop) ----------
     def _insights(self, path: str, token: str, mapping: dict[str, str], extra: dict | None = None) -> dict:
         """{our_name: value} for the metrics Meta returns. Metric names change between API versions and media

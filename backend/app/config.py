@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     publish_poll_interval_s: float = 5.0
     code_daily_cap: int = 20  # max activation codes issued per project per day (0 = no codes)
     code_server_allowlist: str = "license.getmaeen.com"  # comma-separated hosts allowed to receive the code key
+    # WhatsApp binding for codes (rule.require_whatsapp): official WhatsApp Cloud API.
+    # Sending first needs an approved template (one body parameter: the code).
+    whatsapp_phone_number_id: str = ""  # Meta app -> WhatsApp -> API setup: Phone number ID
+    whatsapp_access_token: str = ""  # permanent system-user token with whatsapp_business_messaging
+    whatsapp_code_template: str = ""  # approved template name, e.g. maeen_free_code
+    whatsapp_template_language: str = "ar"
+    whatsapp_default_country: str = "966"  # for local numbers typed without a country code
     comments_poll_minutes: float = 15.0  # how often new comments on recent Meta posts are read (0 = never)
     comments_days: int = 14  # comments are read on posts published in the last N days
     cta_watch_days: int = 90  # ...and on older posts that got the standing call-to-action comment, for N days after it
@@ -101,7 +108,7 @@ class Settings(BaseSettings):
                 return prefix + (_BACKEND / path).as_posix()
         return v
 
-    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", "telegram_bot_token", "telegram_chat_id", mode="before")
+    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", "telegram_bot_token", "telegram_chat_id", "whatsapp_access_token", mode="before")
     @classmethod
     def _clean_secret(cls, v):
         """Tolerate quotes, stray whitespace and inline '# comments' pasted into .env."""

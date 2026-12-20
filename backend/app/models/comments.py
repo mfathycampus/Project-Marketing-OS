@@ -34,6 +34,10 @@ class SocialComment(Base, IdMixin, TimestampMixin):
     dm_rule_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     trial_code: Mapped[str | None] = mapped_column(String(60), nullable=True)  # issued for a rule with {code}
     code_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # WhatsApp-bound codes: "" | awaiting (asked for the number) | sent | duplicate | failed
+    whatsapp_status: Mapped[str] = mapped_column(String(20), default="")
+    whatsapp_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)  # HMAC, dedupe
+    whatsapp_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # the number, encrypted
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
@@ -55,3 +59,20 @@ class CommentRule(Base, IdMixin, TimestampMixin):
     code_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # the server's admin token, encrypted
     code_days: Mapped[int] = mapped_column(Integer, default=365)
     code_tier: Mapped[str] = mapped_column(String(20), default="free")  # trial | free (the monthly free plan)
+    # {code} only after the person replies with a WhatsApp number; the code goes to that
+    # number (once per number) instead of the DM. Needs the WhatsApp Cloud API settings.
+    require_whatsapp: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class WhatsappCodeClaim(Base, IdMixin, TimestampMixin):
+    """One free-plan code per WhatsApp number per project. The unique hash is the lock:
+    whoever claims the number first gets the code; a second account with the same
+    number is refused even if both asked at the same time."""
+
+    __tablename__ = "whatsapp_code_claims"
+    __table_args__ = (UniqueConstraint("project_id", "phone_hash", name="uq_whatsapp_claim_project_phone"),)
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    phone_hash: Mapped[str] = mapped_column(String(64))
+    comment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("social_comments.id"), nullable=True)
+    code: Mapped[str | None] = mapped_column(String(60), nullable=True)

@@ -9,11 +9,11 @@ from app.models.social import MetaPending, SocialConnection
 from app.models.worker import WorkerHeartbeat
 from app.models.ops import ErrorEvent
 from app.models.voice import VoiceNote
-from app.models.comments import CommentRule, SocialComment
+from app.models.comments import CommentRule, SocialComment, WhatsappCodeClaim
 from app.models.user import AuditEvent, LoginFailure, ProjectMember, User, UserSession
 from app.models.project import AudienceProfile, BrandProfile, BrandRule, Product, Project
 
 __all__ = [
     "AIRun", "ErrorEvent", "WorkerHeartbeat", "AuditEvent", "LoginFailure", "ProjectMember", "User", "UserSession", "AutopilotSettings", "CanvaConnection", "DesignAsset", "DesignJob", "AudienceProfile", "BrandProfile", "BrandRule",
-    "Campaign", "CampaignJob", "ContentItem", "Lesson", "PerformanceAlert", "PostMetric", "ContentStatusHistory", "ContentVariant", "MetaPending", "Product", "Project", "Publication", "PublicationAttempt", "SocialConnection", "VideoAsset", "VoiceNote", "CommentRule", "SocialComment",
+    "Campaign", "CampaignJob", "ContentItem", "Lesson", "PerformanceAlert", "PostMetric", "ContentStatusHistory", "ContentVariant", "MetaPending", "Product", "Project", "Publication", "PublicationAttempt", "SocialConnection", "VideoAsset", "VoiceNote", "CommentRule", "SocialComment", "WhatsappCodeClaim",
 ]

@@ -32,6 +32,7 @@ class RuleIn(BaseModel):
     code_key: str = Field("", max_length=300)  # its admin token: stored encrypted, never sent back
     code_days: int = Field(365, ge=1, le=366)
     code_tier: Literal["trial", "free"] = "free"
+    require_whatsapp: bool = False  # ask for a WhatsApp number first; code goes there, once per number
 
 
 class RulePatch(BaseModel):
@@ -44,6 +45,7 @@ class RulePatch(BaseModel):
     code_key: str | None = Field(None, max_length=300)  # "" keeps the saved one
     code_days: int | None = Field(None, ge=1, le=366)
     code_tier: Literal["trial", "free"] | None = None
+    require_whatsapp: bool | None = None
 
 
 def _project(session: Session, pid: uuid.UUID) -> Project:
@@ -73,7 +75,7 @@ def _rule_dict(r: CommentRule, session: Session) -> dict:
             "content_item_id": str(r.content_item_id) if r.content_item_id else None,
             "post": item.headline if item else "", "active": r.active, "sent_count": r.sent_count,
             "code_server": r.code_server, "has_code_key": bool(r.code_key_enc), "code_days": r.code_days, "code_tier": r.code_tier,
-            "gives_code": trial_codes.wants_code(r.message)}
+            "gives_code": trial_codes.wants_code(r.message), "require_whatsapp": r.require_whatsapp}
 
 
 def _code_settings(r: CommentRule, server: str | None, key: str | None, days: int | None,
@@ -109,6 +111,11 @@ def refresh(project_id: uuid.UUID, session: Session = Depends(get_session, scope
     """Read new comments now (instead of waiting for the worker) and draft answers for them."""
     _project(session, project_id)
     res = svc.sync(session, project_id)
+    try:
+        res["whatsapp"] = svc.process_whatsapp_replies(session)
+    except Exception as exc:  # noqa: BLE001
+        session.rollback()
+        res["whatsapp_error"] = str(exc)[:300]
     try:
         res["drafted"] = svc.draft(session, project_id, llm)
     except Exception as exc:  # noqa: BLE001 - the comments are saved; only the drafts are missing
