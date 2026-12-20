@@ -16,7 +16,7 @@ from tests.test_comments import NOW, FakeMeta, _row, _setup, key  # noqa: F401 -
 from tests.test_owner_voice import with_voice
 
 LINE = "حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق وأبعت لك كود تفعيل التجربة المجانية 7 أيام."
-SERVER = "https://vtaw-license.example.workers.dev"
+SERVER = "https://license.getmaeen.com"
 REAL_CLIENT = httpx.Client
 
 
@@ -41,13 +41,22 @@ def _code_rule(client, pid, **kw):
         "public_reply": "بعتنالك الكود في رسالة خاصة 📩", "code_server": SERVER, "code_key": "ADMIN", **kw})
 
 
-def test_issue_asks_the_server_for_one_trial_code():
+def test_issue_asks_the_server_for_one_free_code():
     srv = CodeServer()
-    code = trial_codes.issue(SERVER + "/", "ADMIN", 7, note="instagram · sara", http=srv.client())
+    code = trial_codes.issue(SERVER + "/", "ISSUE", 365, note="instagram · sara", http=srv.client(),
+                             request_id="mos-123")
     assert code == "VTAW-AAAA-BBBB-CCCC-0001"
     url, auth, body = srv.calls[0]
-    assert url == SERVER + "/admin/codes" and auth == "Bearer ADMIN"
-    assert body["days"] == 7 and body["count"] == 1 and body["tier"] == "trial" and body["max_devices"] == 1
+    assert url == SERVER + "/admin/codes" and auth == "Bearer ISSUE"
+    assert body["days"] == 365 and body["count"] == 1 and body["tier"] == "free"
+    assert body["max_devices"] == 1 and body["managed"] is True and body["request_id"] == "mos-123"
+
+
+def test_code_key_never_goes_to_a_non_allowlisted_server():
+    import pytest
+    for bad in ("https://evil.example", "http://license.getmaeen.com", "https://license.getmaeen.com.evil.example"):
+        with pytest.raises(trial_codes.TrialCodeError):
+            trial_codes.validate_server(bad)
 
 
 def test_trial_comment_gets_its_own_code_once_per_person(client, session, fake_llm, monkeypatch):
@@ -76,7 +85,7 @@ def test_code_server_refusal_is_explained_no_false_reply_and_retry_works(client,
     fake = FakeMeta({"M1": [_row("C1", "تجربة")]})
     svc.sync(session, uuid.UUID(pid), fake)
     c = session.query(SocialComment).filter_by(external_id="C1").one()
-    assert (c.status, c.dm_status) == ("failed", "failed") and "رمز الإدارة" in c.error
+    assert (c.status, c.dm_status) == ("failed", "failed") and "رمز الإصدار" in c.error
     assert fake.dms == [] and fake.replies == []  # never "we sent you the code" when nothing was sent
     srv.status = 200
     monkeypatch.setattr(svc, "_client", lambda c=None: fake)
@@ -90,6 +99,10 @@ def test_a_code_rule_needs_its_server(client, session, fake_llm):
     r = client.post(f"/api/v1/projects/{pid}/comment-rules", json={"keyword": "تجربة", "message": "كودك: {code}"})
     assert r.status_code == 422
     r = _code_rule(client, pid, code_server="http://insecure")
+    assert r.status_code == 422
+    r = _code_rule(client, pid, code_server="https://evil.example")
+    assert r.status_code == 422
+    r = _code_rule(client, pid, code_days=3650)
     assert r.status_code == 422
 
 
@@ -160,3 +173,21 @@ def test_free_plan_tier_is_asked_for_when_chosen(client, session, fake_llm, monk
     body = srv.calls[0][2]
     assert body["tier"] == "free" and body["managed"] is True and body["days"] == 365
     assert _code_rule(client, pid, code_tier="gold").status_code == 422
+
+
+def test_daily_cap_stops_issuance_and_owner_is_notified(client, session, fake_llm, monkeypatch):
+    from app import notify
+    from app.config import settings
+    pid, iid, pub = _setup(client, session, fake_llm)
+    _code_rule(client, pid)
+    srv = CodeServer()
+    monkeypatch.setattr(trial_codes.httpx, "Client", lambda **kw: srv.client())
+    monkeypatch.setattr(settings, "code_daily_cap", 1)
+    notes = []
+    monkeypatch.setattr(notify, "send", lambda text, link="": notes.append(text) or True)
+    fake = FakeMeta({"M1": [_row("C1", "تجربة"), _row("C2", "تجربة", author="ali")]})
+    svc.sync(session, uuid.UUID(pid), fake)
+    assert len(srv.calls) == 1 and len(fake.dms) == 1
+    c2 = session.query(SocialComment).filter_by(external_id="C2").one()
+    assert c2.dm_status == "failed" and "حد أكواد اليوم" in c2.error and not c2.trial_code
+    assert len(notes) == 1 and "VTAW-" not in notes[0]  # notified, without the code itself

@@ -33,6 +33,7 @@ class SocialComment(Base, IdMixin, TimestampMixin):
     dm_status: Mapped[str] = mapped_column(String(20), default="")  # "" | sent | failed | skipped
     dm_rule_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     trial_code: Mapped[str | None] = mapped_column(String(60), nullable=True)  # issued for a rule with {code}
+    code_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
@@ -52,5 +53,5 @@ class CommentRule(Base, IdMixin, TimestampMixin):
     # a message with {code} gets a new trial code per person from the app's activation server (app.trial_codes)
     code_server: Mapped[str] = mapped_column(String(300), default="")
     code_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # the server's admin token, encrypted
-    code_days: Mapped[int] = mapped_column(Integer, default=7)
-    code_tier: Mapped[str] = mapped_column(String(20), default="trial")  # trial | free (the monthly free plan)
+    code_days: Mapped[int] = mapped_column(Integer, default=365)
+    code_tier: Mapped[str] = mapped_column(String(20), default="free")  # trial | free (the monthly free plan)

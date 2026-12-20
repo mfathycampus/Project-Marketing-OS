@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # optional; without it Instagram images are hosted via the linked Facebook Page
     publish_provider: str = "manual"  # manual | dryrun (real platform providers plug in here)
     publish_poll_interval_s: float = 5.0
+    code_daily_cap: int = 20  # max activation codes issued per project per day (0 = no codes)
+    code_server_allowlist: str = "license.getmaeen.com"  # comma-separated hosts allowed to receive the code key
     comments_poll_minutes: float = 15.0  # how often new comments on recent Meta posts are read (0 = never)
     comments_days: int = 14  # comments are read on posts published in the last N days
     cta_watch_days: int = 90  # ...and on older posts that got the standing call-to-action comment, for N days after it
