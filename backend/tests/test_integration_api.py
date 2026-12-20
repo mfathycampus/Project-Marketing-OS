@@ -1,5 +1,6 @@
 import hashlib
 import subprocess
+import uuid
 
 from app.config import settings
 from app.models import ContentItem, Project, Publication, VideoAsset
@@ -71,7 +72,7 @@ def test_media_draft_audio_voiceover(client, session, monkeypatch):
     body = r.json()
     assert body["status"] == "pending_approval" and body["kind"] == "audio"
     assert "getmaeen.com" in body["pinned_comment"]
-    item = session.get(ContentItem, body["id"])
+    item = session.get(ContentItem, uuid.UUID(body["id"]))
     assert item.media_type == "video" and item.status == "pending_approval"
     assert item.design["voiceover"]["media_id"] == body["media_id"]
     assert item.design["pinned_comment"] == body["pinned_comment"]
@@ -89,7 +90,7 @@ def test_media_draft_video_ready_asset(client, session, monkeypatch, tmp_path):
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["kind"] == "video" and body["status"] == "pending_approval"
-    asset = session.query(VideoAsset).filter_by(content_item_id=body["id"]).one()
+    asset = session.query(VideoAsset).filter_by(content_item_id=uuid.UUID(body["id"])).one()
     assert asset.storage_key == f"media/{body['media_id']}/source.mp4"
     assert (asset.width, asset.height) == (360, 640)
     assert session.query(Publication).count() == 0
