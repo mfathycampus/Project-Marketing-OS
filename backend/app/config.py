@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     linkedin_redirect_uri: str = "http://localhost:8000/api/v1/linkedin/callback"
     linkedin_api_version: str = "202510"  # YYYYMM; LinkedIn retires old versions after ~a year
     linkedin_scopes: str = "r_organization_social w_organization_social rw_organization_admin"
+    # YouTube / TikTok comment connections («تجربة» claim links). Empty = not configured;
+    # the publishing tab then shows the exact one-time setup instead of a dead button.
+    youtube_client_id: str = ""
+    youtube_client_secret: str = ""
+    youtube_redirect_uri: str = ""  # empty: derived from PUBLIC_BASE_URL / CLAIM_BASE_URL
+    tiktok_client_id: str = ""  # TikTok API for Business app id
+    tiktok_client_secret: str = ""
+    tiktok_authorize_url: str = ""  # portal-generated "TikTok account holder authorization URL"
+    tiktok_redirect_uri: str = ""  # empty: derived (must end with '/' for TikTok)
     meta_config_id: str = ""  # only for 'Facebook Login for Business' apps (replaces scopes)
     # With META_CONFIG_ID, also send the scope list: Meta still honours `scope` for user tokens, and it is the only
     # way to get read_insights (Facebook reach) when the Business Login configuration does not offer it.
@@ -103,7 +112,7 @@ class Settings(BaseSettings):
                 return prefix + (_BACKEND / path).as_posix()
         return v
 
-    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", "telegram_bot_token", "telegram_chat_id", mode="before")
+    @field_validator("encryption_key", "app_password", "canva_client_id", "canva_client_secret", "anthropic_api_key", "meta_app_id", "meta_app_secret", "linkedin_client_id", "linkedin_client_secret", "youtube_client_id", "youtube_client_secret", "tiktok_client_id", "tiktok_client_secret", "tiktok_authorize_url", "azure_speech_key", "pexels_api_key", "pixabay_api_key", "elevenlabs_api_key", "elevenlabs_voice_id", "telegram_bot_token", "telegram_chat_id", mode="before")
     @classmethod
     def _clean_secret(cls, v):
         """Tolerate quotes, stray whitespace and inline '# comments' pasted into .env."""

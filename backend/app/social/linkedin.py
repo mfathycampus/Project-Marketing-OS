@@ -62,8 +62,13 @@ def read_state(state: str) -> uuid.UUID:
     raise LinkedInError("invalid or expired login state, start the connection again")
 
 
+def redirect_uri() -> str:
+    from app.social.connect import redirect_uri as _derived
+    return _derived("linkedin")
+
+
 def login_url(project_id: uuid.UUID) -> str:
-    q = {"response_type": "code", "client_id": settings.linkedin_client_id, "redirect_uri": settings.linkedin_redirect_uri,
+    q = {"response_type": "code", "client_id": settings.linkedin_client_id, "redirect_uri": redirect_uri(),
          "state": make_state(project_id), "scope": settings.linkedin_scopes}
     return f"{AUTHORIZE_URL}?{urlencode(q)}"
 
@@ -87,7 +92,7 @@ class LinkedInClient:
 
     def exchange_code(self, code: str) -> dict:
         r = self.http.post(TOKEN_URL, data={
-            "grant_type": "authorization_code", "code": code, "redirect_uri": settings.linkedin_redirect_uri,
+            "grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri(),
             "client_id": settings.linkedin_client_id, "client_secret": settings.linkedin_client_secret})
         self._check(r)
         return r.json()

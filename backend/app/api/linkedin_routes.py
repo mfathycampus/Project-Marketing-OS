@@ -29,10 +29,22 @@ def _configured() -> bool:
     return bool(settings.linkedin_client_id and settings.linkedin_client_secret)
 
 
+REQUIRED_SCOPES = ["r_organization_social", "w_organization_social", "rw_organization_admin",
+                   "r_organization_social_feed", "w_organization_social_feed"]
+
+
 @router.get("/linkedin/status")
 def linkedin_status():
-    return {"configured": _configured(), "redirect_uri": settings.linkedin_redirect_uri,
-            "scopes": settings.linkedin_scopes.split()}
+    scopes = settings.linkedin_scopes.replace(",", " ").split()
+    return {"configured": _configured(), "redirect_uri": linkedin.redirect_uri(),
+            "scopes": scopes, "required_scopes": REQUIRED_SCOPES,
+            "missing_scopes": [s for s in REQUIRED_SCOPES if s not in scopes],
+            "setup": [
+                "في تطبيق LinkedIn تبويب Auth: أضف رابط الرجوع المعروض هنا كما هو (مش localhost) في Authorized redirect URLs",
+                "تبويب Products: لازم Community Management API معتمد، وإلا أي صلاحية organization هتترفض وشاشة الموافقة هتقع بـ Bummer",
+                "الصلاحيات المطلوبة تظهر في Auth بعد الاعتماد؛ حطها في LINKEDIN_SCOPES (اللي مش معتمد ما تطلبوش)",
+                "صفحة الشركة لازم تكون موثقة في التطبيق وانت Super admin لها",
+            ]}
 
 
 @router.get("/linkedin/connect")

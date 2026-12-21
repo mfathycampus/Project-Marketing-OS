@@ -71,12 +71,20 @@ def _read_comments(client, pub, conn, token):
     return _platform_client(client).comments(pub.platform, pub.external_id, token, conn.account_id)
 
 
+def _token(session, conn) -> str:
+    from app.social.connect import fresh_token
+    return fresh_token(session, conn)
+
+
 def _reply(client, c, conn, token, text, pub=None):
     if c.platform in META_PLATFORMS:
         return _client(client).reply_comment(c.platform, c.external_id, token, text)
-    # LinkedIn replies are posted on the post itself; YouTube/TikTok reply to the comment.
+    # LinkedIn replies are posted on the post itself; YouTube/TikTok reply to the comment
+    # (TikTok also needs the video id). object_id carries the publication's external id.
     target = pub.external_id if (c.platform == "linkedin" and pub is not None) else c.external_id
-    return _platform_client(client).reply_comment(c.platform, target, token, text, conn.account_id)
+    return _platform_client(client).reply_comment(
+        c.platform, target, token, text, conn.account_id,
+        object_id=pub.external_id if pub is not None else "")
 
 
 def explain(exc: Exception, what: str = "") -> str:
@@ -128,7 +136,7 @@ def sync(session: Session, project_id: uuid.UUID | None = None, client=None, now
     recent = now - timedelta(days=settings.comments_days)
     # older posts are read too once they got the standing call-to-action comment ("write تجربة"), less often
     q = select(Publication).where(Publication.status == "published", Publication.platform.in_(PLATFORMS),
-                                  Publication.external_id.is_not(None),
+                                  or_(Publication.external_id.is_not(None), Publication.external_url.is_not(None)),
                                   or_(Publication.published_at >= recent,
                                       Publication.cta_commented_at >= now - timedelta(days=settings.cta_watch_days)))
     if project_id:
@@ -142,9 +150,14 @@ def sync(session: Session, project_id: uuid.UUID | None = None, client=None, now
         if (project_id is None and _aware(pub.published_at) and _aware(pub.published_at) < recent and checked
                 and now - checked < timedelta(minutes=settings.old_posts_check_minutes)):
             continue
+        if not pub.external_id and pub.external_url:
+            from app.publishing.service import external_id_from_url
+            pub.external_id = external_id_from_url(pub.platform, pub.external_url)
+            if not pub.external_id:
+                continue
         pub.comments_checked_at = now
         try:
-            rows = _read_comments(client, pub, conn, decrypt(conn.token_enc))
+            rows = _read_comments(client, pub, conn, _token(session, conn))
         except Exception as exc:  # noqa: BLE001 - one post must not stop the rest
             conn.comments_error = explain(exc)
             errors += 1
@@ -268,7 +281,12 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
         c.status, c.error = "failed", "الحساب غير مربوط"
         session.commit()
         return True
-    token = decrypt(conn.token_enc)
+    try:
+        token = _token(session, conn)
+    except Exception as exc:  # noqa: BLE001 - expired link must say so, not crash the rule
+        c.status, c.error = "failed", str(exc)
+        session.commit()
+        return True
     same_person = []
     if c.author_id:
         same_person.append(SocialComment.author_id == c.author_id)
@@ -422,7 +440,7 @@ def send_reply(session: Session, c: SocialComment, text: str, by: str = "", clie
         raise CommentError("الحساب غير مربوط: اربطه من تبويب النشر")
     try:
         pub = session.get(Publication, c.publication_id) if c.publication_id else None
-        c.reply_external_id = _reply(client, c, conn, decrypt(conn.token_enc), text, pub)
+        c.reply_external_id = _reply(client, c, conn, _token(session, conn), text, pub)
     except Exception as exc:  # noqa: BLE001
         c.error = explain(exc)
         c.status = "failed"

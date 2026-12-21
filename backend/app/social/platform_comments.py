@@ -70,7 +70,8 @@ class PlatformCommentsClient:
     def _tiktok_comments(self, video_id: str, token: str, business_id: str, limit: int) -> list[dict]:
         r = self.http.get(f"{TIKTOK_API}/business/comment/list/",
                           headers={"Access-Token": token},
-                          params={"business_id": business_id, "video_id": video_id, "page_size": min(limit, 100)})
+                          params={"business_id": business_id, "video_id": video_id, "max_count": min(limit, 100),
+                                  "include_replies": "false"})
         data = _check(r)
         if data.get("code") not in (0, None):
             raise PlatformCommentError(f"TikTok: {data.get('message', data.get('code'))}"[:400])
@@ -95,16 +96,18 @@ class PlatformCommentsClient:
         return rows
 
     # ---------- replying (public; never contains the code itself) ----------
-    def reply_comment(self, platform: str, comment_id: str, token: str, text: str, account_id: str = "") -> str:
+    def reply_comment(self, platform: str, comment_id: str, token: str, text: str, account_id: str = "",
+                      object_id: str = "") -> str:
         if platform == "youtube":
             r = self.http.post(f"{YOUTUBE_API}/comments", headers={"Authorization": f"Bearer {token}"},
                                params={"part": "snippet"},
                                json={"snippet": {"parentId": comment_id, "textOriginal": text}})
             return _check(r).get("id", "")
         if platform == "tiktok":
-            r = self.http.post(f"{TIKTOK_API}/business/comment/reply/",
+            r = self.http.post(f"{TIKTOK_API}/business/comment/reply/create/",
                                headers={"Access-Token": token, "Content-Type": "application/json"},
-                               json={"business_id": account_id, "comment_id": comment_id, "text": text})
+                               json={"business_id": account_id, "video_id": object_id,
+                                     "comment_id": comment_id, "text": text})
             data = _check(r)
             if data.get("code") not in (0, None):
                 raise PlatformCommentError(f"TikTok: {data.get('message', data.get('code'))}"[:400])

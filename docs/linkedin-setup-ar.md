@@ -23,7 +23,9 @@
      LINKEDIN_CLIENT_ID=...
      LINKEDIN_CLIENT_SECRET=...
      ```
-   - في **Authorized redirect URLs for your app** أضف: `http://localhost:8000/api/v1/linkedin/callback`
+   - في **Authorized redirect URLs for your app** أضف رابط رجوع **الإنتاج** كما يعرضه تبويب النشر
+     (للمعين: `https://marketing.getmaeen.com/api/v1/linkedin/callback`). رابط `localhost` ينفع للتطوير المحلي بس؛
+     لو الزر في الإنتاج بعت رابط رجوع مش مسجل، LinkedIn بترد «Bummer, something went wrong» قبل شاشة الموافقة.
 4. أعد تشغيل الخادم، وافتح **النشر ← ربط الحسابات ← ربط صفحة لينكدإن**، ووافق بحسابك، واختر الصفحة إن ظهرت أكثر من صفحة.
 5. يجب أن يظهر «لينكدإن (صفحة شركة): Maeen متصل» مع تاريخ انتهاء الربط.
 
@@ -38,5 +40,9 @@
 - **الأخطاء المتوقعة** عند أول محاولة، وتظهر نصوصها في الواجهة:
   - `لم نجد صفحة شركة`: لست مديرًا للصفحة، أو المنتج غير معتمد لتطبيقك.
   - `ACCESS_DENIED` / 403: صلاحية `w_organization_social` غير ممنوحة بعد.
-  - `redirect_uri` غير مطابق: تأكد من الرابط المضاف في تبويب Auth.
+  - `redirect_uri` غير مطابق / «Bummer, something went wrong»: رابط الرجوع اللي بيبعته النظام (يعرضه تبويب النشر)
+    مش مسجل حرفيًا في تبويب Auth، أو صلاحية مطلوبة في `LINKEDIN_SCOPES` مش معتمدة للتطبيق. ما تطلبش صلاحية
+    قبل ما تظهر في Auth بعد اعتماد Community Management API.
+  - تعليقات لينكدإن تحتاج كمان `r_organization_social_feed` و`w_organization_social_feed` بعد اعتمادها؛
+    أضفها وقتها بس إلى `LINKEDIN_SCOPES` وأعد الربط.
 - إن تغيّر إصدار الواجهة ورفضه LinkedIn، عدّل `LINKEDIN_API_VERSION` في `.env` (صيغة `YYYYMM`).

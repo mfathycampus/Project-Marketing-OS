@@ -180,10 +180,35 @@ def confirm_retry(pub: Publication) -> Publication:
     return pub
 
 
+def external_id_from_url(platform: str, url: str | None) -> str | None:
+    """Video/post id from a manually published URL, so comment reading can find it.
+    YouTube watch/shorts/live/youtu.be, TikTok /video/<id>, LinkedIn post URN."""
+    if not url:
+        return None
+    import re
+    from urllib.parse import parse_qs, unquote, urlparse
+    u = urlparse(url.strip())
+    if platform == "youtube":
+        if u.hostname and "youtu.be" in u.hostname:
+            return u.path.strip("/").split("/")[0] or None
+        if q := parse_qs(u.query).get("v"):
+            return q[0]
+        m = re.search(r"/(?:shorts|live|embed)/([\w-]{6,})", u.path)
+        return m.group(1) if m else None
+    if platform == "tiktok":
+        m = re.search(r"/video/(\d+)", u.path)
+        return m.group(1) if m else None
+    if platform == "linkedin":
+        m = re.search(r"urn:li:(?:share|ugcPost|activity):\d+", unquote(url))
+        return m.group(0) if m else None
+    return None
+
+
 def mark_published(pub: Publication, url: str | None = None) -> Publication:
     if pub.status not in ("awaiting_manual", "scheduled", "failed", "needs_check"):
         raise PublishingError(f"cannot mark a {pub.status} publication as published")
     pub.status, pub.published_at, pub.external_url = "published", utcnow(), url or pub.external_url
+    pub.external_id = pub.external_id or external_id_from_url(pub.platform, pub.external_url)
     return pub
 
 
