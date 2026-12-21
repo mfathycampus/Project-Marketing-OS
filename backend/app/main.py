@@ -110,8 +110,42 @@ from app.api.system_routes import router as system_router  # noqa: E402
 app.include_router(system_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 
 
-_VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
-_VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "dev"
+_ROOT = Path(__file__).resolve().parents[2]
+_VERSION_FILE = _ROOT / "VERSION"
+
+
+def _running_version() -> str:
+    """The commit actually running. The auto-deploy fast-forwards the git checkout but does
+    not rewrite VERSION (only the manual upload script does), so a stale VERSION file once
+    reported an old commit while new code was live. Prefer the checkout's HEAD when present."""
+    git = _ROOT / ".git"
+    try:
+        if git.is_file():  # a worktree: ".git" points at the real git dir
+            git = Path(git.read_text(encoding="utf-8").strip().removeprefix("gitdir:").strip())
+            if not git.is_absolute():
+                git = _ROOT / git
+        ref = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if ref.startswith("ref: "):
+            name = ref[5:]
+            ref_file = git / name
+            if ref_file.is_file():
+                sha = ref_file.read_text(encoding="utf-8").strip()
+            else:  # packed refs have no loose file
+                sha = next(
+                    (line.split()[0] for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines()
+                     if line.endswith(" " + name)),
+                    "",
+                )
+        else:
+            sha = ref
+        if len(sha) >= 7:
+            return sha[:7]
+    except OSError:
+        pass
+    return _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "dev"
+
+
+_VERSION = _running_version()
 
 
 @app.get("/health")

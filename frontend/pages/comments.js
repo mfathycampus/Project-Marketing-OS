@@ -4,7 +4,7 @@ import { html, PLATFORMS, api, fmtTime, toast, Busy, useFetch, can } from "../li
 
 const KIND = { question: "سؤال", praise: "مدح", complaint: "شكوى", spam: "سبام", other: "تعليق", lead: "طلب الرابط" };
 const STATUS = { new: "بدون رد لسه", draft: "رد جاهز للاعتماد", sent: "اترد عليه", ignored: "متجاهَل", failed: "ما اترسلش" };
-const DM = { sent: "📩 اتبعتله رسالة خاصة", skipped: "📩 ما اتبعتش (اتبعتله قبل كده أو فات 7 أيام)", failed: "📩 الرسالة الخاصة ما اترسلتش" };
+const DM = { sent: "📩 اتبعتله الكود/رابط الاستلام", skipped: "📩 ما اتبعتش (اتبعتله قبل كده أو فات 7 أيام)", failed: "📩 الرسالة الخاصة ما اترسلتش" };
 
 function Rules({ pid, rules, reload }) {
   const empty = { keyword: "", message: "", public_reply: "بعتنالك رسالة خاصة 📩", code_server: "", code_key: "", code_days: 365, code_tier: "free" };
@@ -28,7 +28,7 @@ function Rules({ pid, rules, reload }) {
   const del = async (r) => { if (confirm(`تمسح كلمة «${r.keyword}»؟`)) { await api(`/comment-rules/${r.id}`, { method: "DELETE" }); reload(); } };
   return html`<div class="card">
     <h2>اكتب كلمة في الكومنت توصلك رسالة</h2>
-    <p class="muted">لما حد يكتب الكلمة في تعليق على أي منشور، يوصله الرد ده في رسالة خاصة تلقائيًا (مرة واحدة لكل شخص، وخلال 7 أيام من التعليق)، ويتكتب تحت تعليقه رد قصير.
+    <p class="muted">لما حد يكتب الكلمة في تعليق على أي منشور مربوط: على فيسبوك وإنستغرام يوصله الرد في رسالة خاصة، وعلى يوتيوب وتيك توك ولينكدإن يوصله رابط استلام لمرة واحدة في رد علني والكود ما بيتنشرش علنًا (مرة واحدة لكل شخص).
       في المنشور نفسه اكتب مثلًا: «اكتب <b>معين</b> في التعليقات ونبعتلك رابط التجربة».</p>
     ${rules.map((r) => html`<div class="rule-row" key=${r.id}>
       <div><b>«${r.keyword}»</b> ← ${r.message}${r.public_reply ? html`<br /><span class="muted">رد في التعليقات: ${r.public_reply}</span>` : null}
@@ -113,8 +113,8 @@ export function Comments({ pid }) {
     <div class="card">
       <div class="ap-row"><h2>التعليقات</h2>
         <button disabled=${busy || !d.connected.length} onClick=${refresh}>${busy ? html`<${Busy} text="بقرا..." />` : "اقرا التعليقات دلوقتي"}</button></div>
-      <p class="muted">بتتقري تلقائيًا كل ${d.polling_minutes} دقيقة من منشورات آخر أسبوعين على فيسبوك وإنستغرام. الذكاء الاصطناعي بيكتب رد بأسلوب العلامة، ومفيش رد بيتنشر غير لما تعتمده.</p>
-      ${!d.connected.length && html`<p class="warn-line">⚠ فيسبوك وإنستغرام مش مربوطين: اربطهم من تبويب النشر.</p>`}
+      <p class="muted">بتتقري تلقائيًا كل ${d.polling_minutes} دقيقة من منشورات آخر أسبوعين على المنصات المربوطة: فيسبوك وإنستغرام (الكود في رسالة خاصة)، ويوتيوب وتيك توك ولينكدإن (رابط استلام لمرة واحدة في رد علني، والكود نفسه ما بيتنشرش). المنصة غير المربوطة مش شغالة لحد ما تتربط وتتختبر بتعليق حقيقي. الذكاء الاصطناعي بيكتب رد بأسلوب العلامة، ومفيش رد بيتنشر غير لما تعتمده.</p>
+      ${!d.connected.length && html`<p class="warn-line">⚠ مفيش منصات مربوطة للتعليقات: اربط فيسبوك وإنستغرام من تبويب النشر، ويوتيوب وتيك توك ولينكدإن محتاجين ربط API منفصل.</p>`}
       ${errors.map(([p, e]) => html`<p class="error">${PLATFORMS[p] || p}: ${e}</p>`)}
       ${d.connected.length > 0 && can("admin") && html`<p><a class="btn" href=${connect}>طلب صلاحيات التعليقات من Meta</a> <span class="muted">(مرة واحدة، أو لو ظهر خطأ صلاحية)</span></p>`}
     </div>
