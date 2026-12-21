@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.design_routes import router as design_router
 from app.api.linkedin_routes import router as linkedin_router
+from app.api.connect_routes import router as connect_router
 from app.api.meta_routes import router as meta_router
 from app.api.publishing_routes import router as publishing_router
 from app.api.routes import router
@@ -95,6 +96,7 @@ app.include_router(design_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(publishing_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(meta_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(linkedin_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(connect_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(studio_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(media_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(insights_router, prefix="/api/v1", dependencies=PROJECT_GUARD)

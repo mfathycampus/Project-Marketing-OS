@@ -208,7 +208,7 @@ RULES: list[tuple[str, re.Pattern, str]] = [  # (methods, path below /api/v1, le
     ("*", re.compile(r"^/users(/.*)?$"), "admin"),
     ("*", re.compile(r"^/audit(/.*)?$"), "admin"),
     ("*", re.compile(r"^/system(/.*)?$"), "admin"),
-    ("GET", re.compile(r"^/(meta|linkedin|canva)/connect$"), "admin"),
+    ("GET", re.compile(r"^/(meta|linkedin|canva|youtube|tiktok)/connect$"), "admin"),
     ("POST", re.compile(r"^/(meta|linkedin)/select$"), "admin"),
     ("DELETE", re.compile(rf"^/projects/{_A}/social-connections/{_A}$"), "admin"),
     ("DELETE", re.compile(rf"^/projects/{_A}$"), "admin"),

@@ -32,7 +32,7 @@ class FakePlatform:
     def comments(self, platform, object_id, token, account_id="", limit=50):
         return self.rows.get(object_id, [])
 
-    def reply_comment(self, platform, comment_id, token, text, account_id=""):
+    def reply_comment(self, platform, comment_id, token, text, account_id="", object_id=""):
         self.replies.append((platform, comment_id, text))
         return f"R-{comment_id}"
 
