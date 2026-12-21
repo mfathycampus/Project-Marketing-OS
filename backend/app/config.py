@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     publish_provider: str = "manual"  # manual | dryrun (real platform providers plug in here)
     publish_poll_interval_s: float = 5.0
     code_daily_cap: int = 20  # max activation codes issued per project per day (0 = no codes)
+    claim_base_url: str = ""  # public base for one-time code claim links (default: public_base_url / marketing site)
+    claim_link_hours: int = 72  # how long a YouTube/TikTok/LinkedIn claim link stays usable
     code_server_allowlist: str = "license.getmaeen.com"  # comma-separated hosts allowed to receive the code key
     comments_poll_minutes: float = 15.0  # how often new comments on recent Meta posts are read (0 = never)
     comments_days: int = 14  # comments are read on posts published in the last N days

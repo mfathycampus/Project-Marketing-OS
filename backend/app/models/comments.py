@@ -34,6 +34,10 @@ class SocialComment(Base, IdMixin, TimestampMixin):
     dm_rule_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     trial_code: Mapped[str | None] = mapped_column(String(60), nullable=True)  # issued for a rule with {code}
     code_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # platforms with no private reply (YouTube/TikTok/LinkedIn): one-time claim link, hash only
+    claim_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 

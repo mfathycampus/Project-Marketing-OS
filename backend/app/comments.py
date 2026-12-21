@@ -1,4 +1,4 @@
-"""Comments on the project's published posts (Facebook and Instagram).
+"""Comments on the project's published posts (Facebook, Instagram, YouTube, TikTok, LinkedIn).
 
 Every few minutes the worker reads the new comments on posts published in the last two weeks, then:
 - a comment with a rule's keyword ("اكتب معين وهبعتلك الرابط") gets the rule's private message right away
@@ -25,7 +25,9 @@ from app.designs.canva.crypto import decrypt
 from app.models import CommentRule, ContentItem, Publication, SocialComment, SocialConnection
 
 log = logging.getLogger("comments")
-PLATFORMS = ("facebook", "instagram")
+PLATFORMS = ("facebook", "instagram", "youtube", "tiktok", "linkedin")
+META_PLATFORMS = ("facebook", "instagram")  # private reply exists here: the code goes in a DM
+CLAIM_PLATFORMS = ("youtube", "tiktok", "linkedin")  # no private reply: one-time claim link, never the code
 PRIVATE_REPLY_DAYS = 7
 DRAFT_BATCH = 20
 WAITING = ("new", "draft", "failed")
@@ -54,6 +56,27 @@ def _client(client=None):
         return client
     from app.social.meta import MetaClient
     return MetaClient()
+
+
+def _platform_client(client=None):
+    if client is not None:
+        return client
+    from app.social.platform_comments import PlatformCommentsClient
+    return PlatformCommentsClient()
+
+
+def _read_comments(client, pub, conn, token):
+    if pub.platform in META_PLATFORMS:
+        return _client(client).comments(pub.platform, pub.external_id, token)
+    return _platform_client(client).comments(pub.platform, pub.external_id, token, conn.account_id)
+
+
+def _reply(client, c, conn, token, text, pub=None):
+    if c.platform in META_PLATFORMS:
+        return _client(client).reply_comment(c.platform, c.external_id, token, text)
+    # LinkedIn replies are posted on the post itself; YouTube/TikTok reply to the comment.
+    target = pub.external_id if (c.platform == "linkedin" and pub is not None) else c.external_id
+    return _platform_client(client).reply_comment(c.platform, target, token, text, conn.account_id)
 
 
 def explain(exc: Exception, what: str = "") -> str:
@@ -102,7 +125,6 @@ def _own(conn: SocialConnection, row: dict) -> bool:
 def sync(session: Session, project_id: uuid.UUID | None = None, client=None, now: datetime | None = None) -> dict:
     """Read new comments on recent posts and run the keyword rules on them."""
     now = now or utcnow()
-    client = _client(client)
     recent = now - timedelta(days=settings.comments_days)
     # older posts are read too once they got the standing call-to-action comment ("write تجربة"), less often
     q = select(Publication).where(Publication.status == "published", Publication.platform.in_(PLATFORMS),
@@ -122,7 +144,7 @@ def sync(session: Session, project_id: uuid.UUID | None = None, client=None, now
             continue
         pub.comments_checked_at = now
         try:
-            rows = client.comments(pub.platform, pub.external_id, decrypt(conn.token_enc))
+            rows = _read_comments(client, pub, conn, decrypt(conn.token_enc))
         except Exception as exc:  # noqa: BLE001 - one post must not stop the rest
             conn.comments_error = explain(exc)
             errors += 1
@@ -186,11 +208,49 @@ def _message(session: Session, rule: CommentRule, c: SocialComment, http=None,
             from app import notify
             notify.send(f"🎟️ اتصدر كود خطة مجانية جديد لطالب «تجربة» على {c.platform} "
                         f"({c.author_name or 'بدون اسم'}) — {_codes_today(session, c.project_id, now)}/{cap} النهاردة. "
-                        "الكود اتبعت له في رسالة خاصة.",
+                        "الكود وصل له (رسالة خاصة أو رابط استلام حسب المنصة).",
                         link=f"/ui/#/p/{c.project_id}/comments")
         except Exception:  # noqa: BLE001 - a failed notice must not undo the issuance
             log.exception("code issuance notice failed")
     return trial_codes.render_message(rule.message, c.trial_code)
+
+
+def _apply_claim_rule(session, c, rule, conn, token, again, client, now, code_http, pub) -> bool:
+    """YouTube/TikTok/LinkedIn: no private reply, so the public reply carries a one-time claim
+    link bound to this comment/person. The code itself is never posted publicly."""
+    from app import claim_codes
+    errors = []
+    if again:
+        c.dm_status = "skipped"  # same person already got their code/link for this rule
+        text = "بعتنا لك رابط استلام الكود قبل كده 🎟️ لو انتهى، اكتب «تجربة» بعدين وهنبعت جديد."
+    elif trial_codes.wants_code(rule.message):
+        try:
+            _message(session, rule, c, code_http, now)  # issues + stores the code, sends nothing
+            url = claim_codes.make_claim(session, c, now)
+            text = (f"أهلًا بيك 🎟️ استلم كود الخطة المجانية (30 دقيقة كل شهر) من الرابط ده، "
+                    f"بيشتغل مرة واحدة وينتهي خلال {settings.claim_link_hours} ساعة:\n{url}")
+            c.dm_status = "sent"
+        except trial_codes.TrialCodeError as exc:
+            c.dm_status = "failed"
+            errors.append(str(exc))
+            text = ""
+    else:
+        text = rule.public_reply.strip() or rule.message
+        c.dm_status = "sent"
+    if text and not c.reply_external_id:
+        try:
+            c.reply_external_id = _reply(client, c, conn, token, text, pub)
+            c.reply_text, c.replied_at = text, now
+            if c.dm_status == "sent":
+                rule.sent_count = (rule.sent_count or 0) + 1
+        except Exception as exc:  # noqa: BLE001
+            if c.dm_status == "sent":
+                c.dm_status = "failed"
+            errors.append(explain(exc))
+    c.error = " — ".join(errors) or None
+    c.status = "sent" if c.replied_at else ("failed" if errors else "ignored")
+    session.commit()
+    return True
 
 
 def apply_rules(session: Session, c: SocialComment, client=None, now: datetime | None = None,
@@ -202,7 +262,6 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
                  and (r.content_item_id is None or (pub and r.content_item_id == pub.content_item_id))), None)
     if rule is None:
         return False
-    client = _client(client)
     conn = _active(session, c.project_id, c.platform)
     c.handled_by, c.dm_rule_id, c.kind = f"rule:{rule.keyword}", rule.id, "lead"
     if conn is None:
@@ -218,6 +277,8 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
     again = same_person and session.scalar(select(SocialComment.id).where(
         SocialComment.project_id == c.project_id, SocialComment.dm_rule_id == rule.id,
         or_(*same_person), SocialComment.dm_status == "sent", SocialComment.id != c.id).limit(1))
+    if c.platform in CLAIM_PLATFORMS:
+        return _apply_claim_rule(session, c, rule, conn, token, bool(again), client, now, code_http, pub)
     old = _aware(c.commented_at) and now - _aware(c.commented_at) > timedelta(days=PRIVATE_REPLY_DAYS)
     page_id = _page_id(session, c.project_id)
     errors = []
@@ -227,7 +288,7 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
             errors.append("لا توجد صفحة فيسبوك مربوطة لإرسال الرسالة")
     else:
         try:
-            client.private_reply(page_id, token, c.external_id, _message(session, rule, c, code_http, now))
+            _client(client).private_reply(page_id, token, c.external_id, _message(session, rule, c, code_http, now))
             c.dm_status = "sent"
             rule.sent_count = (rule.sent_count or 0) + 1
         except trial_codes.TrialCodeError as exc:
@@ -239,7 +300,7 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
     # "we sent you a message" is only said when the message went (or went before, to the same person)
     if rule.public_reply.strip() and c.dm_status != "failed" and not c.reply_external_id:
         try:
-            c.reply_external_id = client.reply_comment(c.platform, c.external_id, token, rule.public_reply.strip())
+            c.reply_external_id = _reply(client, c, conn, token, rule.public_reply.strip(), pub)
             c.reply_text, c.replied_at = rule.public_reply.strip(), now
         except Exception as exc:  # noqa: BLE001
             errors.append(explain(exc))
@@ -278,7 +339,7 @@ def backfill_cta(session: Session, project_id: uuid.UUID | None = None, client=N
             continue
         todo = list(session.scalars(select(Publication).where(
             Publication.project_id == pid, Publication.status == "published",
-            Publication.platform.in_(PLATFORMS), Publication.external_id.is_not(None),
+            Publication.platform.in_(META_PLATFORMS), Publication.external_id.is_not(None),
             Publication.cta_comment_id.is_(None))
             .order_by(Publication.published_at.desc())))
         for pub in todo:
@@ -318,7 +379,7 @@ def backfill_state(session: Session, project_id: uuid.UUID) -> dict:
         return {"on": False, "done": 0, "left": 0}
     base = select(func.count()).select_from(Publication).where(
         Publication.project_id == project_id, Publication.status == "published",
-        Publication.platform.in_(PLATFORMS), Publication.external_id.is_not(None))
+        Publication.platform.in_(META_PLATFORMS), Publication.external_id.is_not(None))
     return {"on": charter.cta_backfill,
             "done": session.scalar(base.where(Publication.cta_commented_at.is_not(None))) or 0,
             "left": session.scalar(base.where(Publication.cta_comment_id.is_(None))) or 0}
@@ -360,7 +421,8 @@ def send_reply(session: Session, c: SocialComment, text: str, by: str = "", clie
     if conn is None:
         raise CommentError("الحساب غير مربوط: اربطه من تبويب النشر")
     try:
-        c.reply_external_id = _client(client).reply_comment(c.platform, c.external_id, decrypt(conn.token_enc), text)
+        pub = session.get(Publication, c.publication_id) if c.publication_id else None
+        c.reply_external_id = _reply(client, c, conn, decrypt(conn.token_enc), text, pub)
     except Exception as exc:  # noqa: BLE001
         c.error = explain(exc)
         c.status = "failed"
