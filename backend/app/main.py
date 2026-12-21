@@ -118,11 +118,24 @@ def _running_version() -> str:
     """The commit actually running. The auto-deploy fast-forwards the git checkout but does
     not rewrite VERSION (only the manual upload script does), so a stale VERSION file once
     reported an old commit while new code was live. Prefer the checkout's HEAD when present."""
-    head = _ROOT / ".git" / "HEAD"
+    git = _ROOT / ".git"
     try:
-        ref = head.read_text(encoding="utf-8").strip()
+        if git.is_file():  # a worktree: ".git" points at the real git dir
+            git = Path(git.read_text(encoding="utf-8").strip().removeprefix("gitdir:").strip())
+            if not git.is_absolute():
+                git = _ROOT / git
+        ref = (git / "HEAD").read_text(encoding="utf-8").strip()
         if ref.startswith("ref: "):
-            sha = (_ROOT / ".git" / ref[5:]).read_text(encoding="utf-8").strip()
+            name = ref[5:]
+            ref_file = git / name
+            if ref_file.is_file():
+                sha = ref_file.read_text(encoding="utf-8").strip()
+            else:  # packed refs have no loose file
+                sha = next(
+                    (line.split()[0] for line in (git / "packed-refs").read_text(encoding="utf-8").splitlines()
+                     if line.endswith(" " + name)),
+                    "",
+                )
         else:
             sha = ref
         if len(sha) >= 7:

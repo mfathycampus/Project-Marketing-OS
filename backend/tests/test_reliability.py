@@ -35,7 +35,12 @@ def test_ready_reports_each_worker_and_flags_a_dead_one(client):
         assert body["status"] == "degraded"
         assert body["workers"]["t-alive"]["ok"] is True
         assert body["workers"]["t-dead"]["ok"] is False
-        assert client.get("/health").json() == {"status": "ok", "version": "dev"}  # liveness + the running version
+        body = client.get("/health").json()  # liveness + the running version
+        assert body["status"] == "ok"
+        # "dev" outside a checkout; inside one (CI, the server) the 7-char HEAD commit
+        assert body["version"] == "dev" or (
+            len(body["version"]) == 7 and all(c in "0123456789abcdef" for c in body["version"])
+        )
     finally:
         heartbeat.unregister("t-alive"); heartbeat.unregister("t-dead"); stop.set()
 
