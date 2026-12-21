@@ -25,10 +25,10 @@ function Connections({ pid, query }) {
   const chooseOrg = async (org_id) => { await api("/linkedin/select", { method: "POST", body: { pending_id: query.pick_li, org_id } }); setOrgs(null); location.hash = `#/p/${pid}/publish`; reload(); };
   const label = { facebook: "فيسبوك (صفحة)", instagram: "إنستغرام", linkedin: "لينكدإن (صفحة شركة)",
                   youtube: "يوتيوب (تعليقات فقط)", tiktok: "تيك توك (تعليقات فقط)" };
-  const setupBox = (st, name) => st && !st.configured && html`<div class="warn-line" style="text-align:start">
+  const setupBox = (st, name) => st && !st.configured && html`<div class="warn-line" style="text-align:start;overflow-wrap:anywhere">
     <strong>${name}: الربط لسه مش مهيأ على السيرفر</strong> (ناقص: ${st.missing.join("، ")}). دي خطوات مرة واحدة:
     <ol style="margin:6px 0;padding-inline-start:20px">${st.setup.map((s) => html`<li>${s}</li>`)}</ol>
-    رابط الرجوع اللي يتسجل في التطبيق: <code dir="ltr">${st.redirect_uri}</code></div>`;
+    رابط الرجوع اللي يتسجل في التطبيق: <code dir="ltr" style="overflow-wrap:anywhere">${st.redirect_uri}</code></div>`;
   const byPlat = Object.fromEntries((conns || []).map((c) => [c.platform, c]));
   return html`<div class="card"><h2>ربط الحسابات</h2>
     ${status && !status.configured && html`<p class="muted">لم يُضبط تطبيق Meta بعد. أضف META_APP_ID و META_APP_SECRET في ملف .env (الدليل: docs/meta-setup-ar.md) ثم أعد تشغيل الخادم.</p>`}
@@ -40,7 +40,7 @@ function Connections({ pid, query }) {
         : html`<p><button type="button" onClick=${async () => { const r = await api("/meta/check-public-url"); toastSetter(r.ok ? "الرابط العام يعمل" : "الرابط العام غير متاح: " + r.detail, r.ok); }}>فحص الرابط العام</button></p>`}`}
     ${li && !li.configured && html`<p class="muted">لينكدإن: أضف LINKEDIN_CLIENT_ID و LINKEDIN_CLIENT_SECRET في .env (الدليل: docs/linkedin-setup-ar.md).</p>`}
     ${li && li.configured && html`<p><a href=${`${API}/linkedin/connect?project_id=${pid}`}><button class="primary" type="button">${byPlat.linkedin ? "إعادة ربط لينكدإن" : "ربط صفحة لينكدإن"}</button></a></p>
-      <p class="muted">رابط رجوع لينكدإن المسجل في التطبيق لازم يكون: <code dir="ltr">${li.redirect_uri}</code>
+      <p class="muted" style="overflow-wrap:anywhere">رابط رجوع لينكدإن المسجل في التطبيق لازم يكون: <code dir="ltr" style="overflow-wrap:anywhere">${li.redirect_uri}</code>
       ${li.missing_scopes && li.missing_scopes.length ? html`<br />صلاحيات تعليقات لينكدإن لسه مش مطلوبة (${li.missing_scopes.join("، ")}): ما تضيفهاش في LINKEDIN_SCOPES غير بعد ما تظهر معتمدة في تبويب Auth، وإلا شاشة الموافقة هتقع.` : ""}</p>`}
     ${setupBox(yt, "يوتيوب")}
     ${yt && yt.configured && html`<p><a href=${`${API}/youtube/connect?project_id=${pid}`}><button class="primary" type="button">${byPlat.youtube ? "إعادة ربط يوتيوب" : "ربط يوتيوب"}</button></a>
