@@ -22,7 +22,7 @@ def _page(body: str, status: int = 200) -> HTMLResponse:
 
 
 @router.get("/claim/{token}")
-def claim_page(token: str, session: Session = Depends(get_session)):
+def claim_page(token: str, session: Session = Depends(get_session, scope="function")):
     if claim_codes.peek(session, token, utcnow()) is None:
         return _page("<h1>الرابط غير صالح</h1><p>الرابط ده انتهى أو اتستخدم قبل كده. "
                      "اكتب «تجربة» في تعليق جديد وهنبعت لك رابط جديد.</p>", 410)
@@ -33,7 +33,7 @@ def claim_page(token: str, session: Session = Depends(get_session)):
 
 
 @router.post("/claim/{token}")
-def claim_redeem(token: str, session: Session = Depends(get_session)):
+def claim_redeem(token: str, session: Session = Depends(get_session, scope="function")):
     code = claim_codes.redeem(session, token, utcnow())
     if code is None:
         return _page("<h1>الرابط غير صالح</h1><p>الرابط ده انتهى أو اتستخدم قبل كده.</p>", 410)
