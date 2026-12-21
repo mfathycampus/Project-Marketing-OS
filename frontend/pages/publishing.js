@@ -7,7 +7,6 @@ import { ScheduleEditor } from "./campaigns.js";
 function Connections({ pid, query }) {
   const [conns, reload] = useFetch(`/projects/${pid}/social-connections`);
   const [status] = useFetch("/meta/status");
-  const [li] = useFetch("/linkedin/status");
   const [yt] = useFetch("/youtube/status");
   const [tt] = useFetch("/tiktok/status");
   const [pages, setPages] = useState(null);
@@ -23,7 +22,7 @@ function Connections({ pid, query }) {
   }, [query.meta_error, query.li_error, query.yt_error, query.tt_error, query.pick_li, query.connected, query.pick]);
   const choose = async (page_id) => { await api("/meta/select", { method: "POST", body: { pending_id: query.pick, page_id } }); setPages(null); location.hash = `#/p/${pid}/publish`; reload(); };
   const chooseOrg = async (org_id) => { await api("/linkedin/select", { method: "POST", body: { pending_id: query.pick_li, org_id } }); setOrgs(null); location.hash = `#/p/${pid}/publish`; reload(); };
-  const label = { facebook: "فيسبوك (صفحة)", instagram: "إنستغرام", linkedin: "لينكدإن (صفحة شركة)",
+  const label = { facebook: "فيسبوك (صفحة)", instagram: "إنستغرام", linkedin: "لينكدإن (نشر يدوي، خارج «تجربة»)",
                   youtube: "يوتيوب (تعليقات فقط)", tiktok: "تيك توك (تعليقات فقط)" };
   const setupBox = (st, name) => st && !st.configured && html`<div class="warn-line" style="text-align:start;overflow-wrap:anywhere">
     <strong>${name}: الربط لسه مش مهيأ على السيرفر</strong> (ناقص: ${st.missing.join("، ")}). دي خطوات مرة واحدة:
@@ -32,16 +31,12 @@ function Connections({ pid, query }) {
   const byPlat = Object.fromEntries((conns || []).map((c) => [c.platform, c]));
   return html`<div class="card"><h2>ربط الحسابات</h2>
     ${status && !status.configured && html`<p class="muted">لم يُضبط تطبيق Meta بعد. أضف META_APP_ID و META_APP_SECRET في ملف .env (الدليل: docs/meta-setup-ar.md) ثم أعد تشغيل الخادم.</p>`}
-    <ul class="list">${["facebook", "instagram", "linkedin", "youtube", "tiktok"].map((pl) => { const c = byPlat[pl]; return html`<li><span>${label[pl]}: ${c ? html`<strong>${c.account_name}</strong> ${c.status === "expired" ? html`<span class="badge s-rejected">يحتاج إعادة ربط</span> <span class="muted" style="font-size:13px">${c.last_error || ""}</span>` : html`<span class="badge s-approved">متصل</span>${c.platform === "linkedin" && c.expires_at ? html` <span class="muted" style="font-size:13px">ينتهي ${new Date(c.expires_at).toLocaleDateString(LOC)}</span>` : ""}`}` : html`<span class="muted">${["youtube", "tiktok"].includes(pl) ? "غير متصل (تعليقات «تجربة» مش شغالة)" : "غير متصل (النشر يدوي)"}</span>`}</span>
+    <ul class="list">${["facebook", "instagram", "youtube", "tiktok", "linkedin"].map((pl) => { const c = byPlat[pl]; return html`<li><span>${label[pl]}: ${c ? html`<strong>${c.account_name}</strong> ${c.status === "expired" ? html`<span class="badge s-rejected">يحتاج إعادة ربط</span> <span class="muted" style="font-size:13px">${c.last_error || ""}</span>` : html`<span class="badge s-approved">متصل</span>${c.platform === "linkedin" && c.expires_at ? html` <span class="muted" style="font-size:13px">ينتهي ${new Date(c.expires_at).toLocaleDateString(LOC)}</span>` : ""}`}` : html`<span class="muted">${["youtube", "tiktok"].includes(pl) ? "غير متصل (تعليقات «تجربة» مش شغالة)" : pl === "linkedin" ? "النشر يدوي، وخارج قاعدة «تجربة» نهائيًا" : "غير متصل (النشر يدوي)"}</span>`}</span>
       ${c && html`<button class="danger" onClick=${async () => { await api(`/projects/${pid}/social-connections/${c.id}`, { method: "DELETE" }); reload(); }}>فصل</button>`}</li>`; })}</ul>
     ${byPlat.facebook && !byPlat.instagram && html`<p class="muted">إنستغرام غير متصل: تأكد أن لحساب إنستغرام (احترافي) ربطًا بصفحة فيسبوك، وأن صلاحيات إنستغرام مضافة في META_SCOPES، ثم أعد الربط.</p>`}
     ${status && status.configured && html`<p><a href=${`${API}/meta/connect?project_id=${pid}`}><button class="primary" type="button">${conns && conns.length ? "إعادة الربط بحساب Meta" : "ربط فيسبوك وإنستغرام"}</button></a></p>
       ${!status.public_base_url_set ? html`<p class="muted">إنستغرام ينشر تلقائيًا عبر صفحة فيسبوك المرتبطة (تُرفع الصورة مؤقتًا كصورة غير منشورة ثم تُحذف).</p>`
         : html`<p><button type="button" onClick=${async () => { const r = await api("/meta/check-public-url"); toastSetter(r.ok ? "الرابط العام يعمل" : "الرابط العام غير متاح: " + r.detail, r.ok); }}>فحص الرابط العام</button></p>`}`}
-    ${li && !li.configured && html`<p class="muted">لينكدإن: أضف LINKEDIN_CLIENT_ID و LINKEDIN_CLIENT_SECRET في .env (الدليل: docs/linkedin-setup-ar.md).</p>`}
-    ${li && li.configured && html`<p><a href=${`${API}/linkedin/connect?project_id=${pid}`}><button class="primary" type="button">${byPlat.linkedin ? "إعادة ربط لينكدإن" : "ربط صفحة لينكدإن"}</button></a></p>
-      <p class="muted" style="overflow-wrap:anywhere">رابط رجوع لينكدإن المسجل في التطبيق لازم يكون: <code dir="ltr" style="overflow-wrap:anywhere">${li.redirect_uri}</code>
-      ${li.missing_scopes && li.missing_scopes.length ? html`<br />صلاحيات تعليقات لينكدإن لسه مش مطلوبة (${li.missing_scopes.join("، ")}): ما تضيفهاش في LINKEDIN_SCOPES غير بعد ما تظهر معتمدة في تبويب Auth، وإلا شاشة الموافقة هتقع.` : ""}</p>`}
     ${setupBox(yt, "يوتيوب")}
     ${yt && yt.configured && html`<p><a href=${`${API}/youtube/connect?project_id=${pid}`}><button class="primary" type="button">${byPlat.youtube ? "إعادة ربط يوتيوب" : "ربط يوتيوب"}</button></a>
       <span class="muted"> هتوافق بحساب قناة معين على قراءة التعليقات والرد عليها بس.</span></p>`}

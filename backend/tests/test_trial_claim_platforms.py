@@ -1,4 +1,4 @@
-"""«تجربة» on YouTube/TikTok/LinkedIn: public reply carries a one-time claim link, never the code.
+"""«تجربة» on YouTube/TikTok (LinkedIn permanently excluded): public reply carries a one-time claim link, never the code.
 Facebook/Instagram keep the private-message path (test_comments.py). Mocked HTTP only — live
 platform behaviour is NOT proven by these tests."""
 import re
@@ -88,7 +88,7 @@ def test_claim_link_redeems_once_and_expires(client, session, fake_llm):
     assert claim_codes.redeem(session, token2, NOW) is None
 
 
-@pytest.mark.parametrize("platform", ["youtube", "tiktok", "linkedin"])
+@pytest.mark.parametrize("platform", ["youtube", "tiktok"])
 def test_apply_claim_rule_posts_link_and_dedupes(client, session, fake_llm, platform):
     pid, pub = _setup(client, session, fake_llm, platform)
     fake = FakePlatform()
@@ -124,14 +124,29 @@ def test_platform_clients_parse_rows():
             return httpx.Response(200, json={"code": 0, "data": {"comments": [
                 {"comment_id": 7, "text": "تجربة", "username": "sara", "user_id": 9,
                  "create_time": 1797840000}]}})
-        return httpx.Response(200, json={"elements": [
-            {"id": "urn:li:comment:1", "actor": "urn:li:person:x",
-             "message": {"text": "تجربة"}, "created": {"time": 1797840000000}}]})
+        return httpx.Response(404, json={})
 
     pc = PlatformCommentsClient(httpx.Client(transport=httpx.MockTransport(handler)))
     assert pc.comments("youtube", "VID", "T")[0]["text"] == "تجربة"
     assert pc.comments("tiktok", "VID", "T", "BIZ")[0]["author_name"] == "sara"
-    assert pc.comments("linkedin", "urn:li:share:1", "T")[0]["author_id"] == "urn:li:person:x"
+    with pytest.raises(Exception):
+        pc.comments("linkedin", "urn:li:share:1", "T")  # no LinkedIn comment client at all
+
+
+def test_linkedin_is_permanently_outside_the_trial_rule(client, session, fake_llm):
+    assert svc.PLATFORMS == ("facebook", "instagram", "youtube", "tiktok")
+    assert svc.CLAIM_PLATFORMS == ("youtube", "tiktok")
+    pid, pub = _setup(client, session, fake_llm, "linkedin")
+    c = SocialComment(project_id=uuid.UUID(pid), publication_id=pub.id, platform="linkedin",
+                      external_id="C1", author_id="u1", author_name="sara", text="تجربة",
+                      commented_at=NOW)
+    session.add(c)
+    session.commit()
+    fake = FakePlatform({"VID1": [{"id": "C1", "text": "تجربة", "author_name": "sara",
+                                   "author_id": "u1", "at": NOW.isoformat()}]})
+    assert svc.apply_rules(session, c, fake, NOW, code_http=_code_http()) is False
+    assert svc.sync(session, uuid.UUID(pid), fake) == {"new": 0, "by_rule": 0, "errors": 0}
+    assert fake.replies == [] and c.trial_code is None
 
 
 def test_sync_reads_youtube_comments_and_replies_with_link(client, session, fake_llm, monkeypatch):

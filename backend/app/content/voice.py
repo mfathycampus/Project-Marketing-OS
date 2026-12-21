@@ -49,10 +49,11 @@ class VoiceCharter(BaseModel):
     persona: str = Field(default="", max_length=400)  # who speaks: e.g. «أنا محمد، بنيت معين بنفسي»
     convictions: list[Conviction] = Field(default_factory=list, max_length=5)
     no_price: bool = True  # never repeat the price or push a sale
-    # the standing call to action (Moeen, Dec 2026): one fixed closing line on every Facebook/Instagram post, e.g.
+    # the standing call to action (Moeen, Dec 2026): one fixed closing line on every post on the four
+    # «تجربة» platforms (Facebook, Instagram, YouTube, TikTok — never LinkedIn), e.g.
     # «حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق وأبعت لك كود الخطة المجانية: 30 دقيقة كل شهر.»
     # It is the post's one call to action, and works whether or not the fixed voice is switched on.
-    standing_cta: str = Field(default="", max_length=400)  # added to the end of every caption (Facebook, Instagram)
+    standing_cta: str = Field(default="", max_length=400)  # end of every caption on the four «تجربة» platforms
     standing_cta_short: str = Field(default="", max_length=40)  # on the design / last video scene: «اكتب تجربة بالتعليقات»
     standing_cta_since: str = ""  # set by the server when the line is first saved
     cta_backfill: bool = False  # the page comments the line on every Facebook/Instagram post, new and old
@@ -71,7 +72,7 @@ def get(project) -> VoiceCharter | None:
     return charter if charter.enabled and charter.convictions else None
 
 
-STANDING_CTA_PLATFORMS = ("facebook", "instagram")  # where «تجربة» comments are read and answered
+STANDING_CTA_PLATFORMS = ("facebook", "instagram", "youtube", "tiktok")  # «تجربة» platforms; never LinkedIn
 
 
 def standing(project) -> VoiceCharter | None:
@@ -98,7 +99,7 @@ def with_standing_cta(caption: str, charter: VoiceCharter | None, platform: str,
 
 def standing_prompt(charter: VoiceCharter) -> str:
     """Told to the model so the post keeps exactly one call to action: the fixed line, added by the code."""
-    return ("<standing_cta>\nEvery Facebook/Instagram caption ends with this fixed line, added automatically after "
+    return ("<standing_cta>\nEvery Facebook/Instagram/YouTube/TikTok caption ends with this fixed line, added automatically after "
             f"your caption: «{charter.standing_cta.strip()}». It is the post's only call to action: do not write "
             "another call to action, link or 'comment' request in the caption, and do not repeat this line."
             + (f" The cta field is exactly: «{charter.standing_cta_short.strip()}»." if charter.standing_cta_short.strip()
