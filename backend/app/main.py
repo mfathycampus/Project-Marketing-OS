@@ -110,8 +110,29 @@ from app.api.system_routes import router as system_router  # noqa: E402
 app.include_router(system_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 
 
-_VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
-_VERSION = _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "dev"
+_ROOT = Path(__file__).resolve().parents[2]
+_VERSION_FILE = _ROOT / "VERSION"
+
+
+def _running_version() -> str:
+    """The commit actually running. The auto-deploy fast-forwards the git checkout but does
+    not rewrite VERSION (only the manual upload script does), so a stale VERSION file once
+    reported an old commit while new code was live. Prefer the checkout's HEAD when present."""
+    head = _ROOT / ".git" / "HEAD"
+    try:
+        ref = head.read_text(encoding="utf-8").strip()
+        if ref.startswith("ref: "):
+            sha = (_ROOT / ".git" / ref[5:]).read_text(encoding="utf-8").strip()
+        else:
+            sha = ref
+        if len(sha) >= 7:
+            return sha[:7]
+    except OSError:
+        pass
+    return _VERSION_FILE.read_text(encoding="utf-8").strip() if _VERSION_FILE.is_file() else "dev"
+
+
+_VERSION = _running_version()
 
 
 @app.get("/health")
