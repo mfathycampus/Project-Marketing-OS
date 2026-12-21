@@ -39,7 +39,7 @@ export function BrandBrain({ pid }) {
         <div class="field" style="flex:0 0 220px"><label>قالب الفيديو</label><select value=${brand.video_template || "classic"} onChange=${(e) => B("video_template", e.target.value)}>
           ${(bb.video_templates || []).map((t) => html`<option value=${t.key} title=${t.description}>${t.label}</option>`)}</select></div>
         <div class="field" style="flex:0 0 200px"><label>صوت الفيديو</label><select value=${brand.video_voice || "auto"} onChange=${(e) => B("video_voice", e.target.value)}>
-          <option value="auto">تعليق صوتي آلي + موسيقى</option><option value="mine">صوتي أنا (أسجّل السطور من «صوتي»)</option><option value="clone">صوتي (توليد تلقائي من غير تسجيل)</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
+          <option value="muse">صوت Muse (افتراضي، يولّد تلقائيًا)</option><option value="auto">تعليق صوتي آلي + موسيقى</option><option value="mine">صوتي أنا (أسجّل السطور من «صوتي»)</option><option value="clone">صوتي (توليد تلقائي من غير تسجيل)</option><option value="off">موسيقى + نص فقط (بدون تعليق)</option></select></div>
       </div>
       <p><label>وصف النشاط</label><textarea value=${brand.description} onInput=${(e) => B("description", e.target.value)}></textarea></p>
       <p><label>الرسالة</label><input value=${brand.mission} onInput=${(e) => B("mission", e.target.value)} /></p>

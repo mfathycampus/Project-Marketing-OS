@@ -123,6 +123,15 @@ def take_paths(item: ContentItem, storage: LocalStorage | None = None) -> list[s
     return out
 
 
+def needs_claude_voice(session: Session, item: ContentItem) -> bool:
+    """Muse mode: the video waits for Muse's own voiceover; it is never rendered
+    with the automatic TTS voice and nobody uploads audio by hand (Muse polls the
+    integration voice-jobs endpoint, synthesizes, and attaches it)."""
+    if item.media_type != "video" or voice_mode(session, item.project_id) != "muse":
+        return False
+    return voiceover_of(item).get("source") != "muse" or not voiceover_path(item)
+
+
 def needs_voice(session: Session, item: ContentItem) -> bool:
     if item.media_type != "video" or voice_mode(session, item.project_id) != "mine":
         return False
@@ -294,7 +303,7 @@ def voiceover_path(item: ContentItem, storage: LocalStorage | None = None) -> st
 
 
 def save_voiceover(session: Session, item: ContentItem, data: bytes, filename: str = "",
-                   storage: LocalStorage | None = None) -> dict:
+                   storage: LocalStorage | None = None, source: str = "") -> dict:
     """Keep an audio file (mp3, m4a, wav, a phone recording...) as the voice of the whole video. The video is then
     made with it in place of the generated voice or the recorded lines, until he removes it."""
     if item.media_type != "video":
@@ -306,7 +315,8 @@ def save_voiceover(session: Session, item: ContentItem, data: bytes, filename: s
     digest = hashlib.sha1(wav).hexdigest()[:16]  # a new file is a new path: the video digest changes with it
     key = f"voice/{item.project_id}/{item.id}/voiceover-{digest}.wav"
     storage.put(key, wav)
-    vo = {"key": key, "ms": int(secs * 1000), "name": (filename or "")[:120]}
+    vo = {"key": key, "ms": int(secs * 1000), "name": (filename or "")[:120],
+          **({"source": source} if source else {})}
     item.design = {**(item.design or {}), "voiceover": vo}
     session.commit()
     return vo

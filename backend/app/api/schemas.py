@@ -33,7 +33,7 @@ class BrandProfileIn(BaseModel):
     logo_position: Literal["top_left", "top_right", "bottom_left", "bottom_right"] = "top_right"
     video_style: Literal["auto", "clean", "cream", "tint", "sun", "modern", "calm", "energetic", "corporate"] = "auto"
     video_template: str = Field(default="classic", min_length=1, max_length=40)
-    video_voice: Literal["auto", "off", "mine", "clone"] = "auto"  # off = music and on-screen text only; mine = my recordings
+    video_voice: Literal["auto", "off", "mine", "clone", "muse"] = "auto"  # off = music and on-screen text only; mine = my recordings
     website: str = Field(default="", max_length=120)
     offer: str = Field(default="", max_length=120)
     voice_charter: VoiceCharter = Field(default_factory=VoiceCharter)  # the owner's fixed voice (content.voice)

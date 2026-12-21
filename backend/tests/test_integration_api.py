@@ -113,3 +113,37 @@ def test_media_draft_rejects_bad_type_and_oversize(client, session, monkeypatch)
                     data={"platform": "instagram"})
     assert r.status_code == 413
     assert session.query(ContentItem).count() == 0
+
+
+def test_claude_voice_jobs_and_attach(client, session, monkeypatch):
+    """Muse mode: a waiting video is listed with its script, Muse attaches its voice,
+    the video re-renders back to pending_approval, and nothing is published."""
+    from app.models import BrandProfile, Campaign
+
+    _enable(monkeypatch)
+    p = Project(name="معين")
+    session.add(p); session.flush()
+    session.add(BrandProfile(project_id=p.id, name="معين", video_voice="muse"))
+    c = Campaign(project_id=p.id, name="auto", objective="x", source="autopilot")
+    session.add(c); session.flush()
+    item = ContentItem(project_id=p.id, campaign_id=c.id, platform="instagram",
+                       headline="عنوان", caption="كابشن", cta="جرّبه", media_type="video",
+                       status="pending_approval",
+                       design={"video_scenes": ["المشهد الأول", "المشهد الثاني"]})
+    session.add(item); session.commit()
+    h = {"X-API-Key": KEY}
+    r = client.get(f"/api/v1/integration/projects/{p.id}/voice-jobs", headers=h)
+    assert r.status_code == 200, r.text
+    jobs = r.json()["jobs"]
+    assert len(jobs) == 1 and jobs[0]["id"] == str(item.id)
+    assert "المشهد الأول" in jobs[0]["script"]
+    # attach Muse's voice: re-render is queued, back to approval, never published
+    r = client.post(f"/api/v1/integration/projects/{p.id}/content-items/{item.id}/voiceover",
+                    headers=h, files={"file": ("claude.mp3", _mp3(2), "audio/mpeg")})
+    assert r.status_code == 200, r.text
+    session.refresh(item)
+    assert item.design["voiceover"]["source"] == "muse"
+    assert session.query(Publication).count() == 0
+    # no longer waiting
+    r = client.get(f"/api/v1/integration/projects/{p.id}/voice-jobs", headers=h)
+    assert r.json()["jobs"] == []

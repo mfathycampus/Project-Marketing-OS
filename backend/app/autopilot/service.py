@@ -179,6 +179,12 @@ def _advance(session: Session, project: Project) -> tuple[int, int]:
         from app import voice_studio
 
         for item in todo:
+            if voice_studio.needs_claude_voice(session, item):  # Muse synthesizes + attaches via the integration API
+                _alert(session, project, f"claude-voice:{item.id}", "info", "claude_voice_needed",
+                       f"فيديو بانتظار صوت Muse: «{item.headline[:60]}»",
+                       "هيتولّد بصوت Muse ويركّب تلقائيًا، وبعدها يروح للاعتماد. مش مطلوب منك رفع أي صوت.",
+                       "")
+                continue
             if voice_studio.needs_voice(session, item):  # waits for the owner's recordings (voice studio)
                 _alert(session, project, f"voice:{item.id}", "info", "voice_needed",
                        f"فيديو بانتظار صوتك: «{item.headline[:60]}»",

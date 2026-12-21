@@ -235,7 +235,7 @@ class DesignService:
         return VideoRequest(scenes=scenes, cta=item.cta, brand_name=req.brand_name, primary_color=req.primary_color,
                             secondary_color=req.secondary_color, aspect=PLATFORM_ASPECT.get(item.platform, "9:16"),
                             music_seed=str(item.id), music_project=str(item.project_id),
-                            voice="" if uploaded or req.video_voice in ("off", "mine", "clone") else voice.current_voice(),
+                            voice="" if uploaded or req.video_voice in ("off", "mine", "clone", "muse") else voice.current_voice(),
                             takes=take_paths(item) if req.video_voice in ("mine", "clone") and not uploaded else [],
                             voiceover=uploaded,
                             broll=[q for q in item.design.get("video_broll") or [] if q.strip()] if broll.enabled() else [],
@@ -265,6 +265,11 @@ class DesignService:
     def enqueue(self, item_id: uuid.UUID, force: bool = False) -> DesignJob:
         """Create (or reuse) a design job and mark the item DESIGN_PENDING. Rendering happens in run_job."""
         item, req, _ = self._prepare(item_id)
+        if item.media_type == "video" and req.video_voice == "muse":
+            from app.voice_studio import needs_claude_voice
+
+            if needs_claude_voice(self.session, item):
+                raise ValueError("الفيديو بانتظار صوت Muse: هيتولّد ويركّب تلقائيًا من غير رفع يدوي")
         job = self.session.scalar(select(DesignJob).where(DesignJob.idempotency_key == req.idempotency_key))
         if job and job.status in ("pending", "processing"):
             return job
