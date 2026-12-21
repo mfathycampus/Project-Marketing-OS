@@ -1,4 +1,7 @@
-"""Comments on the project's published posts (Facebook, Instagram, YouTube, TikTok, LinkedIn).
+"""Comments on the project's published posts (Facebook, Instagram, YouTube, TikTok only).
+
+LinkedIn is permanently excluded from the «تجربة» rule (owner decision 2026-12-21: no registered
+company, and LinkedIn comment access needs Community Management API approval with legal details).
 
 Every few minutes the worker reads the new comments on posts published in the last two weeks, then:
 - a comment with a rule's keyword ("اكتب معين وهبعتلك الرابط") gets the rule's private message right away
@@ -25,9 +28,9 @@ from app.designs.canva.crypto import decrypt
 from app.models import CommentRule, ContentItem, Publication, SocialComment, SocialConnection
 
 log = logging.getLogger("comments")
-PLATFORMS = ("facebook", "instagram", "youtube", "tiktok", "linkedin")
+PLATFORMS = ("facebook", "instagram", "youtube", "tiktok")  # the four «تجربة» platforms; never LinkedIn
 META_PLATFORMS = ("facebook", "instagram")  # private reply exists here: the code goes in a DM
-CLAIM_PLATFORMS = ("youtube", "tiktok", "linkedin")  # no private reply: one-time claim link, never the code
+CLAIM_PLATFORMS = ("youtube", "tiktok")  # no private reply: one-time claim link, never the code
 PRIVATE_REPLY_DAYS = 7
 DRAFT_BATCH = 20
 WAITING = ("new", "draft", "failed")
@@ -79,11 +82,9 @@ def _token(session, conn) -> str:
 def _reply(client, c, conn, token, text, pub=None):
     if c.platform in META_PLATFORMS:
         return _client(client).reply_comment(c.platform, c.external_id, token, text)
-    # LinkedIn replies are posted on the post itself; YouTube/TikTok reply to the comment
-    # (TikTok also needs the video id). object_id carries the publication's external id.
-    target = pub.external_id if (c.platform == "linkedin" and pub is not None) else c.external_id
+    # YouTube/TikTok reply to the comment (TikTok also needs the video id in object_id).
     return _platform_client(client).reply_comment(
-        c.platform, target, token, text, conn.account_id,
+        c.platform, c.external_id, token, text, conn.account_id,
         object_id=pub.external_id if pub is not None else "")
 
 
@@ -229,7 +230,7 @@ def _message(session: Session, rule: CommentRule, c: SocialComment, http=None,
 
 
 def _apply_claim_rule(session, c, rule, conn, token, again, client, now, code_http, pub) -> bool:
-    """YouTube/TikTok/LinkedIn: no private reply, so the public reply carries a one-time claim
+    """YouTube/TikTok: no private reply, so the public reply carries a one-time claim
     link bound to this comment/person. The code itself is never posted publicly."""
     from app import claim_codes
     errors = []
@@ -270,6 +271,8 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
                 code_http=None) -> bool:
     """Send the first matching rule's private message (and public reply). True when a rule matched."""
     now = now or utcnow()
+    if c.platform not in PLATFORMS:
+        return False  # e.g. LinkedIn: permanently outside the «تجربة» rule, never answered with a code
     pub = session.get(Publication, c.publication_id) if c.publication_id else None
     rule = next((r for r in rules_for(session, c.project_id) if r.active and matches(r.keyword, c.text)
                  and (r.content_item_id is None or (pub and r.content_item_id == pub.content_item_id))), None)

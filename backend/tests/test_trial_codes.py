@@ -121,7 +121,8 @@ def test_standing_cta_ends_every_meta_caption_once(client, session, fake_llm):
     assert item.cta == "اكتب «تجربة» بالتعليقات"
     cap = caption_for(item, "instagram")
     assert cap.count("https://getmaeen.com/") == 1 and LINE in cap
-    assert "getmaeen.com" not in caption_for(item, "linkedin")  # «تجربة» comments are not read there
+    assert "getmaeen.com" not in caption_for(item, "linkedin")  # LinkedIn: permanently outside «تجربة»
+    assert LINE in caption_for(item, "youtube") and LINE in caption_for(item, "tiktok")
     item.caption = item.caption + "\nhttps://getmaeen.com/"
     assert caption_for(item, "facebook").count("https://getmaeen.com/") == 1
 
