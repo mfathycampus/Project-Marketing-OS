@@ -191,3 +191,52 @@ def create_media_draft(project_id: uuid.UUID, file: UploadFile = File(...),
     return {"id": str(item.id), "status": item.status, "platform": item.platform,
             "media_id": meta["id"], "kind": kind, "duration_ms": meta.get("duration_ms"),
             "pinned_comment": PINNED_COMMENT}
+
+
+@router.get("/projects/{project_id}/voice-jobs", dependencies=[Depends(require_api_key)])
+def voice_jobs(project_id: uuid.UUID, session: Session = Depends(get_session, scope="function")):
+    """Videos waiting for Muse's voice (brand video_voice="muse", no Muse voiceover yet),
+    with the exact script to synthesize. Muse polls this, generates the audio in its own
+    voice, and attaches it below — no manual upload, and nothing is approved/published."""
+    _project(session, project_id)
+    from app import voice_studio as vs
+
+    if vs.voice_mode(session, project_id) != "muse":
+        return {"voice_mode": vs.voice_mode(session, project_id), "jobs": []}
+    items = session.scalars(select(ContentItem).where(
+        ContentItem.project_id == project_id, ContentItem.media_type == "video",
+        ContentItem.status.in_(("draft", "ai_generated", "design_ready", "pending_approval")))
+        .order_by(ContentItem.planned_date.asc().nulls_last(), ContentItem.created_at)).all()
+    jobs = [{"id": str(i.id), "status": i.status, "platform": i.platform, "headline": i.headline,
+             "caption": i.caption, "cta": i.cta,
+             "planned_date": i.planned_date.isoformat() if i.planned_date else None,
+             "planned_time": i.planned_time, "lines": vs.lines_for(i),
+             "script": " ".join(vs.lines_for(i))}
+            for i in items if vs.needs_claude_voice(session, i)]
+    return {"voice_mode": "muse", "jobs": jobs}
+
+
+@router.post("/projects/{project_id}/content-items/{item_id}/voiceover",
+             dependencies=[Depends(require_api_key)])
+async def attach_claude_voiceover(project_id: uuid.UUID, item_id: uuid.UUID,
+                                  file: UploadFile = File(...),
+                                  session: Session = Depends(get_session, scope="function")):
+    """Attach Muse's synthesized voiceover to an existing waiting video and re-render it.
+    A pending_approval video returns to pending_approval; nothing is approved or published."""
+    _project(session, project_id)
+    item = session.get(ContentItem, item_id)
+    if item is None or item.project_id != project_id:
+        raise HTTPException(404, "content item not found")
+    data = await file.read(MAX_AUDIO_BYTES + 1)
+    if len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, f"الملف أكبر من {MAX_AUDIO_BYTES // (1024 * 1024)} ميجابايت")
+    from app import voice_studio as vs
+
+    try:
+        vo = vs.save_voiceover(session, item, data, file.filename or "claude-voice.mp3", source="muse")
+        vs.remake(session, item)
+    except vs.VoiceError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.refresh(item)
+    return {"id": str(item.id), "status": item.status, "voiceover": vo,
+            "pinned_comment": PINNED_COMMENT}
