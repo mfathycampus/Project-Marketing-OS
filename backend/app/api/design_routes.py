@@ -58,6 +58,8 @@ def generate_design(item_id: uuid.UUID, session: Session = Depends(get_session, 
         raise HTTPException(422, str(exc))
     except CanvaError as exc:
         raise HTTPException(502, str(exc))
+    except ValueError as exc:  # waiting for a voice is a state conflict, not a server error
+        raise HTTPException(409, str(exc))
     except Exception as exc:
         raise HTTPException(409 if "not allowed" in str(exc) else 500, str(exc))
     return {"asset_id": asset.id, "provider": asset.provider, "width": asset.width, "height": asset.height,
@@ -91,6 +93,9 @@ def rerender(item_id: uuid.UUID, session: Session = Depends(get_session, scope="
     except DesignSpecError as exc:
         session.rollback()
         raise HTTPException(422, str(exc))
+    except ValueError as exc:  # waiting for a voice is a state conflict, not a server error
+        session.rollback()
+        raise HTTPException(409, str(exc))
     except Exception as exc:  # noqa: BLE001 - shown to the user
         session.rollback()
         raise HTTPException(409 if "not allowed" in str(exc) else 500, str(exc))
