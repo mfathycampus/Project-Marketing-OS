@@ -146,3 +146,17 @@ def test_mandatory_pinned_comment_is_unchanged():
 
     assert PINNED_COMMENT == ("حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق "
                               "وأبعت لك كود الخطة المجانية: 30 دقيقة كل شهر.")
+
+
+def test_claude_creator_presentation_grammar():
+    from app.video.renderer import VideoRenderer
+    from app.video.templates.claude_creator import TEMPLATE
+    from app.video.templates.base import TemplateFrame
+    look = TEMPLATE.scene_look(TemplateFrame(1080, 1920, 0, 4, 0, 3, (0,0,0), (0,0,0)), {})
+    assert look["full_hook"] and look["phrase_captions"] and look["single_end"]
+    words = [(i*.4, i*.4+.35, w) for i, w in enumerate(
+        "سألني عميل كم ياخذ الدليل؟ كان ياخذ ساعات كتابة بيدي، والحين يطلع مرقمًا جاهزًا".split())]
+    groups = VideoRenderer._word_groups(words, 900, 84, True, max_words=7, phrases=True)
+    texts = [" ".join(w[2] for w in g[2]) for g in groups]
+    assert texts[0].endswith("الدليل؟") and all(len(t.split()) <= 7 for t in texts)
+    assert any("ساعات كتابة بيدي،" in t for t in texts)
