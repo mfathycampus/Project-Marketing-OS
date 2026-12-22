@@ -37,7 +37,10 @@ class DesignSpec(BaseModel):
     video_scenes: list[str] = Field(
         default_factory=list,
         description="Only when media_type is video: 3-5 short on-screen lines (max 70 chars each) telling the "
-                    "story in order, starting with a strong hook. Do not repeat the cta; it is added as the last scene.")
+                    "story in order. Scene 1 is the COMPLETE hook/promise (readable alone in the first second, "
+                    "never a fragment). Scene 2 shows concrete proof (before/after or the result, quantified only "
+                    "with numbers present in the context). Later scenes: one coherent idea each, no generic pain "
+                    "question, no repeated claim. Do not repeat the cta; it is added as the last scene.")
     video_broll: list[str] = Field(
         default_factory=list,
         description="Only when media_type is video: one ENGLISH stock-footage search term (2-4 concrete visual words, "
@@ -53,7 +56,8 @@ class DesignSpec(BaseModel):
     video_compare: list[str] = Field(
         default_factory=list,
         description="Only when media_type is video: per video scene a before/after contrast 'before|after' "
-                    "(e.g. 'تفريغ يدوي لساعات|مستند جاهز في دقيقة') for at most one scene, or an empty string.")
+                    "(e.g. 'تفريغ يدوي لساعات|مستند جاهز في دقيقة') for the proof scene (scene 2 whenever a real "
+                    "contrast exists in the context; quantify both sides only from context numbers), else empty.")
 
     @field_validator("fields", mode="before")
     @classmethod

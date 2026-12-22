@@ -310,10 +310,10 @@ class VideoRenderer:
                 lay = self._rich_layer(text, emph[i], int((112 if i == 0 else 84) * k), lk, tw, margin, req.rtl, th)
             else:
                 lay = self._layer(tw + 2 * margin, block, req.rtl, margin, max_h=th, shadow=lk["shadow"])
-            if is_cta and logo_big is not None:
+            if is_cta and logo_big is not None and not lk.get("single_end"):
                 lay = _stack(logo_big, lay, 50)
             if is_cta and (req.end_url or req.end_offer):
-                lay, dur = self._end_card(lay, req, lk, w, h, margin), dur + 1.2  # time to read the link
+                lay, dur = self._end_card(lay, req, lk, w, h, margin), dur + (0.5 if lk.get("single_end") else 1.2)
             layers.append((lay, dur, is_cta))
 
         total = sum(d for _, d, _ in layers)
@@ -322,8 +322,12 @@ class VideoRenderer:
         captions, at = [], 0.0
         for i, (text, (_, dur, is_cta)) in enumerate(zip(req.scenes, layers)):
             g = None
-            if scene_words[i] and req.captions and not is_cta and not stats[i] and not compare[i]:
-                g = self._word_groups(scene_words[i], boxes[i][2], int((112 if i == 0 else 96) * sizes_k[i]), req.rtl) or None
+            if scene_words[i] and req.captions and not is_cta and not stats[i] and not compare[i] \
+                    and not (i == 0 and looks[i].get("full_hook")):  # hook: complete promise from frame 1
+                phrase = looks[i].get("phrase_captions")
+                g = self._word_groups(scene_words[i], boxes[i][2],
+                                      int((84 if phrase else 112 if i == 0 else 96) * sizes_k[i]), req.rtl,
+                                      max_words=7 if phrase else CAPTION_WORDS, phrases=bool(phrase)) or None
                 if g and not geos[i] and h > w and not template:  # legacy placement; templates own their text safe area
                     boxes[i] = (boxes[i][0], int(h * 0.56), boxes[i][2], boxes[i][3])
             if g:
@@ -423,7 +427,7 @@ class VideoRenderer:
                             elif groups[idx]:
                                 lay, enter_t, quick = self._caption_at(groups[idx], t, cache, idx == 0, lk["pill"],
                                                                        tw + 2 * margin, margin, req.rtl, sizes_k[idx],
-                                                                       emph[idx])
+                                                                       emph[idx], phrase=bool(lk.get("phrase_captions")))
                             elif not is_cta and idx > 0:  # lines sweep in (the hook is on screen at frame 1)
                                 lay = reveal_lines(layer, t, req.rtl, cache)
                             busy = (not template) and bk in ("mesh", "rays")  # template art supplies its own light
@@ -611,8 +615,9 @@ class VideoRenderer:
 
     # ---------- synced captions ----------
     @staticmethod
-    def _word_groups(words, max_w: int, size: int, rtl: bool):
-        """Split timed words into on-screen groups of <= CAPTION_WORDS that fit one line: [(start, end, words)]."""
+    def _word_groups(words, max_w: int, size: int, rtl: bool, max_words: int = CAPTION_WORDS,
+                     phrases: bool = False):
+        """Timed words in coherent on-screen phrases (punctuation ends a phrase): [(start, end, words)]."""
         font = _font(size, True)
         probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
 
@@ -622,7 +627,8 @@ class VideoRenderer:
 
         out, cur = [], []
         for wd in words:
-            if cur and (len(cur) >= CAPTION_WORDS or width(cur + [wd]) > max_w):
+            if cur and (len(cur) >= max_words or width(cur + [wd]) > (max_w * 1.3 if phrases else max_w)  # caption layer shrinks phrases to fit
+                        or (phrases and cur[-1][2].rstrip().endswith((".", "؟", "?", "!", "،", ":", "؛")))):
                 out.append(cur)
                 cur = []
             cur.append(wd)
@@ -630,13 +636,13 @@ class VideoRenderer:
             out.append(cur)
         return [(g[0][0], out[i + 1][0][0] if i + 1 < len(out) else g[-1][1], g) for i, g in enumerate(out)]
 
-    def _caption_at(self, groups, t, cache, first, secondary, w, margin, rtl, size_k=1.0, emph=None):
+    def _caption_at(self, groups, t, cache, first, secondary, w, margin, rtl, size_k=1.0, emph=None, phrase=False):
         """(layer, seconds since this group appeared, quick) at scene time t; the spoken word is highlighted."""
         gi = max([i for i, (a, _, _) in enumerate(groups) if t >= a] or [0])
         a, _, ws = groups[gi]
         active = max([j for j, (s, _, _) in enumerate(ws) if t >= s] or [-1])
         if (gi, active) not in cache:
-            cache[(gi, active)] = self._caption_layer([x[2] for x in ws], active, int((112 if first else 96) * size_k),
+            cache[(gi, active)] = self._caption_layer([x[2] for x in ws], active, int((84 if phrase else 112 if first else 96) * size_k),
                                                       secondary, w, margin, rtl, emph=emph)
         return cache[(gi, active)], (t if gi == 0 else t - a), gi > 0
 
@@ -710,7 +716,7 @@ class VideoRenderer:
     def _end_card(self, cta_layer: Image.Image, req: VideoRequest, lk: dict, w: int, h: int, margin: int) -> Image.Image:
         """Final card: [logo] + call-to-action button + offer + the link, big and centred."""
         out = cta_layer
-        if req.end_offer:
+        if req.end_offer and not (lk.get("single_end") and req.end_url):  # one ending: action + link
             offer = self._layer(w, Block(req.end_offer, int(min(w, h) * 0.05), True, lk["fg"], line_height=1.3,
                                          align="center"), req.rtl, margin, max_h=int(h * 0.12), shadow=lk["shadow"])
             out = _stack(out, offer, 30)
@@ -742,7 +748,7 @@ class VideoRenderer:
                 card = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
                 ImageDraw.Draw(card).rounded_rectangle((0, 0, cw - 1, ch - 1), int(min(cw, ch) * 0.12), fill=(*bgc, 240))
                 head = self._layer(cw, Block(label, int(min(cw, ch) * 0.13), True, fgc, line_height=1.2), rtl, 40, shadow=False)
-                body = self._layer(cw, Block(text, int(min(w, h) * 0.055), True, fgc, line_height=1.35, align="center"),
+                body = self._layer(cw, Block(text, int(min(w, h) * (0.072 if lk.get("proof_card") else 0.055)), True, fgc, line_height=1.3, align="center"),
                                    rtl, 50, max_h=int(ch - icon.height - head.height - 60), shadow=False)
                 top = Image.new("RGBA", (cw - 80, max(icon.height, head.height)), (0, 0, 0, 0))
                 ix = top.width - icon.width if rtl else 0
