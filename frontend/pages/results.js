@@ -66,6 +66,31 @@ function PerformanceSummary({ s, onExecute }) {
   </div>`;
 }
 
+
+/* Trial funnel + median 7-day results per format: judged by the median, not the best post.
+   Downloads/activations have no source in this system yet: shown as unknown, never zero. */
+function FunnelMedians({ s }) {
+  if (!s?.funnel) return null;
+  const f = s.funnel, num = (v) => v == null ? "غير معروف" : Number(v).toLocaleString("ar-SA");
+  const dims = { story_format: "صيغة القصة", hook_style: "أسلوب الافتتاحية", cta_style: "أسلوب الدعوة", platform: "المنصة" };
+  const med = Object.entries(s.medians || {}).filter(([, rows]) => rows.length);
+  return html`<div class="card"><h2>قمع «تجربة» ووسيط الصيغ (7 أيام)</h2>
+    <div class="kpi-grid">
+      <div><strong>${num(f.trial_requests)}</strong><span>طلبات «تجربة»</span></div>
+      <div><strong>${num(f.codes_issued)}</strong><span>أكواد مرسلة</span></div>
+      <div><strong>${num(f.claim_links_sent)}</strong><span>روابط استلام مرسلة</span></div>
+      <div><strong>${num(f.claim_links_opened)}</strong><span>روابط استلام فُتحت</span></div>
+      <div><strong>${num(f.downloads)}</strong><span>تحميلات</span></div>
+      <div><strong>${num(f.activations)}</strong><span>تفعيلات</span></div>
+    </div>
+    <p class="muted" style="max-height:none">${f.unknown_note}</p>
+    ${med.length ? med.map(([dim, rows]) => html`<div><h3>وسيط ${dims[dim] || dim}</h3>
+      <table class="jobs"><thead><tr><th>الصيغة</th><th>منشورات بلقطة 7 أيام</th><th>وسيط المشاهدات</th><th>وسيط الوصول</th><th>وسيط التفاعل</th></tr></thead>
+      <tbody>${rows.map((r) => html`<tr><td>${PLATFORMS[r.key] || r.key}</td><td>${r.n}</td><td>${num(r.median_views)}</td><td>${num(r.median_reach)}</td><td>${num(r.median_engagement)}</td></tr>`)}</tbody></table></div>`)
+      : html`<p class="muted" style="max-height:none">لسه مفيش لقطات 7 أيام؛ الوسيط يظهر بعد أول منشورات تكمل أسبوعها وتُجلب نتائجها.</p>`}
+  </div>`;
+}
+
 const DIM_TITLES = { hook_style: "أسلوب الافتتاحية", cta_style: "أسلوب زر الدعوة", story_format: "صيغة القصة" };
 
 /* A/B tests across posts: each style's results against what its platform usually gets, and the winner once the
@@ -116,6 +141,7 @@ export function Results({ pid }) {
     <${HealthCard} pid=${pid} />
     <${AlertsBox} alerts=${data.alerts} />
     <${PerformanceSummary} s=${data.summary} onExecute=${executeRecommendation} />
+    <${FunnelMedians} s=${data.summary} />
     <${Experiments} pid=${pid} />
     <${LessonsBox} lessons=${data.lessons} onMake=${lessons} busy=${busy === "lessons"} hint="كل حملة جديدة لهذا المشروع" />
     ${data.results.length === 0 ? html`<p class="muted">لا توجد منشورات منشورة بعد.</p>` : html`<div class="grid" style="margin-top:16px">
@@ -123,6 +149,7 @@ export function Results({ pid }) {
         <h3>${r.headline || "منشور"}</h3>
         <p>${PLATFORMS[r.platform] || r.platform} · ${r.media_type === "video" ? "🎬 فيديو" : "🖼️ صورة"}${r.published_at ? ` · ${fmtTime(r.published_at)}` : ""}${r.url ? html` · <a href=${r.url} target="_blank" rel="noopener">فتح</a>` : ""}</p>
         <${MetricsLine} m=${r.metrics} />
+        ${["h24", "d7"].map((k) => r.snapshots?.[k] && html`<p class="muted" style="max-height:none;font-size:13px">لقطة ${k === "h24" ? "24 ساعة" : "7 أيام"}: ${r.snapshots[k].views ?? "—"} مشاهدة · ${r.snapshots[k].reach ?? "—"} وصول</p>`)}
         ${r.metrics?.note && html`<p class="muted" style="max-height:none;font-size:13px">⚠️ ${r.metrics.note}</p>`}
         ${editing === r.publication_id ? html`<${MetricsForm} initial=${r.metrics} video=${r.media_type === "video"} onSave=${(b) => save(r.publication_id, b)} onCancel=${() => setEditing(null)} />`
           : html`<button onClick=${() => setEditing(r.publication_id)}>📈 ${r.metrics ? "عدّل" : "سجّل النتائج"}</button>`}
