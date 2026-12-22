@@ -118,7 +118,7 @@ class VideoSpec(BaseModel):
     logo: str = ""  # media-library image id of the brand logo
     compare: list[str] = Field(default_factory=list, max_length=MAX_SCENES)  # "before|after" per scene ('' = none)
     style: str = "auto"  # ready-made look (app/video/themes.py)
-    end_url: str = Field(default="", max_length=80)  # link on the final card, e.g. maeen.app
+    end_url: str = Field(default="", max_length=80)  # link on the final card, e.g. getmaeen.com
     end_offer: str = Field(default="", max_length=80)  # optional offer on the final card
     music: str = "auto"  # auto | none | generated | media-library audio id
     hooks: list[str] = Field(default_factory=list, max_length=3)  # alternative first scenes -> one extra video each

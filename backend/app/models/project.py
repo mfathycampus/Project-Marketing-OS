@@ -48,7 +48,7 @@ class BrandProfile(Base, IdMixin, TimestampMixin):
     video_template: Mapped[str] = mapped_column(String(40), default="classic", server_default="classic")
     video_voice: Mapped[str] = mapped_column(String(10), default="auto", server_default="auto")  # auto | off
     website: Mapped[str] = mapped_column(String(120), default="", server_default="")  # shown on the video end card
-    offer: Mapped[str] = mapped_column(String(120), default="", server_default="")  # e.g. "جرّب مجانًا 7 أيام"
+    offer: Mapped[str] = mapped_column(String(120), default="", server_default="")  # e.g. "خطة مجانية: 30 دقيقة كل شهر"
     # the owner's fixed voice: first person, his convictions, one light CTA, no price (app.content.voice)
     voice_charter: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     # the product's features, one per post in turn, each with its own screens (app.content.topics)
