@@ -627,7 +627,7 @@ class VideoRenderer:
 
         out, cur = [], []
         for wd in words:
-            if cur and (len(cur) >= max_words or width(cur + [wd]) > max_w
+            if cur and (len(cur) >= max_words or width(cur + [wd]) > (max_w * 1.3 if phrases else max_w)  # caption layer shrinks phrases to fit
                         or (phrases and cur[-1][2].rstrip().endswith((".", "؟", "?", "!", "،", ":", "؛")))):
                 out.append(cur)
                 cur = []
