@@ -300,3 +300,44 @@ def test_approved_but_unscheduled_post_is_scheduled_on_the_next_check(client, ap
     with maker() as s:
         pubs = s.scalars(select(Publication).where(Publication.content_item_id == uuid.UUID(iid))).all()
         assert {p.platform for p in pubs} == {"instagram", "facebook"}
+
+
+def test_autopilot_never_reschedules_manually_cancelled_and_respects_brake(client, ap):
+    """Live 2026-12-22: cancelling 23–31 Dec was undone by the next tick, past the 3/week brake."""
+    from app.models import DesignAsset, DesignJob
+
+    pid, maker = ap
+    with maker() as s:
+        project = s.get(Project, uuid.UUID(pid))
+        campaign = Campaign(project_id=project.id, name="c", objective="x", source="autopilot")
+        s.add(campaign)
+        s.flush()
+        items = []
+        for k in range(1, 8):  # seven approved daily posts from tomorrow
+            item = ContentItem(project_id=project.id, campaign_id=campaign.id, platform="instagram",
+                               planned_date=today() + timedelta(days=k), planned_time="13:00",
+                               headline=f"منشور {k}", caption="نص", status="approved")
+            s.add(item)
+            s.flush()
+            job = DesignJob(content_item_id=item.id, provider="stub", idempotency_key=f"guard-{k}",
+                            status="completed")
+            s.add(job)
+            s.flush()
+            s.add(DesignAsset(content_item_id=item.id, job_id=job.id, provider="stub",
+                              template_key="offer_square", storage_key=f"d/{k}.png", width=10, height=10))
+            items.append(item)
+        # the first was scheduled, then cancelled by hand: a decision, not a gap
+        s.add(Publication(content_item_id=items[0].id, project_id=project.id, platform="instagram",
+                          provider="meta", status="cancelled",
+                          scheduled_at=datetime.now(UTC) + timedelta(days=1)))
+        s.commit()
+        cfg = planner.get_settings(s, project.id)
+        cfg.health = {"max_per_week": 3}
+        cfg.brake = "auto"
+        s.commit()
+        done = service._schedule_approved(s, project, cfg)
+        pubs = s.scalars(select(Publication).where(Publication.project_id == project.id)).all()
+        live = [p for p in pubs if p.status != "cancelled"]
+        assert done == 3 and len(live) == 3  # brake cap for the week, not all seven
+        assert all(p.content_item_id != items[0].id for p in live)  # cancelled one never recreated
+        assert service._schedule_approved(s, project, cfg) == 0  # next tick: still nothing more

@@ -82,6 +82,9 @@ def test_keyword_comment_gets_one_private_message_and_a_public_reply(client, ses
     assert res == {"new": 3, "by_rule": 2, "errors": 0}
     assert fake.dms == [("PAGE1", "C1", "رابط التجربة: https://moeen.app")]  # once per person
     assert [r[1] for r in fake.replies] == ["C1", "C2"]
+    assert fake.replies[0][2] == "بعتنالك رسالة خاصة 📩"
+    # repeat requester: no new DM went, so the public reply must not claim one was sent
+    assert "قبل كده" in fake.replies[1][2] and fake.replies[1][2] != "بعتنالك رسالة خاصة 📩"
     c1 = session.query(SocialComment).filter_by(external_id="C1").one()
     assert (c1.status, c1.dm_status, c1.handled_by) == ("sent", "sent", "rule:معين")
     assert session.query(SocialComment).filter_by(external_id="C2").one().dm_status == "skipped"

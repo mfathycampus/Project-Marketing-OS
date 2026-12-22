@@ -178,6 +178,42 @@ def sync(session: Session, project_id: uuid.UUID | None = None, client=None, now
             fresh.append(c)
             found += 1
         session.commit()
+    # YouTube videos uploaded by hand outside Marketing OS have no Publication row, so the
+    # per-publication scan above never sees their comments (the first Maeen Short was one).
+    # Read the channel's newest comment threads too; known ids dedupe against the scan above.
+    yt_q = select(SocialConnection).where(SocialConnection.platform == "youtube",
+                                          SocialConnection.status == "active")
+    if project_id:
+        yt_q = yt_q.where(SocialConnection.project_id == project_id)
+    for conn in session.scalars(yt_q).all():
+        reader = _platform_client(client)
+        if not hasattr(reader, "youtube_channel_comments"):
+            continue
+        try:
+            rows = reader.youtube_channel_comments(conn.account_id, _token(session, conn))
+        except Exception as exc:  # noqa: BLE001 - surface it, never skip silently
+            conn.comments_error = explain(exc)
+            errors += 1
+            session.commit()
+            continue
+        conn.comments_error = None
+        known = set(session.scalars(select(SocialComment.external_id).where(
+            SocialComment.platform == "youtube",
+            SocialComment.external_id.in_([r["id"] for r in rows])))) if rows else set()
+        for r in rows:
+            at = _parse_time(r.get("at"))
+            if r["id"] in known or _own(conn, r) or not (r.get("text") or "").strip():
+                continue
+            if at is not None and at < recent:
+                continue
+            c = SocialComment(project_id=conn.project_id, publication_id=None, platform="youtube",
+                              external_id=r["id"], author_id=r.get("author_id") or "",
+                              author_name=r.get("author_name") or "", text=r["text"].strip(),
+                              commented_at=at or now)
+            session.add(c)
+            fresh.append(c)
+            found += 1
+        session.commit()
     by_rule = sum(1 for c in fresh if apply_rules(session, c, client, now))
     return {"new": found, "by_rule": by_rule, "errors": errors}
 
@@ -318,11 +354,22 @@ def apply_rules(session: Session, c: SocialComment, client=None, now: datetime |
         except Exception as exc:  # noqa: BLE001
             c.dm_status = "failed"
             errors.append(explain(exc, "dm"))
-    # "we sent you a message" is only said when the message went (or went before, to the same person)
-    if rule.public_reply.strip() and c.dm_status != "failed" and not c.reply_external_id:
+    # The public reply must say what actually happened: "we sent you a message" only when a
+    # message went now; a repeat requester is told it went before, not that a new one was sent.
+    public_text = rule.public_reply.strip()
+    if not public_text:
+        pass  # no public reply configured for this rule
+    elif again:
+        public_text = "بعتنا لك الكود في رسالة خاصة قبل كده 📩 لو ما وصلكش، راجع طلبات الرسائل."
+    elif old:
+        public_text = (f"ما قدرناش نبعت لك رسالة خاصة على التعليق ده لمرور أكثر من {PRIVATE_REPLY_DAYS} أيام؛ "
+                       f"اكتب «{rule.keyword}» في تعليق جديد وهنبعت لك الكود.")
+    elif c.dm_status != "sent":
+        public_text = ""
+    if public_text and c.dm_status != "failed" and not c.reply_external_id:
         try:
-            c.reply_external_id = _reply(client, c, conn, token, rule.public_reply.strip(), pub)
-            c.reply_text, c.replied_at = rule.public_reply.strip(), now
+            c.reply_external_id = _reply(client, c, conn, token, public_text, pub)
+            c.reply_text, c.replied_at = public_text, now
         except Exception as exc:  # noqa: BLE001
             errors.append(explain(exc))
     c.error = " — ".join(errors) or None

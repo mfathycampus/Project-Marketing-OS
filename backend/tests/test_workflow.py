@@ -187,3 +187,37 @@ def test_rerender_from_approval_with_a_new_video_template(client, campaign, sess
     client.patch(f"/api/v1/content-items/{iid}", json={"video_template": ""})
     session.expire_all()
     assert "video_template" not in session.get(ContentItem, item_id).design
+
+
+def test_rerender_approved_unpublished_withdraws_cancels_and_resubmits(client, campaign, session, tmp_path):
+    """An approved-but-unpublished post can be remade (current template/voice): its schedule is
+    cancelled, it leaves approval while rendering, and it comes back for approval — never rescheduled."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import Publication
+
+    _, body = campaign
+    item_id = uuid.UUID(body["items"][0]["id"])
+    storage = LocalStorage(str(tmp_path))
+    ready(session, storage, item_id)
+    iid = str(item_id)
+    client.post(f"/api/v1/content-items/{iid}/submit")
+    assert client.post(f"/api/v1/content-items/{iid}/approve").json()["status"] == "approved"
+    session.expire_all()
+    item = session.get(ContentItem, item_id)
+    pub = Publication(content_item_id=item_id, project_id=item.project_id, platform=item.platform,
+                      provider="meta", status="scheduled",
+                      scheduled_at=datetime.now(UTC) + timedelta(days=2))
+    session.add(pub)
+    session.commit()
+    r = client.post(f"/api/v1/content-items/{iid}/rerender")
+    assert r.status_code == 202 and r.json()["resubmit"] is True
+    session.expire_all()
+    item = session.get(ContentItem, item_id)
+    assert item.status == "design_pending" and item.design["resubmit"] is True
+    assert session.get(Publication, pub.id).status == "cancelled"
+    # a published post is never remade
+    item.status = "approved"
+    pub.status = "published"
+    session.commit()
+    assert client.post(f"/api/v1/content-items/{iid}/rerender").status_code == 409

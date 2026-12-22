@@ -46,12 +46,7 @@ class PlatformCommentsClient:
             return self._tiktok_comments(object_id, token, account_id, limit)
         raise PlatformCommentError(f"no comment client for {platform}")
 
-    def _youtube_comments(self, video_id: str, token: str, limit: int) -> list[dict]:
-        r = self.http.get(f"{YOUTUBE_API}/commentThreads",
-                          headers={"Authorization": f"Bearer {token}"},
-                          params={"part": "snippet", "videoId": video_id, "maxResults": min(limit, 100),
-                                  "order": "time", "textFormat": "plainText"})
-        data = _check(r)
+    def _youtube_rows(self, data: dict) -> list[dict]:
         rows = []
         for item in data.get("items", []):
             top = (item.get("snippet") or {}).get("topLevelComment") or {}
@@ -61,6 +56,23 @@ class PlatformCommentsClient:
                          "author_id": ((sn.get("authorChannelId") or {}).get("value", "")),
                          "at": sn.get("publishedAt")})
         return rows
+
+    def _youtube_comments(self, video_id: str, token: str, limit: int) -> list[dict]:
+        r = self.http.get(f"{YOUTUBE_API}/commentThreads",
+                          headers={"Authorization": f"Bearer {token}"},
+                          params={"part": "snippet", "videoId": video_id, "maxResults": min(limit, 100),
+                                  "order": "time", "textFormat": "plainText"})
+        return self._youtube_rows(_check(r))
+
+    def youtube_channel_comments(self, channel_id: str, token: str, limit: int = 50) -> list[dict]:
+        """Newest comments across the whole channel, including videos uploaded by hand
+        outside Marketing OS (they have no Publication row to scan)."""
+        r = self.http.get(f"{YOUTUBE_API}/commentThreads",
+                          headers={"Authorization": f"Bearer {token}"},
+                          params={"part": "snippet", "allThreadsRelatedToChannelId": channel_id,
+                                  "maxResults": min(limit, 100), "order": "time",
+                                  "textFormat": "plainText"})
+        return self._youtube_rows(_check(r))
 
     def _tiktok_comments(self, video_id: str, token: str, business_id: str, limit: int) -> list[dict]:
         r = self.http.get(f"{TIKTOK_API}/business/comment/list/",

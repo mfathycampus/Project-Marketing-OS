@@ -74,7 +74,7 @@ def tick(session: Session, project_id: uuid.UUID, llm=None, now: datetime | None
         if security.current.get() is None else None
     try:
         report["lessons"] = _refresh_lessons(session, project, llm)
-        report["designs_queued"], report["submitted"] = _advance(session, project)
+        report["designs_queued"], report["submitted"] = _advance(session, project, cfg)
         report["moved"] = _roll_forward(session, project, cfg, today)
         report["health"] = _check_health(session, project, cfg, today, llm)
         cov = braked_coverage(session, project, cfg, today)
@@ -166,7 +166,7 @@ def _auto_items(session: Session, project: Project, statuses: tuple) -> list[Con
         ContentItem.project_id == project.id, Campaign.source == "autopilot", ContentItem.status.in_(statuses))))
 
 
-def _advance(session: Session, project: Project) -> tuple[int, int]:
+def _advance(session: Session, project: Project, cfg: AutopilotSettings | None = None) -> tuple[int, int]:
     """Design what was generated; send what is designed for approval."""
     from app.designs.factory import get_design_provider
     from app.designs.registry import DesignSpecError
@@ -208,28 +208,55 @@ def _advance(session: Session, project: Project) -> tuple[int, int]:
         except InvalidTransition:
             continue  # a video item whose video is not ready yet
     session.commit()
-    _schedule_approved(session, project)
+    _schedule_approved(session, project, cfg)
     return queued, submitted
 
 
-def _schedule_approved(session: Session, project: Project) -> int:
+def _schedule_approved(session: Session, project: Project, cfg: AutopilotSettings | None = None) -> int:
     """Approved posts from today on with no publication yet (scheduling was refused, e.g. an expired account,
-    and the cause was fixed since) are scheduled again; a refusal is reported once per item."""
+    and the cause was fixed since) are scheduled again; a refusal is reported once per item.
+
+    Two guards, both learned live on 2026-12-22:
+    - a publication a person cancelled is a decision, not a gap: never recreate it (cancelling
+      23–31 Dec was undone by the next tick because cancelled rows were ignored);
+    - the performance brake caps how many posts a week the autopilot may schedule, not only
+      how many it generates (approved daily posts were all rescheduled past the 3/week cap)."""
+    from collections import defaultdict
+
+    from app.insights.health import brake_cap
     from app.models import Publication
     from app.publishing.monitor import raise_alert
     from app.publishing.service import schedule_item_committed
 
     today = planner.project_today(project, utcnow())
-    done = 0
+    cap = brake_cap(cfg.health, cfg.brake) if cfg is not None else None
     items = session.scalars(select(ContentItem).where(
         ContentItem.project_id == project.id, ContentItem.status == S.APPROVED.value,
-        ContentItem.planned_date >= today)).all()
+        ContentItem.planned_date >= today)
+        .order_by(ContentItem.planned_date, ContentItem.planned_time)).all()
+    pubs: dict = defaultdict(list)
+    if items:
+        for p in session.scalars(select(Publication).where(
+                Publication.content_item_id.in_([i.id for i in items]))):
+            pubs[p.content_item_id].append(p.status)
+    week_live: dict[int, int] = defaultdict(int)  # live posts per 7-day block from tomorrow (planner's weeks)
     for item in items:
-        if session.scalar(select(Publication.id).where(Publication.content_item_id == item.id,
-                                                       Publication.status != "cancelled").limit(1)):
+        if item.planned_date > today and any(s != "cancelled" for s in pubs.get(item.id, [])):
+            week_live[((item.planned_date - today).days - 1) // 7] += 1
+    done = 0
+    for item in items:
+        statuses = pubs.get(item.id, [])
+        if any(s != "cancelled" for s in statuses):
             continue
+        if "cancelled" in statuses:
+            continue  # cancelled by hand: the autopilot does not undo a person's decision
+        week = ((item.planned_date - today).days - 1) // 7 if item.planned_date > today else None
+        if cap is not None and week is not None and week_live[week] >= cap:
+            continue  # brake: this week already has its posts; leave the rest approved, unscheduled
         result = schedule_item_committed(session, item)
         done += len(result["created"])
+        if result["created"] and week is not None:
+            week_live[week] += 1
         if result["skipped"] and not result["created"]:
             raise_alert(session, project.id, f"schedule-blocked:{item.id}", "high", "schedule_blocked",
                         f"منشور معتمد لم يُجدول: «{item.headline[:40]}»",

@@ -194,6 +194,8 @@ function ItemCard({ it, pubs, reload, onEdit, pid }) {
         <button class="danger" disabled=${busy} onClick=${() => act(`/content-items/${it.id}/reject`, { method: "POST", body: { reason: "" } })}>رفض</button>`}
       ${it.status === "rejected" && html`<button disabled=${busy} onClick=${() => act(`/content-items/${it.id}/transition?to=draft`)}>إعادة لمسودة</button>`}
       ${it.status === "approved" && unscheduled.length > 0 && can("approve") && html`<button class="primary" disabled=${busy} onClick=${scheduleAllPlatforms}>جدولة${unscheduled.length > 1 ? ` (${unscheduled.length} منصات)` : ""}</button>`}
+      ${it.status === "approved" && can("approve") && !pubs.some((p) => ["published", "publishing", "needs_check"].includes(p.status)) && html`<button disabled=${busy} title="يسحب المنشور من الاعتماد، يلغي جدولته، يعيد إنتاجه بقالب وصوت المشروع الحاليين، ويرجّعه للاعتماد"
+        onClick=${() => act(`/content-items/${it.id}/rerender`)}>إعادة إنتاج ويرجع للاعتماد</button>`}
       ${!["approved", "archived"].includes(it.status) && html`<button disabled=${busy} onClick=${() => onEdit(it)}>تعديل</button>`}
     </div>
     ${pubs.map((pub) => html`<div style="margin-top:8px"><span class=${"badge p-" + pub.status}>${PLATFORMS[pub.platform]}: ${PSTATUS[pub.status]} · ${fmtTime(pub.scheduled_at)}</span>
