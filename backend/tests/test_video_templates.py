@@ -13,10 +13,10 @@ from app.video.templates.base import TemplateFrame
 from app.video.templates.registry import INFO, TEMPLATES, options, resolve, valid_key
 
 
-NEW_KEYS = ("illustrated_story", "product_showcase", "editorial_premium")
+NEW_KEYS = ("claude_creator", "illustrated_story", "product_showcase", "editorial_premium")
 
 
-def test_template_registry_exposes_current_and_three_additions():
+def test_template_registry_exposes_current_and_additions():
     assert set(INFO) == {"classic", *NEW_KEYS}
     assert [item["key"] for item in options()] == ["classic", *NEW_KEYS]
     assert valid_key("classic") and all(valid_key(key) for key in NEW_KEYS)
@@ -114,3 +114,35 @@ def test_renderer_templates_keep_device_layout_for_project_media(key, tmp_path, 
         style="clean", video_template=key, music="none", sfx=False,
     ))
     assert result.mp4[4:8] == b"ftyp" and (result.width, result.height) == (360, 640)
+
+
+def test_claude_creator_keeps_the_handmade_reel_palette_and_grammar():
+    from app.video.templates.claude_creator import AMBER, BG, TEAL, TEMPLATE
+
+    frame = TemplateFrame(1080, 1920, 0, 5, 0.5, 3.0, (15, 118, 110), (245, 158, 11), rtl=True)
+    image = TEMPLATE.background(frame)
+    corner = image.getpixel((5, 5))[:3]
+    assert all(abs(a - b) <= 4 for a, b in zip(corner, BG))  # dark navy stage (under a soft glow)
+    hook = TEMPLATE.scene_look(frame, {})
+    body = TEMPLATE.scene_look(replace(frame, index=2), {})
+    cta = TEMPLATE.scene_look(replace(frame, index=4, is_cta=True), {})
+    assert hook["emph"] == AMBER and body["emph"] == TEAL  # amber hook, teal body
+    assert cta["pill"] == AMBER and cta["pill_fg"] == BG  # amber CTA pill, navy ink
+    assert hook["fg"] == (255, 255, 255) and hook["transition"][0] == "punch"  # fast cuts
+
+
+def test_maeen_brand_persists_claude_creator_with_claude_voice(client):
+    pid = client.post("/api/v1/projects", json={"name": "معين"}).json()["id"]
+    saved = client.put(f"/api/v1/projects/{pid}/brand",
+                       json={"name": "معين", "video_template": "claude_creator", "video_voice": "muse"})
+    assert saved.status_code == 200, saved.text
+    brand = client.get(f"/api/v1/projects/{pid}/brand-brain").json()["brand"]
+    assert brand["video_template"] == "claude_creator"
+    assert brand["video_voice"] == "muse"
+
+
+def test_mandatory_pinned_comment_is_unchanged():
+    from app.api.integration_routes import PINNED_COMMENT
+
+    assert PINNED_COMMENT == ("حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق "
+                              "وأبعت لك كود الخطة المجانية: 30 دقيقة كل شهر.")
