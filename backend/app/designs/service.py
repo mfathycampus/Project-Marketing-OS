@@ -245,6 +245,19 @@ class DesignService:
                             media_focus=[get_library().focus_of(m, str(item.project_id)) for m in media_ids],
                             end_url=req.website, end_offer=req.offer, video_template=req.video_template)
 
+    @staticmethod
+    def _rendered_voice(item: ContentItem, vreq: VideoRequest) -> dict:
+        """What actually spoke in this render, stamped on the item so approval,
+        scheduling and publishing can prove it instead of guessing from the
+        global TTS engine label (which always names edge-tts/Hamed)."""
+        if vreq.voiceover:
+            return {"kind": "voiceover", "key": (item.design or {}).get("voiceover", {}).get("key", "")}
+        if any(vreq.takes):
+            return {"kind": "takes"}
+        if vreq.voice:
+            return {"kind": "tts", "voice": vreq.voice}
+        return {"kind": "none"}
+
     def _reel_cover(self, item: ContentItem, digest: str, req: DesignRequest) -> dict | None:
         """The reel's cover: the hook as the headline over the post's design, its text inside the middle 3:4 that the
         profile grid shows (an auto-picked video frame is usually half a sentence on a blank background)."""
@@ -332,6 +345,8 @@ class DesignService:
             self.session.add(asset)
             # rendered_at changes the image URLs in the UI, so the browser shows the new render, not its cache
             item.design = {**(item.design or {}), "rendered_at": int(time.time())}
+            if video is not None:
+                item.design = {**item.design, "rendered_voice": self._rendered_voice(item, vreq)}
             if platform_assets:
                 item.design = {**item.design, "platform_assets": platform_assets}
             # measured layout checks (Chromium) + copy checks, shown on the card; never fails a finished render
@@ -429,6 +444,12 @@ class DesignService:
         item, req, digest = self._prepare(item_id)
         if item.media_type != "video":
             raise ValueError("هذا المنشور ليس فيديو")
+        from app import voice_studio
+
+        blocker = voice_studio.claude_voice_blocker(self.session, item)
+        # a stale stamp is exactly what this rebuild fixes; only a missing voice-over blocks it
+        if blocker and not voiceover_path(item):
+            raise ValueError(blocker)
         asset = self.latest_asset(item.id)
         if asset is None:
             raise ValueError("ولّد التصميم أولًا")
@@ -441,7 +462,8 @@ class DesignService:
 
         qa = (item.design or {}).get("qa") or {}
         kept = [i for i in qa.get("issues", []) if "video" not in (i.get("platforms") or [])]
-        item.design = {**(item.design or {}), "qa": {**qa, **summarize(kept + visual_issues({"video": vqa}))}}
+        item.design = {**(item.design or {}), "qa": {**qa, **summarize(kept + visual_issues({"video": vqa}))},
+                       "rendered_voice": self._rendered_voice(item, vreq)}
         v = VideoAsset(content_item_id=item.id, job_id=asset.job_id, storage_key=vkey,
                        width=video.width, height=video.height, duration_ms=video.duration_ms)
         self.session.add(v)

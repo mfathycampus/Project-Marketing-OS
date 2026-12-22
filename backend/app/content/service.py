@@ -10,6 +10,12 @@ from app.models import ContentItem, ContentStatusHistory
 
 def move(session: Session, item: ContentItem, dst: S, note: str = "") -> ContentItem:
     """Validate and apply a transition, recording it in history. Caller commits."""
+    if dst is S.APPROVED:  # Muse-voice projects never approve an automatic-voice render
+        from app import voice_studio
+
+        blocker = voice_studio.claude_voice_blocker(session, item)
+        if blocker:
+            raise InvalidTransition(blocker)
     src = item.status
     item.status = transition(src, dst).value
     from app.security import actor_name
@@ -56,7 +62,11 @@ def approve_all(session: Session, items: list[ContentItem]) -> dict:
             submit_for_approval(session, item)
             status = S.PENDING_APPROVAL
         if status is S.PENDING_APPROVAL:
-            approve(session, item)
+            try:
+                approve(session, item)
+            except InvalidTransition as exc:  # e.g. waiting for Muse's voice: reported, not fatal
+                skipped.append({"id": item.id, "status": status.value, "reason": str(exc)})
+                continue
             approved.append(item.id)
         else:
             skipped.append({"id": item.id, "status": status.value})
