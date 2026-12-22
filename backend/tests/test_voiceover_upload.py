@@ -57,6 +57,25 @@ def test_uploaded_audio_means_no_line_waits_for_me(client, fake_llm, session, mo
     assert not vs.needs_voice(session, item)
 
 
+def test_card_uploaded_audio_satisfies_claude_voice_wait(client, fake_llm, session, monkeypatch):
+    """Muse mode + audio uploaded from the post card (no source tag): the wait is over.
+
+    Regression: needs_claude_voice required source="muse", which only the integration
+    API sets, so a playable uploaded voice stayed invisible, the banner remained, and
+    design generation was refused (surfacing as HTTP 500)."""
+    pid, iid = video_campaign(client, fake_llm, mode="muse")
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert vs.needs_claude_voice(session, item)
+    monkeypatch.setattr(vs, "remake", lambda s, it: None)
+    r = client.post(f"/api/v1/content-items/{iid}/voiceover",
+                    files={"file": ("maeen-2027-01-01-claude-voice.mp3", mp3(), "audio/mpeg")})
+    assert r.status_code == 200, r.text
+    session.refresh(item)
+    assert "source" not in vs.voiceover_of(item)  # card upload records no source
+    assert vs.voiceover_path(item)
+    assert not vs.needs_claude_voice(session, item)
+
+
 def test_an_approved_video_keeps_its_voice(client, fake_llm, session):
     pid, iid = video_campaign(client, fake_llm, mode="auto")
     item = session.get(ContentItem, uuid.UUID(iid))

@@ -129,7 +129,12 @@ def needs_claude_voice(session: Session, item: ContentItem) -> bool:
     integration voice-jobs endpoint, synthesizes, and attaches it)."""
     if item.media_type != "video" or voice_mode(session, item.project_id) != "muse":
         return False
-    return voiceover_of(item).get("source") != "muse" or not voiceover_path(item)
+    # Any voice-over already on the card satisfies the wait, however it got there:
+    # Muse may attach it through the integration API (source="muse") or it may be
+    # uploaded from the post card itself (no source recorded). Requiring the
+    # source tag left an uploaded, playable voice invisible here, so the banner
+    # stayed and every design attempt was refused.
+    return not voiceover_path(item)
 
 
 def needs_voice(session: Session, item: ContentItem) -> bool:
