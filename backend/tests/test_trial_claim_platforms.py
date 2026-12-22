@@ -157,3 +157,44 @@ def test_sync_reads_youtube_comments_and_replies_with_link(client, session, fake
     res = svc.sync(session, uuid.UUID(pid), fake)
     assert res == {"new": 1, "by_rule": 1, "errors": 0}
     assert "/claim/" in fake.replies[0][2] and "FREE-SYNC-CODE" not in fake.replies[0][2]
+
+
+def test_sync_reads_youtube_channel_comments_without_publication(client, session, fake_llm, monkeypatch):
+    """A Short uploaded by hand outside Marketing OS has no Publication row; the channel-wide
+    scan must still catch its «تجربة» comment and reply with a claim link, never the code."""
+    pid, pub = _setup(client, session, fake_llm, "youtube")
+    session.delete(pub)
+    session.commit()
+    monkeypatch.setattr(svc.trial_codes, "issue", lambda *a, **k: "FREE-CHANNEL-CODE")
+
+    class ChannelFake(FakePlatform):
+        def youtube_channel_comments(self, channel_id, token, limit=50):
+            assert channel_id == "ACC1"
+            return [{"id": "YC1", "text": "تجربة", "author_name": "omar", "author_id": "u-omar",
+                     "at": NOW.isoformat()},
+                    {"id": "YC0", "text": "تجربة", "author_name": "old", "author_id": "u-old",
+                     "at": (NOW - timedelta(days=30)).isoformat()}]
+
+    fake = ChannelFake()
+    res = svc.sync(session, uuid.UUID(pid), fake)
+    assert res == {"new": 1, "by_rule": 1, "errors": 0}
+    c = session.query(SocialComment).filter_by(external_id="YC1").one()
+    assert c.publication_id is None and c.dm_status == "sent"
+    assert "/claim/" in fake.replies[0][2] and "FREE-CHANNEL-CODE" not in fake.replies[0][2]
+    assert svc.sync(session, uuid.UUID(pid), fake)["new"] == 0  # dedupe on re-scan
+
+
+def test_youtube_channel_comments_uses_all_threads_param():
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        return httpx.Response(200, json={"items": [{"id": "T1", "snippet": {"topLevelComment": {
+            "id": "C1", "snippet": {"textDisplay": "تجربة", "authorDisplayName": "sara",
+                                    "authorChannelId": {"value": "UC1"},
+                                    "publishedAt": "2026-12-22T08:17:00Z"}}}}]})
+
+    pc = PlatformCommentsClient(httpx.Client(transport=httpx.MockTransport(handler)))
+    rows = pc.youtube_channel_comments("UCchannel", "T")
+    assert rows[0]["id"] == "C1" and rows[0]["text"] == "تجربة"
+    assert "allThreadsRelatedToChannelId=UCchannel" in seen["url"]

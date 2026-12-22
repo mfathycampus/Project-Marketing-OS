@@ -69,26 +69,43 @@ def generate_design(item_id: uuid.UUID, session: Session = Depends(get_session, 
 @router.post("/content-items/{item_id}/rerender", status_code=202)
 def rerender(item_id: uuid.UUID, session: Session = Depends(get_session, scope="function"),
              provider: DesignProvider = Depends(get_designer)):
-    """Make the post again after an edit (e.g. a new template), in the background. A post waiting for approval is
-    withdrawn for the render and goes straight back to approval when it is ready."""
+    """Make the post again after an edit (e.g. a new template), in the background. A post waiting for approval
+    or approved-but-unpublished is withdrawn for the render and goes straight back to approval when it is
+    ready, so an approved video can be remade with the project's current template/voice instead of being
+    stuck with the old render. Open schedules are cancelled; a published post is never remade."""
+    from sqlalchemy import select
+
     from app import voice_studio
     from app.content.service import move
     from app.content.state_machine import ContentStatus as S
+    from app.models import Publication
 
     item = session.get(ContentItem, item_id)
     if item is None:
         raise HTTPException(404, "content item not found")
-    if item.status not in ("draft", "ai_generated", "design_ready", "pending_approval"):
+    if item.status not in ("draft", "ai_generated", "design_ready", "pending_approval", "approved"):
         raise HTTPException(409, "المنشور ده في مرحلة ما تسمحش بإعادة توليده")
+    pubs = list(session.scalars(select(Publication).where(Publication.content_item_id == item.id)))
+    if any(p.status in ("published", "publishing", "needs_check") for p in pubs):
+        raise HTTPException(409, "المنشور ده اتنشر أو بيتنشر، ما ينفعش إعادة توليده")
     if voice_studio.needs_voice(session, item):
         n = len(voice_studio.missing(item))
         raise HTTPException(409, f"الفيديو ده بصوتك: باقي {n} {'سطر' if n == 1 else 'سطور'} تسجّلها من صفحة «صوتي» "
                                  "وبعدها يتصمم لوحده")
-    resubmit = item.status == S.PENDING_APPROVAL.value
-    try:  # withdrawn and queued in one transaction: a failed enqueue leaves it waiting for approval as it was
+    resubmit = item.status in (S.PENDING_APPROVAL.value, S.APPROVED.value)
+    waiting_voice = voice_studio.needs_claude_voice(session, item)
+    try:  # withdrawn and queued in one transaction: a failed enqueue leaves it as it was
         if resubmit:
+            for p in pubs:
+                if p.status in ("scheduled", "awaiting_manual"):
+                    p.status, p.last_error = "cancelled", "أُلغي لإعادة إنتاج المنشور ورجوعه للاعتماد"
             move(session, item, S.DRAFT, "withdrawn: made again after an edit")
             item.design = {**(item.design or {}), "resubmit": True}  # back to approval as soon as it is rendered
+        if waiting_voice:
+            # No render yet: it waits as a draft in the Muse voice-jobs queue; attaching the
+            # voice re-renders it and the resubmit flag sends it back to approval.
+            session.commit()
+            return {"job_id": None, "status": item.status, "resubmit": resubmit, "waiting_voice": True}
         job = DesignService(session, provider).enqueue(item.id, force=True)
     except DesignSpecError as exc:
         session.rollback()
@@ -99,7 +116,7 @@ def rerender(item_id: uuid.UUID, session: Session = Depends(get_session, scope="
     except Exception as exc:  # noqa: BLE001 - shown to the user
         session.rollback()
         raise HTTPException(409 if "not allowed" in str(exc) else 500, str(exc))
-    return {"job_id": str(job.id), "status": item.status, "resubmit": resubmit}
+    return {"job_id": str(job.id), "status": item.status, "resubmit": resubmit, "waiting_voice": False}
 
 
 @router.post("/content-items/{item_id}/video")
