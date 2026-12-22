@@ -71,8 +71,8 @@ class VideoRequest:
     style: str = "modern"  # ready-made look: modern | calm | energetic | corporate (see themes.py)
     compare: list[str] = field(default_factory=list)  # per scene: "before|after" -> animated before/after cards
     media_focus: list = field(default_factory=list)  # per scene: (x, y) in 0..1 = the spot to point/tap/zoom at, or None
-    end_url: str = ""  # shown big on the final card (e.g. maeen.app)
-    end_offer: str = ""  # optional offer line on the final card (e.g. "جرّب مجانًا 7 أيام")
+    end_url: str = ""  # shown big on the final card (e.g. getmaeen.com)
+    end_offer: str = ""  # optional offer line on the final card (e.g. "خطة مجانية: 30 دقيقة كل شهر")
     vary_backgrounds: bool = True  # a different on-brand background per scene (False = the theme's single look)
     music: str = "auto"  # auto (your tracks, else generated) | none | generated | path of an audio file
     sfx: bool = True  # whoosh / pop / chime / click sound effects under the music (app/video/sfx.py)
