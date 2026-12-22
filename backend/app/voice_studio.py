@@ -137,6 +137,27 @@ def needs_claude_voice(session: Session, item: ContentItem) -> bool:
     return not voiceover_path(item)
 
 
+def claude_voice_blocker(session: Session, item: ContentItem) -> str:
+    """Why this video must not be approved/scheduled/published in Muse mode, or "".
+
+    The render gate alone is not enough: a video rendered before the project
+    switched to Muse voice (edge-tts), or whose voice-over was attached after
+    the render without a remake, could still be approved and published. The
+    render stamps design.rendered_voice with what actually spoke; a legacy
+    render with no stamp passes only when a voice-over file is on the card
+    (the Jan 1 video: rendered from the uploaded Muse file before stamping
+    existed), never on the automatic TTS metadata shown elsewhere."""
+    if item.media_type != "video" or voice_mode(session, item.project_id) != "muse":
+        return ""
+    vo = voiceover_of(item)
+    if not vo.get("key") or not voiceover_path(item):
+        return "الفيديو بانتظار صوت Muse: لا يُعتمد ولا يُجدول ولا يُنشر بصوت آلي"
+    rendered = (item.design or {}).get("rendered_voice") or {}
+    if rendered and not (rendered.get("kind") == "voiceover" and rendered.get("key") == vo["key"]):
+        return "نسخة الفيديو الحالية لم تُنتج بصوت Muse المثبّت: أعد إنتاجها قبل الاعتماد أو الجدولة أو النشر"
+    return ""
+
+
 def needs_voice(session: Session, item: ContentItem) -> bool:
     if item.media_type != "video" or voice_mode(session, item.project_id) != "mine":
         return False
@@ -324,6 +345,9 @@ def save_voiceover(session: Session, item: ContentItem, data: bytes, filename: s
           **({"source": source} if source else {})}
     item.design = {**(item.design or {}), "voiceover": vo}
     session.commit()
+    from app.insights.alerts import resolve_claude_voice_alerts
+
+    resolve_claude_voice_alerts(session, item.project_id)  # the wait is over: no false banner
     return vo
 
 

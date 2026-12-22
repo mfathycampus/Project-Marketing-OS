@@ -111,3 +111,61 @@ def test_scene_cuts_follow_the_words_heard(tmp_path, monkeypatch):
     durs, clips, words = renderer.VideoRenderer._timeline(req)
     assert abs(durs[0] - (renderer.VOICE_LEAD + 2.0 - 0.1)) < 0.01  # the second scene starts as "ثالثة" is said
     assert [t for _, _, t in words[1]] == ["ثالثة", "رابعة"]  # captions show what he actually said
+
+
+def test_claude_mode_blocks_approve_and_schedule_without_voice(client, fake_llm, session, monkeypatch):
+    """A Muse-mode video with no voice-over (e.g. rendered edge-tts before the
+    project switched) cannot be approved or scheduled, not just not rendered."""
+    import pytest
+
+    from app.content import service as content_service
+    from app.content.state_machine import InvalidTransition
+    from app.publishing.service import PublishingError, schedule
+    from datetime import datetime, timedelta, timezone
+
+    pid, iid = video_campaign(client, fake_llm, mode="muse")
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert vs.claude_voice_blocker(session, item)
+    item.status = "pending_approval"
+    session.commit()
+    from app.content.state_machine import ContentStatus as S
+
+    with pytest.raises(InvalidTransition, match="بانتظار صوت Muse"):
+        content_service.move(session, item, S.APPROVED)
+    session.rollback()
+    item.status = "approved"
+    session.commit()
+    with pytest.raises(PublishingError, match="بانتظار صوت Muse"):
+        schedule(session, item, datetime.now(timezone.utc) + timedelta(days=1))
+
+
+def test_claude_voice_alert_closes_and_legacy_render_passes(client, fake_llm, session, monkeypatch):
+    """Jan 1 regression: voice attached + rendered before stamping existed.
+    The waiting alert must close on read, and the legacy render (voice-over on
+    the card, no rendered_voice stamp) must not be blocked; a render stamped
+    as automatic TTS must be."""
+    from app.insights import alerts
+    from app.models import PerformanceAlert
+
+    pid, iid = video_campaign(client, fake_llm, mode="muse")
+    item = session.get(ContentItem, uuid.UUID(iid))
+    session.add(PerformanceAlert(project_id=item.project_id, fingerprint=f"claude-voice:{item.id}",
+                                 severity="info", type="claude_voice_needed",
+                                 title="فيديو بانتظار صوت Muse", reason="", action=""))
+    session.commit()
+    assert alerts.list_alerts(session, item.project_id, unread_only=True)  # still waiting: stays
+
+    monkeypatch.setattr(vs, "remake", lambda s, it: None)
+    r = client.post(f"/api/v1/content-items/{iid}/voiceover",
+                    files={"file": ("maeen-2027-01-01-claude-voice.mp3", mp3(), "audio/mpeg")})
+    assert r.status_code == 200, r.text
+    session.refresh(item)
+    assert not vs.claude_voice_blocker(session, item)  # legacy render, voice-over on card
+    assert alerts.list_alerts(session, item.project_id, unread_only=True) == []  # no false banner
+
+    item.design = {**item.design, "rendered_voice": {"kind": "tts", "voice": "edge:ar-SA-HamedNeural"}}
+    session.commit()
+    assert "لم تُنتج بصوت Muse" in vs.claude_voice_blocker(session, item)
+    item.design = {**item.design, "rendered_voice": {"kind": "voiceover", "key": vs.voiceover_of(item)["key"]}}
+    session.commit()
+    assert not vs.claude_voice_blocker(session, item)

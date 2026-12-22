@@ -72,7 +72,7 @@ export function DesignEngine({ tick }) {
   if (!h.pillow_ready && h.chromium_ok === false)
     return html`<p class="error">محرك التصميم غير جاهز على هذا الجهاز: ${h.arabic_shaping === "missing" ? "حزم العربية ناقصة (شغّل start.bat مرة واحدة)" : "لا يوجد خط عربي"}.</p>`;
   const engine = h.provider === "pillow" || h.chromium_ok === false ? "المحرك المدمج (بدون متصفح)" : h.chromium_ok ? "Chromium" : "تلقائي (Chromium أو المحرك المدمج)";
-  return html`<p class="muted">محرك التصميم: ${engine} · صوت الفيديو: ${h.voice ? ({ edge: "مجاني (edge-tts)", azure: "Azure", elevenlabs: "ElevenLabs" }[h.voice.split(":")[0]] || "") + " · " + h.voice.split(":")[1] : "غير مفعّل"} · لقطات الخلفية: ${h.footage || "غير مفعّلة (شغّل set-pixabay.bat)"}</p>`;
+  return html`<p class="muted">محرك التصميم: ${engine} · محرك الصوت الآلي العام: ${h.voice ? ({ edge: "مجاني (edge-tts)", azure: "Azure", elevenlabs: "ElevenLabs" }[h.voice.split(":")[0]] || "") + " · " + h.voice.split(":")[1] : "غير مفعّل"} (لا يصف صوت فيديو بعينه؛ صوت المشروع من إعدادات العلامة) · لقطات الخلفية: ${h.footage || "غير مفعّلة (شغّل set-pixabay.bat)"}</p>`;
 }
 
 /* Loads that failed (network down, 5xx). Pages keep their spinner, so LoadErrors shows one banner with a retry

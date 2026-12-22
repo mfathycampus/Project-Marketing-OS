@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import utcnow
 from app.insights.metrics import performance_alerts
-from app.models import PerformanceAlert, Project, Publication
+from app.models import ContentItem, PerformanceAlert, Project, Publication
 
 log = logging.getLogger("performance-alerts")
 
@@ -71,7 +71,34 @@ def monitor_all(session: Session) -> int:
     return total
 
 
+def resolve_claude_voice_alerts(session: Session, project_id: uuid.UUID) -> int:
+    """Close «waiting for Muse voice» alerts whose video no longer waits.
+
+    The alert was created once and never resolved, so it stayed as a false
+    banner after the voice was attached, rendered, approved and scheduled.
+    Reconciled on read (covers alerts already live) and on voice attach."""
+    from app import voice_studio
+
+    stale = session.scalars(select(PerformanceAlert).where(
+        PerformanceAlert.project_id == project_id, PerformanceAlert.type == "claude_voice_needed",
+        PerformanceAlert.read_at.is_(None))).all()
+    closed = 0
+    for alert in stale:
+        item_id = (alert.fingerprint or "").removeprefix("claude-voice:")
+        try:
+            item = session.get(ContentItem, uuid.UUID(item_id))
+        except ValueError:
+            item = None
+        if item is None or not voice_studio.needs_claude_voice(session, item):
+            alert.read_at = utcnow()
+            closed += 1
+    if closed:
+        session.commit()
+    return closed
+
+
 def list_alerts(session: Session, project_id: uuid.UUID, unread_only: bool = False) -> list[dict]:
+    resolve_claude_voice_alerts(session, project_id)
     q = select(PerformanceAlert).where(PerformanceAlert.project_id == project_id).order_by(PerformanceAlert.detected_at.desc())
     if unread_only:
         q = q.where(PerformanceAlert.read_at.is_(None))

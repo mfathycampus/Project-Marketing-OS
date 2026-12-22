@@ -83,7 +83,8 @@ export function VoiceStudio({ pid, ui }) {
     ${tab === "lines" && (d.mode === "mine" || d.mode === "clone") && html`<${VoiceJobs} pid=${pid} ui=${ui} />`}
     ${tab === "lines" && html`
       ${d.mode === "clone" && html`<p class="check ok">🤖 الفيديوهات بتتولد بصوتك تلقائيًا. السطور اللي عليها «مولّد» اتعملت من غير تسجيل، وأي سطر تسجله بنفسك بياخد مكانه.</p>`}
-      ${d.mode !== "mine" && d.mode !== "clone" ? html`<div class="card"><p>فيديوهات المشروع دلوقتي ${d.mode === "off" ? "بموسيقى ونص من غير كلام" : "بصوت آلي"}.
+      ${d.mode === "muse" ? html`<div class="card"><p class="check ok">🎙️ فيديوهات المشروع بصوت Muse: كل فيديو جديد يستنى صوت Muse ويركّب تلقائيًا، وبعدها يروح للاعتماد. مش مطلوب منك تسجيل أو رفع أي صوت.</p></div>`
+      : d.mode !== "mine" && d.mode !== "clone" ? html`<div class="card"><p>فيديوهات المشروع دلوقتي ${d.mode === "off" ? "بموسيقى ونص من غير كلام" : "بصوت آلي"}.
           لو عايزها بصوتك: كل فيديو جديد هيستناك تسجّل سطوره (جمل قصيرة، 3–8 ثواني)، وبعدها يتصمم لوحده ويروح للاعتماد.</p>
           ${can("edit") && html`<button class="primary" onClick=${setMode}>استخدم صوتي في الفيديوهات</button>`}</div>`
       : d.queue.length === 0 ? html`<div class="card"><p class="muted">مفيش فيديوهات مستنية صوتك دلوقتي. أول ما تتولد حملة فيها فيديو هتلاقي سطوره هنا، ويوصلك تنبيه.</p></div>`

@@ -78,6 +78,11 @@ def schedule(session: Session, item: ContentItem, when: datetime, platform: str 
     platform = platform or item.platform
     if item.status != ContentStatus.APPROVED.value:
         raise PublishingError("only approved content can be scheduled")
+    from app import voice_studio
+
+    blocker = voice_studio.claude_voice_blocker(session, item)
+    if blocker:
+        raise PublishingError(blocker)
     if platform not in platforms_of(item):
         raise PublishingError(f"this content has no {platform} version; add the platform first")
     exists = session.scalar(select(Publication).where(
@@ -259,6 +264,11 @@ def run_publication(session: Session, pub_id: uuid.UUID, storage: LocalStorage |
     session.add(attempt)
     session.commit()
     try:
+        from app import voice_studio
+
+        blocker = voice_studio.claude_voice_blocker(session, item)
+        if blocker:  # last line of defence: a wrong-voice render never reaches a platform
+            raise PermanentPublishError(blocker)
         if item.media_type == "video" and video is None:
             raise PermanentPublishError("لا يوجد فيديو لهذا المنشور: ولّد التصميم أولًا")
         provider = get_social_provider(pub.platform, session, pub.project_id)
