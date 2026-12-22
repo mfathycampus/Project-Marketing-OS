@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from app.video.templates.base import TemplateInfo, VideoTemplate
+from app.video.templates.claude_creator import TEMPLATE as CLAUDE_CREATOR
 from app.video.templates.editorial_premium import TEMPLATE as EDITORIAL_PREMIUM
 from app.video.templates.illustrated_story import TEMPLATE as ILLUSTRATED_STORY
 from app.video.templates.product_showcase import TEMPLATE as PRODUCT_SHOWCASE
 
 CLASSIC = TemplateInfo("classic", "الحالي", "القالب الحالي؛ يحافظ على شكل الفيديوهات المعتاد.")
 TEMPLATES: dict[str, VideoTemplate] = {
+    CLAUDE_CREATOR.key: CLAUDE_CREATOR,
     ILLUSTRATED_STORY.key: ILLUSTRATED_STORY,
     PRODUCT_SHOWCASE.key: PRODUCT_SHOWCASE,
     EDITORIAL_PREMIUM.key: EDITORIAL_PREMIUM,
