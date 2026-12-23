@@ -87,3 +87,24 @@ def test_format_median_uses_d7_snapshots(session):
     assert med["story_format"] == [{"key": "story", "n": 1, "median_views": 42, "median_reach": 40,
                                     "median_engagement": 1, "engagement_rate": 0.025}]
     assert metrics._median([10, 30, 200]) == 30
+
+
+def test_summary_always_carries_funnel_and_medians_even_when_empty(session):
+    """The results card renders from summary.funnel; it must exist (zeros/unknown)
+    even before any trial comment or snapshot, never silently absent."""
+    project, _ = _pub(session, NOW)
+    summary = metrics.project_summary(session, project.id)
+    assert summary["funnel"]["trial_requests"] == 0
+    assert summary["funnel"]["downloads"] is None
+    assert summary["medians"] == {"story_format": [], "hook_style": [], "cta_style": [], "platform": []}
+
+
+def test_frontend_modules_revalidate_instead_of_heuristic_cache(client):
+    """PR #90 deployed but browsers kept the old results.js: no Cache-Control meant
+    heuristic caching. UI files must send no-cache so ETag revalidation happens."""
+    for path in ("/ui/", "/ui/pages/results.js", "/ui/app.js"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers.get("cache-control") == "no-cache", path
+    assert "قمع «تجربة» ووسيط الصيغ" in client.get("/ui/pages/results.js").text
+    assert "بيانات القمع غير متاحة بعد" in client.get("/ui/pages/results.js").text

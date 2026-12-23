@@ -178,5 +178,19 @@ def root():
 
 
 _WEB = Path(__file__).resolve().parents[2] / "frontend"
+
+
+class _RevalidatingStaticFiles(StaticFiles):
+    """Frontend modules must revalidate on every load: without Cache-Control browsers
+    heuristically cache JS for hours, so a deployed UI fix stays invisible (PR #90's
+    funnel/medians card was live on the server but missing in the browser). ETag
+    revalidation keeps unchanged files cheap (304)."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 if _WEB.exists():
-    app.mount("/ui", StaticFiles(directory=_WEB, html=True), name="ui")
+    app.mount("/ui", _RevalidatingStaticFiles(directory=_WEB, html=True), name="ui")

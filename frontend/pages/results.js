@@ -70,7 +70,9 @@ function PerformanceSummary({ s, onExecute }) {
 /* Trial funnel + median 7-day results per format: judged by the median, not the best post.
    Downloads/activations have no source in this system yet: shown as unknown, never zero. */
 function FunnelMedians({ s }) {
-  if (!s?.funnel) return null;
+  if (!s) return null;
+  if (!s.funnel) return html`<div class="card"><h2>قمع «تجربة» ووسيط الصيغ (7 أيام)</h2>
+    <p class="muted" style="max-height:none">بيانات القمع غير متاحة بعد من الخادم؛ حدّث الصفحة، وإن استمر الغياب فالنسخة المنشورة أقدم من قياسات PR #90.</p></div>`;
   const f = s.funnel, num = (v) => v == null ? "غير معروف" : Number(v).toLocaleString("ar-SA");
   const dims = { story_format: "صيغة القصة", hook_style: "أسلوب الافتتاحية", cta_style: "أسلوب الدعوة", platform: "المنصة" };
   const med = Object.entries(s.medians || {}).filter(([, rows]) => rows.length);
