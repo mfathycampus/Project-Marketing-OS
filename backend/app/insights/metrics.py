@@ -9,11 +9,48 @@ from sqlalchemy.orm import Session
 
 from app.db import utcnow
 from app.insights import lessons
-from app.models import ContentItem, PostMetric, Publication, SocialConnection
+from app.models import ContentItem, PostMetric, PostMetricSnapshot, Publication, SocialComment, SocialConnection
 
 log = logging.getLogger(__name__)
 FIELDS = ("views", "reach", "likes", "comments", "shares", "saves", "clicks", "avg_watch_s", "completion")
 FETCH_DAYS = 45  # Meta keeps changing numbers for a few weeks; older posts are left as they are
+CHECKPOINTS = {"h24": timedelta(hours=24), "d7": timedelta(days=7)}
+CHECKPOINT_GRACE = timedelta(hours=48)  # first fetch inside this window after the checkpoint freezes it;
+# later than that the checkpoint is honestly missing, never backfilled with today's numbers
+MIN_RATE_DENOMINATOR = 30  # below this reach/views a rate is noise (1 like / 4 views = "25%"): report counts only
+
+
+def engagement_rate(engagement: int, denominator: int | None) -> float | None:
+    """Weighted rate, or None when it would mislead: tiny/zero denominator, or more engagement than
+    the denominator itself (reach undercounted to 0 while views exist) — the old 300%/600% rows."""
+    if not denominator or denominator < MIN_RATE_DENOMINATOR or engagement > denominator:
+        return None
+    return round(engagement / denominator, 4)
+
+
+def _engagement(d: dict) -> int:
+    return sum(d.get(k) or 0 for k in ("likes", "comments", "shares", "saves"))
+
+
+def capture_snapshots(session: Session, pub: Publication, row: PostMetric, now: datetime | None = None) -> int:
+    """Freeze this post's numbers at any checkpoint (24h / 7d) whose window the fetch landed in."""
+    if not pub.published_at:
+        return 0
+    now = now or utcnow()
+    published = pub.published_at if pub.published_at.tzinfo else pub.published_at.replace(tzinfo=now.tzinfo)
+    made = 0
+    for name, delta in CHECKPOINTS.items():
+        due = published + delta
+        if not (due <= now <= due + CHECKPOINT_GRACE):
+            continue
+        exists = session.scalar(select(PostMetricSnapshot).where(
+            PostMetricSnapshot.publication_id == pub.id, PostMetricSnapshot.checkpoint == name))
+        if exists is not None:
+            continue
+        session.add(PostMetricSnapshot(publication_id=pub.id, project_id=pub.project_id, checkpoint=name,
+                                       captured_at=now, **{k: getattr(row, k) for k in FIELDS}))
+        made += 1
+    return made
 
 
 class MetricsError(RuntimeError):
@@ -45,6 +82,7 @@ def save_manual(session: Session, pub: Publication, values: dict) -> PostMetric:
             v = values[k]
             setattr(row, k, None if v is None or v == "" else (float(v) if k in ("avg_watch_s", "completion") else int(v)))
     row.source, row.note, row.fetched_at = "manual", "", utcnow()
+    capture_snapshots(session, pub, row)
     session.commit()
     return row
 
@@ -94,6 +132,7 @@ def fetch_meta(session: Session, pub: Publication, client=None) -> PostMetric | 
         row.note = f"الوصول غير متاح، ردّ Meta: {raw['error']}"[:300]
     else:
         row.note = "بعض الأرقام غير متاحة: أعد ربط الحساب مع صلاحيات النتائج (instagram_manage_insights, read_insights)"
+    capture_snapshots(session, pub, row)
     session.commit()
     return row
 
@@ -150,6 +189,13 @@ def project_results(session: Session, project_id: uuid.UUID, campaign_id: uuid.U
                            .order_by(Publication.published_at.desc())).all()
     metrics = {m.publication_id: m for m in session.scalars(
         select(PostMetric).where(PostMetric.project_id == project_id)).all()}
+    snapshots: dict = {}
+    for snap in session.scalars(select(PostMetricSnapshot).where(PostMetricSnapshot.project_id == project_id)):
+        snapshots.setdefault(snap.publication_id, {})[snap.checkpoint] = {
+            **{k: getattr(snap, k) for k in FIELDS},
+            "captured_at": snap.captured_at.isoformat() if snap.captured_at else None,
+            "engagement_rate": engagement_rate(_engagement({k: getattr(snap, k) for k in FIELDS}),
+                                               snap.reach or snap.views)}
     ids = {p.content_item_id for p in pubs}
     items = {i.id: i for i in session.scalars(select(ContentItem).where(ContentItem.id.in_(ids)))} if ids else {}
     out = []
@@ -167,7 +213,62 @@ def project_results(session: Session, project_id: uuid.UUID, campaign_id: uuid.U
         out.append({"publication_id": str(p.id), "platform": p.platform, "url": p.external_url,
                     "published_at": p.published_at.isoformat() if p.published_at else None,
                     "headline": item.headline if item else "", "media_type": item.media_type if item else "image",
-                    "campaign_id": str(item.campaign_id) if item else None, "metrics": as_dict(metrics.get(p.id))})
+                    "campaign_id": str(item.campaign_id) if item else None, "metrics": as_dict(metrics.get(p.id)),
+                    "snapshots": snapshots.get(p.id, {}),
+                    "format": {k: (item.design or {}).get(k) for k in ("story_format", "hook_style", "cta_style")}
+                    if item else {}})
+    return out
+
+
+def funnel(session: Session, project_id: uuid.UUID) -> dict:
+    """Trial funnel from what this system actually records: keyword comments, codes issued, claim
+    links sent/opened. Downloads and activations happen outside it (site / license server), so they
+    are reported as unknown (None), never as zero."""
+    comments = session.scalars(select(SocialComment).where(SocialComment.project_id == project_id)).all()
+    requests = [c for c in comments if (c.handled_by or "").startswith("rule:")]
+    by_platform: dict[str, dict] = {}
+    for c in requests:
+        row = by_platform.setdefault(c.platform, {"platform": c.platform, "requests": 0, "codes_issued": 0,
+                                                  "claim_links_sent": 0, "claim_links_opened": 0})
+        row["requests"] += 1
+        row["codes_issued"] += 1 if c.trial_code else 0
+        row["claim_links_sent"] += 1 if c.claim_token_hash else 0
+        row["claim_links_opened"] += 1 if c.claimed_at else 0
+    return {"trial_requests": len(requests),
+            "codes_issued": sum(1 for c in requests if c.trial_code),
+            "claim_links_sent": sum(1 for c in requests if c.claim_token_hash),
+            "claim_links_opened": sum(1 for c in requests if c.claimed_at),
+            "downloads": None, "activations": None,
+            "unknown_note": "التحميل والتفعيل لا مصدر لهما داخل النظام بعد؛ غير معروف لا صفر",
+            "by_platform": sorted(by_platform.values(), key=lambda r: r["platform"])}
+
+
+def _median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def format_medians(rows: list[dict]) -> dict:
+    """Median 7-day results per format dimension (story format / hook / CTA / platform): the number
+    a format is judged by, not its single best post. Only real d7 snapshots count."""
+    out = {}
+    for dim in ("story_format", "hook_style", "cta_style", "platform"):
+        groups: dict[str, list[dict]] = {}
+        for r in rows:
+            snap = (r.get("snapshots") or {}).get("d7")
+            key = r["platform"] if dim == "platform" else (r.get("format") or {}).get(dim)
+            if snap and key:
+                groups.setdefault(key, []).append(snap)
+        out[dim] = [{"key": key, "n": len(snaps),
+                     "median_views": _median([x["views"] for x in snaps if x.get("views") is not None]),
+                     "median_reach": _median([x["reach"] for x in snaps if x.get("reach") is not None]),
+                     "median_engagement": _median([_engagement(x) for x in snaps]),
+                     "engagement_rate": engagement_rate(sum(_engagement(x) for x in snaps),
+                                                        sum(x.get("reach") or x.get("views") or 0 for x in snaps))}
+                    for key, snaps in sorted(groups.items())]
     return out
 
 
@@ -189,7 +290,7 @@ def project_summary(session: Session, project_id: uuid.UUID, campaign_id: uuid.U
             e = m["likes"] + m["comments"] + m["shares"] + m["saves"]
             d = m["reach"] or m["views"]
             out.append({"key": value, "posts": len([r for r in rows if r[key] == value]),
-                        "measured": len(subset), **m, "engagement_rate": round(e / d, 4) if d else None})
+                        "measured": len(subset), **m, "engagement_rate": engagement_rate(e, d)})
         return out
 
     top = sorted(measured, key=lambda r: (r["metrics"].get("score") or 0), reverse=True)[:5]
@@ -220,10 +321,13 @@ def project_summary(session: Session, project_id: uuid.UUID, campaign_id: uuid.U
                                                   "brief": f"حملة اختبارية على {platform_row['key']} تعيد استخدام أفضل فكرة وقالب من المنشورات السابقة."}})
             break
     return {"published": len(rows), "measured": len(measured), "coverage": round(len(measured) / len(rows), 4) if rows else 0,
-            **totals, "engagement": engagement, "engagement_rate": round(engagement / denominator, 4) if denominator else None,
+            **totals, "engagement": engagement, "engagement_rate": engagement_rate(engagement, denominator),
             "by_platform": group("platform"), "by_campaign": group("campaign_id"),
+            "funnel": funnel(session, project_id), "medians": format_medians(rows),
             "top_posts": [{"publication_id": r["publication_id"], "headline": r["headline"], "platform": r["platform"],
-                           "score": r["metrics"].get("score"), "engagement_rate": round(((r["metrics"].get("likes") or 0) + (r["metrics"].get("comments") or 0) + (r["metrics"].get("shares") or 0) + (r["metrics"].get("saves") or 0)) / ((r["metrics"].get("reach") or r["metrics"].get("views") or 0)), 4) if (r["metrics"].get("reach") or r["metrics"].get("views")) else None} for r in top],
+                           "score": r["metrics"].get("score"),
+                           "engagement_rate": engagement_rate(_engagement(r["metrics"]),
+                                                              r["metrics"].get("reach") or r["metrics"].get("views"))} for r in top],
             "recommendations": recommendations}
 
 
@@ -233,24 +337,23 @@ def performance_alerts(session: Session, project_id: uuid.UUID, today: date | No
     rows = project_results(session, project_id)
     recent_start, previous_start = today - timedelta(days=6), today - timedelta(days=13)
 
-    def rate(row: dict) -> float | None:
-        m = row.get("metrics") or {}
-        denominator = m.get("reach") or m.get("views")
-        if not denominator:
-            return None
-        return sum(m.get(k) or 0 for k in ("likes", "comments", "shares", "saves")) / denominator
+    def window_rate(subset: list[dict]) -> float | None:
+        # weighted by denominator: a 4-view post with 1 like must not count as much as a 284-view post
+        eng = sum(_engagement(r.get("metrics") or {}) for r in subset)
+        den = sum(((r.get("metrics") or {}).get("reach") or (r.get("metrics") or {}).get("views") or 0) for r in subset)
+        return engagement_rate(eng, den)
 
     recent = [r for r in rows if r["published_at"] and recent_start <= datetime.fromisoformat(r["published_at"]).date() <= today]
     previous = [r for r in rows if r["published_at"] and previous_start <= datetime.fromisoformat(r["published_at"]).date() < recent_start]
-    recent_rates, previous_rates = [rate(r) for r in recent if rate(r) is not None], [rate(r) for r in previous if rate(r) is not None]
     alerts = []
-    if recent_rates and previous_rates:
-        current, baseline = sum(recent_rates) / len(recent_rates), sum(previous_rates) / len(previous_rates)
+    current, baseline = window_rate(recent), window_rate(previous)
+    if current is not None and baseline is not None:
         if baseline > 0 and current < baseline * 0.6:
             alerts.append({"severity": "high", "type": "engagement_drop", "title": "هبوط مفاجئ في معدل التفاعل",
                            "reason": f"انخفض من {baseline:.1%} إلى {current:.1%} مقارنة بالـ7 أيام السابقة.",
                            "action": "راجع آخر القوالب والافتتاحيات وأوقف التوسع في النسخة الضعيفة مؤقتًا."})
-    if recent and not any(rate(r) is not None for r in recent):
+    if recent and window_rate(recent) is None and not any(
+            (r.get("metrics") or {}).get("reach") or (r.get("metrics") or {}).get("views") for r in recent):
         alerts.append({"severity": "medium", "type": "measurement_stall", "title": "توقف قياس المنشورات الحديثة",
                        "reason": f"هناك {len(recent)} منشورًا حديثًا بلا وصول أو تفاعل قابل للمقارنة.",
                        "action": "حدّث صلاحيات Insights أو أدخل النتائج يدويًا قبل اتخاذ قرار أداء."})

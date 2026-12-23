@@ -28,6 +28,30 @@ class PostMetric(Base, IdMixin, TimestampMixin):
     note: Mapped[str] = mapped_column(String(300), default="")  # e.g. why some numbers are missing
 
 
+class PostMetricSnapshot(Base, IdMixin, TimestampMixin):
+    """One post's numbers frozen at a checkpoint (24h / 7d after publishing), so formats are judged
+    at the same age. Captured at the first metrics fetch at/after the checkpoint, inside a grace
+    window; a checkpoint missed by more than the window stays missing — never backfilled with
+    today's numbers and called 24h."""
+
+    __tablename__ = "post_metric_snapshots"
+    __table_args__ = (UniqueConstraint("publication_id", "checkpoint", name="uq_snapshot_publication_checkpoint"),)
+
+    publication_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("publications.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    checkpoint: Mapped[str] = mapped_column(String(10))  # h24 | d7
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reach: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    likes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comments: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    shares: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    saves: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    clicks: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    avg_watch_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    completion: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class Lesson(Base, IdMixin, TimestampMixin):
     """What Claude learned from the results; the latest one is fed back into new campaigns / videos.
     project_id NULL = the video studio's lessons."""
