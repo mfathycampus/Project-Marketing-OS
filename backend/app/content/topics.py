@@ -68,12 +68,15 @@ def assign(topics: list[FeatureTopic], n: int, counts: Counter | None = None, la
     return [topics[order[i % len(order)]] for i in range(n)]
 
 
-def prompt_block(topics: list[FeatureTopic]) -> str:
-    """Told to the model once; each item's own feature is on its line in <item_formats>."""
+def prompt_block(topics: list[FeatureTopic], allowed_ids: set[str] | None = None) -> str:
+    """Told to the model once; each item's own feature is on its line in <item_formats>.
+    `allowed_ids`: the project's active media ids — a screen put on hold (or deleted) since it was
+    assigned to the feature is never offered to the model, exactly like the media library listing."""
     lines = []
     for t in topics:
+        screens = [m for m in t.media_ids if allowed_ids is None or m in allowed_ids]
         lines.append(f"- {t.title}: {t.pitch}".rstrip(": ")
-                     + (f" | screens: {', '.join(t.media_ids)}" if t.media_ids else ""))
+                     + (f" | screens: {', '.join(screens)}" if screens else ""))
     return ("<product_features>\nThe product does much more than one thing. Each item has ONE assigned feature "
             "(\"feature:\" on its line in <item_formats>): the item is about that feature only. Show it concretely: "
             "the moment it helps, what the person does, what they get. Do not drift back to the product's best-known "

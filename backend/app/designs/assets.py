@@ -102,6 +102,8 @@ def is_light_logo(path: str) -> bool:
 def find_light_logo(items: list[dict], logo_path: str, resolve) -> str | None:
     """The project's white logo when the user uploaded one but did not pick it in the brand settings."""
     for m in items:
+        if m.get("status") == "hold":  # retired material: never picked automatically
+            continue
         path = resolve(m.get("id")) or ""
         if not (m.get("kind") == "image" and path and path != logo_path and is_light_logo(path)):
             continue
@@ -124,7 +126,7 @@ def choose_best_image(items: list[dict], content_text: str, template_key: str,
     """Choose a relevant image conservatively; return None when there is no useful signal.
     `usage`: how many recent posts already show each image, so among relevant pictures the one the feed has not
     shown lately wins (otherwise the same best match is on every post)."""
-    images = [m for m in items if m.get("kind") == "image" and m.get("id")]
+    images = [m for m in items if m.get("kind") == "image" and m.get("id") and m.get("status") != "hold"]
     if not images:
         return None
     wanted = _tokens(content_text)

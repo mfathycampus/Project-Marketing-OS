@@ -66,10 +66,12 @@ def fill_scene_media(scenes: list[str], chosen: list[str], library: list[dict], 
     each item) breaks ties toward screens the feed has not shown lately, so videos do not all reuse one clip."""
     from app.designs.assets import _tokens, looks_like_logo
 
-    pool = [m for m in library if m.get("kind") == "video" or (m.get("kind") == "image" and not looks_like_logo(m))]
+    pool = [m for m in library if m.get("status") != "hold"  # hold: never picked automatically
+            and (m.get("kind") == "video" or (m.get("kind") == "image" and not looks_like_logo(m)))]
+    held = {m["id"] for m in library if m.get("status") == "hold"}
+    out = [(m if m not in held else "") for m in (chosen + [""] * len(scenes))[:len(scenes)]]  # a pick put on hold since is refilled
     if not pool:
-        return chosen
-    out = (chosen + [""] * len(scenes))[:len(scenes)]
+        return out
     used = {m for m in out if m}
     videos_first = sorted(pool, key=lambda m: m.get("kind") != "video")
     for i, text in enumerate(scenes):
@@ -144,7 +146,7 @@ class DesignService:
         light_path = lib.resolve(light_id) or "" if light_id else ""
 
         def usable(m: dict) -> bool:  # never a logo, a copy of it, or an icon as the post's picture
-            return m.get("id") not in (logo_media_id, light_id) and \
+            return m.get("status") != "hold" and m.get("id") not in (logo_media_id, light_id) and \
                 not looks_like_logo(m, logo_path, lib.resolve(m.get("id")) or "")
 
         if image_media_id:
@@ -224,7 +226,7 @@ class DesignService:
         scenes = scenes_for(values.get("headline", ""), values.get("description", ""), values.get("price", ""),
                             item.cta, item.design.get("video_scenes"))
         library = get_library().list(project_id=str(item.project_id))
-        known = {m["id"] for m in library}
+        known = {m["id"] for m in library if m.get("status") != "hold"}  # hold picks are refilled, not rendered
         chosen = [m if m in known else "" for m in item.design.get("video_media") or []]  # deleted media: refill
         media_ids = fill_scene_media(scenes, chosen, library, item.cta, list(item.design.get("video_stats") or []),
                                      list(item.design.get("video_compare") or []), usage=usage)

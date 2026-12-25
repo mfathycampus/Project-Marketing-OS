@@ -82,7 +82,7 @@ class StudioScript(BaseModel):
 def _lib_items(project_id: str = "") -> list[dict]:
     """The media a studio video may use: one project's, or (no project chosen, legacy) the whole library."""
     lib = get_library()
-    return lib.list(project_id=project_id) if project_id else lib.list()
+    return lib.list(project_id=project_id, status="active") if project_id else lib.list(status="active")
 
 
 def write_script(llm: LLMProvider, prompt: str, aspect: str, length: str, project_id: str = "") -> dict:

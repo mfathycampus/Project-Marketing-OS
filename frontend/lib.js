@@ -204,7 +204,7 @@ export function FocusEditor({ media: m, onSaved }) {
 }
 
 export function MediaPicker({ value, onChange, media: all }) {
-  const media = (all || []).filter((m) => m.kind !== "audio");
+  const media = (all || []).filter((m) => m.kind !== "audio" && (m.status !== "hold" || m.id === value));  // hold: never offered for a new pick
   if (!media.length) return null;
   const cur = media.find((m) => m.id === value);
   return html`<div class="field" style="flex:0 0 220px"><div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap">
@@ -216,7 +216,7 @@ export function MediaPicker({ value, onChange, media: all }) {
 }
 
 export function LogoPicker({ value, onChange, media, pid, label, light }) {
-  const images = (media || []).filter((m) => m.kind === "image");
+  const images = (media || []).filter((m) => m.kind === "image" && (m.status !== "hold" || m.id === value));  // hold: never offered for a new pick
   return html`<div class="field" style="flex:0 0 240px"><label>${label || "الشعار"} (من <a href=${pid ? `#/media?p=${pid}` : "#/media"}>وسائط المشروع</a>)</label>
     <div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap">
       ${value && html`<img src=${`${API}/media/${value}/poster`} alt="" style=${`height:38px;max-width:90px;object-fit:contain;border-radius:6px;background:${light ? "#0F2E2A" : "#0002"}`} />`}

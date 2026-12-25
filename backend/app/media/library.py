@@ -7,6 +7,13 @@ Every item belongs to one project (`project_id` in meta.json). Campaigns, design
 ever see that project's media, so one brand's screenshots or logo never end up in another brand's posts.
 Items with no project yet ("unassigned", e.g. uploaded before projects were separated) are never offered to
 Claude or picked automatically until the user assigns them in the media page.
+
+Every item also carries `feature` (which product feature the material shows, "" = none yet) and
+`status` ("active" | "hold"). A "hold" item stays in the library and in the media page, but is never
+offered to Claude and never picked automatically (scene fill, best image, music, light logo) until it is
+activated again — that is how old materials are retired without deleting them. Items saved before these
+fields existed have neither key: they read back as feature="" and status="active", so nothing already in
+the library changes behaviour.
 """
 import io
 import json
@@ -37,6 +44,35 @@ class MediaError(ValueError):
     pass
 
 
+STATUSES = {"active", "hold"}
+FEATURE_MAX = 80
+
+
+def is_active(meta: dict) -> bool:
+    """May this item be offered to Claude / picked automatically? Only an explicit "hold" says no;
+    a missing status (saved before the field existed) means active."""
+    return meta.get("status") != "hold"
+
+
+def clean_feature(feature) -> str:
+    return str(feature or "").strip()[:FEATURE_MAX]
+
+
+def clean_status(status) -> str:
+    status = str(status or "active").strip().lower()
+    if status not in STATUSES:
+        raise MediaError("حالة الوسائط يجب أن تكون active أو hold")
+    return status
+
+
+def _normalized(meta: dict) -> dict:
+    """meta.json as every reader sees it: legacy items gain feature=""/status="active" on read
+    (the file itself is only rewritten when the item is next updated)."""
+    meta["feature"] = clean_feature(meta.get("feature"))
+    meta["status"] = "hold" if meta.get("status") == "hold" else "active"
+    return meta
+
+
 _KEEP = object()  # "leave the project as it is" in update()
 
 
@@ -57,12 +93,16 @@ class MediaLibrary:
     # ---------- read ----------
     def get(self, mid: str) -> dict:
         try:
-            return json.loads((self._dir(mid) / "meta.json").read_text(encoding="utf-8"))
+            return _normalized(json.loads((self._dir(mid) / "meta.json").read_text(encoding="utf-8")))
         except OSError as exc:
             raise LookupError("media not found") from exc
 
-    def list(self, project_id: str | None = None, unassigned: bool = False) -> list[dict]:
-        """All items, one project's items (`project_id`), or the items not assigned to any project."""
+    def list(self, project_id: str | None = None, unassigned: bool = False,
+             feature: str | None = None, status: str | None = None) -> list[dict]:
+        """All items, one project's items (`project_id`), or the items not assigned to any project;
+        optionally only one `feature` ("" = items with no feature yet) and/or one `status`."""
+        if status is not None:
+            status = clean_status(status)
         root = self.storage._path("media")
         out = []
         for d in root.iterdir() if root.is_dir() else []:
@@ -73,6 +113,10 @@ class MediaLibrary:
             if project_id is not None and m.get("project_id") != str(project_id):
                 continue
             if unassigned and m.get("project_id"):
+                continue
+            if feature is not None and m["feature"].casefold() != clean_feature(feature).casefold():
+                continue
+            if status is not None and m["status"] != status:
                 continue
             out.append(m)
         return sorted(out, key=lambda m: m["created_at"], reverse=True)
@@ -107,22 +151,26 @@ class MediaLibrary:
         return str(path) if path.is_file() else None
 
     # ---------- write ----------
-    def add(self, filename: str, data: bytes, description: str = "", project_id: str | None = None) -> dict:
-        return self.add_stream(filename, io.BytesIO(data), description, project_id)
+    def add(self, filename: str, data: bytes, description: str = "", project_id: str | None = None,
+            feature: str = "", status: str = "active") -> dict:
+        return self.add_stream(filename, io.BytesIO(data), description, project_id, feature, status)
 
-    def add_stream(self, filename: str, fileobj, description: str = "", project_id: str | None = None) -> dict:
+    def add_stream(self, filename: str, fileobj, description: str = "", project_id: str | None = None,
+                   feature: str = "", status: str = "active") -> dict:
         """Copy an upload to disk chunk by chunk, stopping as soon as it passes MAX_BYTES."""
+        status = clean_status(status)
         ext = Path(filename or "").suffix.lower()
         if ext not in IMAGE_EXT | VIDEO_EXT | AUDIO_EXT:
             raise MediaError("نوع الملف غير مدعوم: ارفع صورة (PNG/JPG/WEBP) أو فيديو (MP4/MOV/WEBM) أو موسيقى (MP3/M4A/WAV)")
         if not _slots.acquire(blocking=False):
             raise MediaError("فيه ملفات كتير بتترفع دلوقتي: استنى دقيقة وارفع تاني")
         try:
-            return self._add_stream(filename, fileobj, description, project_id, ext)
+            return self._add_stream(filename, fileobj, description, project_id, ext, feature, status)
         finally:
             _slots.release()
 
-    def _add_stream(self, filename: str, fileobj, description: str, project_id: str | None, ext: str) -> dict:
+    def _add_stream(self, filename: str, fileobj, description: str, project_id: str | None, ext: str,
+                    feature: str = "", status: str = "active") -> dict:
         root = self.storage._path("media")
         root.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(root).free < MIN_FREE:
@@ -161,19 +209,25 @@ class MediaLibrary:
             raise MediaError(f"تعذّر قراءة الملف: {exc}") from exc
         meta = {"id": mid, "kind": kind, "file": src.name, "filename": Path(filename).name[:200],
                 "description": description.strip()[:300], "width": width, "height": height,
-                "duration_ms": duration_ms, "created_at": time.time(), "project_id": str(project_id) if project_id else None}
+                "duration_ms": duration_ms, "created_at": time.time(), "project_id": str(project_id) if project_id else None,
+                "feature": clean_feature(feature), "status": status}
         self._save(meta)
         return meta
 
     def update(self, mid: str, description: str | None = None, focus=None, clear_focus: bool = False,
-               project_id=_KEEP) -> dict:
+               project_id=_KEEP, feature: str | None = None, status: str | None = None) -> dict:
         """focus = (x, y) in 0..1 of the image/video: where the video points, taps and zooms.
-        project_id moves the item to another project (None = unassigned)."""
+        project_id moves the item to another project (None = unassigned).
+        feature/status: None keeps the current value; feature="" clears the feature."""
         meta = self.get(mid)
         if project_id is not _KEEP:
             meta["project_id"] = str(project_id) if project_id else None
         if description is not None:
             meta["description"] = description.strip()[:300]
+        if feature is not None:
+            meta["feature"] = clean_feature(feature)
+        if status is not None:
+            meta["status"] = clean_status(status)
         if clear_focus:
             meta["focus"] = None
         elif focus is not None:
@@ -292,14 +346,15 @@ def describe_for_ai(items: list[dict], limit: int = 30, usage: dict | None = Non
     `usage`: how many recent posts already show each item; the least shown come first (a long library is not cut
     to the same 30 every time) and each says how often it was shown, so the model can pick what is fresh."""
     lines = []
-    items = [m for m in items if m["kind"] != "audio"]
+    items = [m for m in items if m["kind"] != "audio" and is_active(m)]  # hold: never offered to Claude
     if usage:
         items = sorted(items, key=lambda m: usage.get(m["id"], 0))
     for m in items[:limit]:
         shape = "tall" if m["height"] > m["width"] * 1.2 else ("wide" if m["width"] > m["height"] * 1.2 else "square")
         dur = f", {m['duration_ms'] / 1000:.0f}s" if m.get("duration_ms") else ""
         shown = f" | shown in {usage[m['id']]} recent posts" if usage and usage.get(m["id"]) else ""
-        lines.append(f"- {m['id']} | {m['kind']} ({shape}{dur}) | {m['description'] or m['filename']}{shown}")
+        feat = f" | feature: {m['feature']}" if m.get("feature") else ""
+        lines.append(f"- {m['id']} | {m['kind']} ({shape}{dur}){feat} | {m['description'] or m['filename']}{shown}")
     return "\n".join(lines)
 
 
