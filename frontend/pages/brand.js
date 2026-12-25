@@ -100,7 +100,8 @@ function VoiceCharter({ value, onChange }) {
    (backend content/topics.py), so the content is not about one feature only. */
 function FeatureTopics({ pid, value, media, onChange }) {
   const rows = value || [];
-  const screens = (media || []).filter((m) => m.kind !== "audio");
+  const picked = new Set(rows.flatMap((r) => r.media_ids || []));
+  const screens = (media || []).filter((m) => m.kind !== "audio" && (m.status !== "hold" || picked.has(m.id)));  // hold: not offered for a new pick, kept visible only to unpick
   const setR = (i, k, x) => onChange(rows.map((r, j) => (j === i ? { ...r, [k]: x } : r)));
   const toggle = (i, id) => {
     const ids = rows[i].media_ids || [];

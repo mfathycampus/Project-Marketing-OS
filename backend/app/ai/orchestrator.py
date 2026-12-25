@@ -119,15 +119,15 @@ class AIOrchestrator:
             + (f" | conviction: {convictions[i]}" if convictions else "")
             + (f" | {feature_topics.item_line(assigned[i])}" if assigned else "")
             for i, f in enumerate(formats)) + "\n</item_formats>")
+        library = get_library().list(project_id=str(project_id), status="active")  # hold is never offered
         if features:
-            user_message += "\n\n" + feature_topics.prompt_block(features)
+            user_message += "\n\n" + feature_topics.prompt_block(features, {m["id"] for m in library})
         standing = voice.standing(project)  # the brand's fixed closing line is the post's one call to action
         if standing:
             user_message += "\n\n" + voice.standing_prompt(standing)
         said = recent_phrases(self.session, project_id)
         if said:
             user_message += "\n\n<recent_video_lines>\n" + "\n".join(f"- {x}" for x in said) + "\n</recent_video_lines>"
-        library = get_library().list(project_id=str(project_id))  # this project's media only
         if library:
             usage = media_usage(self.session, project_id)
             user_message += f"\n\n<media_library>\n{describe_for_ai(library, usage=usage)}\n</media_library>"

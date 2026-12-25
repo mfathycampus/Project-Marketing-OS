@@ -155,7 +155,7 @@ def pick_music(seed: str, project_id: str = "") -> Path | None:
 
         lib = get_library()
         items = lib.list(project_id=project_id) if project_id else lib.list()
-        tracks += [Path(lib.resolve(m["id"])) for m in items if m["kind"] == "audio"]
+        tracks += [Path(lib.resolve(m["id"])) for m in items if m["kind"] == "audio" and m.get("status") != "hold"]
     except Exception:  # noqa: BLE001 - the library is optional here
         pass
     tracks = [t for t in tracks if t and t.is_file()]

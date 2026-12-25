@@ -16,6 +16,9 @@ export function MediaLibraryPage({ fromUrl }) {
     toastSetter("نُقلت إلى المشروع", true); reload();
   };
   const [desc, setDesc] = useState("");
+  const [upFeature, setUpFeature] = useState("");
+  const [featureFilter, setFeatureFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [busy, setBusy] = useState(false);
   const upload = async (e) => {
     e.preventDefault();
@@ -27,14 +30,22 @@ export function MediaLibraryPage({ fromUrl }) {
         const fd = new FormData();
         fd.append("file", f);
         fd.append("description", desc);
+        fd.append("feature", upFeature.trim());
         if (!unassignedView) fd.append("project_id", pid);
         const res = await fetch(`${API}/media`, { method: "POST", body: fd, headers: { "X-CSRF-Token": csrfToken } });
         if (!res.ok) { let d = res.statusText; try { d = (await res.json()).detail; } catch {} toastSetter(`${f.name}: ${d}`); }
       }
-      setDesc(""); e.target.reset(); reload();
+      setDesc(""); setUpFeature(""); e.target.reset(); reload();
     } finally { setBusy(false); }
   };
   const save = async (m, description) => { if (description !== m.description) { await api(`/media/${m.id}`, { method: "PATCH", body: { description } }); reload(); } };
+  const saveFeature = async (m, feature) => { feature = feature.trim(); if (feature !== (m.feature || "")) { await api(`/media/${m.id}`, { method: "PATCH", body: { feature } }); reload(); } };
+  const toggleHold = async (m) => {
+    const status = m.status === "hold" ? "active" : "hold";
+    await api(`/media/${m.id}`, { method: "PATCH", body: { status } });
+    toastSetter(status === "hold" ? "وُضعت على الانتظار: لن تُختار تلقائيًا في أي منشور أو فيديو" : "فُعّلت: صارت متاحة للاختيار التلقائي", true);
+    reload();
+  };
   const del = async (m) => {
     if (!confirm("حذف هذه اللقطة من المكتبة؟")) return;
     const res = await apiResponse(`/media/${m.id}`, { method: "DELETE" });
@@ -52,6 +63,10 @@ export function MediaLibraryPage({ fromUrl }) {
     reload();
   };
   const projectName = (projects || []).find((p) => p.id === pid)?.name || "";
+  const features = [...new Set((items || []).map((m) => m.feature).filter(Boolean))].sort();
+  const shown = (items || []).filter((m) =>
+    (statusFilter === "all" || (m.status || "active") === statusFilter) &&
+    (!featureFilter || (featureFilter === "__none__" ? !m.feature : m.feature === featureFilter)));
   if (projects && projects.length === 0) return html`<h1>مكتبة الوسائط</h1><p class="muted">أنشئ مشروعًا أولًا من <a href="#/">المشاريع</a>؛ لكل مشروع مكتبة وسائط خاصة به.</p>`;
   return html`<h1>مكتبة الوسائط</h1>
     <div class="card"><div class="row" style="align-items:end">
@@ -72,24 +87,43 @@ export function MediaLibraryPage({ fromUrl }) {
       <div class="row">
         <div class="field"><label>الملفات (يمكن اختيار أكثر من ملف)</label><input name="files" type="file" multiple accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/mp4,audio/wav,audio/ogg,.mp3,.m4a,.wav,.ogg" required /></div>
         <div class="field"><label>الوصف (ما يظهر في الشاشة)</label><input value=${desc} maxlength="300" onInput=${(e) => setDesc(e.target.value)} placeholder="مثال: شاشة رفع الفيديو وتحويله إلى مستند Word" /></div>
+        <div class="field"><label>الخاصية (feature)</label><input value=${upFeature} maxlength="80" onInput=${(e) => setUpFeature(e.target.value)} placeholder="مثال: guide أو record-me" /></div>
         <button class="primary" disabled=${busy || !pid}>${busy ? html`<${Busy} text="جارٍ الرفع..." />` : `رفع إلى ${projectName || "المشروع"}`}</button>
       </div>
     </form>`}
+    <div class="card"><div class="row" style="align-items:end">
+      <div class="field"><label>فلتر الخاصية</label>
+        <select value=${featureFilter} onChange=${(e) => setFeatureFilter(e.target.value)}>
+          <option value="">كل الخصائص</option>
+          ${features.map((f) => html`<option value=${f}>${f}</option>`)}
+          <option value="__none__">بدون خاصية</option>
+        </select></div>
+      <div class="field"><label>فلتر الحالة</label>
+        <select value=${statusFilter} onChange=${(e) => setStatusFilter(e.target.value)}>
+          <option value="all">الكل</option>
+          <option value="active">مفعّلة فقط</option>
+          <option value="hold">على الانتظار (hold) فقط</option>
+        </select></div>
+      <p class="muted" style="flex:1;margin:0">المعروض ${shown.length} من ${(items || []).length}. العنصر على الانتظار (hold) يبقى في المكتبة لكنه لا يُعرض على Claude ولا يُختار تلقائيًا في أي منشور أو فيديو حتى تفعّله.</p>
+    </div></div>
     <p class="muted">لتثبيت نقطة التركيز: اضغط مباشرة على وجه الشخص أو المنتج أو الجزء الذي يجب الحفاظ عليه عند القص. تظهر العلامة البرتقالية بعد الحفظ، وتُستخدم تلقائيًا في كل المنصات.</p>
-    ${items === null ? html`<${Busy} text="تحميل..." />` : items.length === 0 ? html`<p class="muted">${unassignedView ? "لا توجد ملفات غير مُسنَدة." : "مكتبة هذا المشروع فارغة."}</p>` : html`
-      <div class="grid">${items.map((m) => html`<div class="card item" key=${m.id}>
+    ${items === null ? html`<${Busy} text="تحميل..." />` : items.length === 0 ? html`<p class="muted">${unassignedView ? "لا توجد ملفات غير مُسنَدة." : "مكتبة هذا المشروع فارغة."}</p>` : shown.length === 0 ? html`<p class="muted">لا عناصر مطابقة للفلتر الحالي.</p>` : html`
+      <div class="grid">${shown.map((m) => html`<div class="card item" key=${m.id} style=${m.status === "hold" ? "opacity:.65" : ""}>
         ${m.kind === "audio" ? html`<div class="ph" style="aspect-ratio:auto;padding:22px 8px;flex-direction:column;gap:10px">🎵<audio controls preload="none" src=${`${API}/media/${m.id}/file`} style="width:100%"></audio></div>`
           : m.kind === "video" ? html`<video controls preload="none" poster=${`${API}/media/${m.id}/poster`} src=${`${API}/media/${m.id}/file`}></video>`
           : html`<${FocusEditor} media=${m} onSaved=${() => reload()} />`}
         <p class="muted" style="max-height:none">${m.kind === "audio" ? `🎵 موسيقى · ${((m.duration_ms || 0) / 1000).toFixed(0)} ث · تُستخدم خلفية للفيديوهات`
           : html`${m.kind === "video" ? "🎬 تسجيل" : "🖼️ صورة"} · ${m.width}×${m.height}${m.duration_ms ? ` · ${(m.duration_ms / 1000).toFixed(0)} ث` : ""}
           · ${m.width >= m.height * 1.05 ? "🖥️ تظهر في نافذة متصفح" : "📱 تظهر في هاتف"}`}</p>
+        <p class="muted" style="max-height:none">${m.feature ? html`🏷️ الخاصية: <strong>${m.feature}</strong>` : "🏷️ بدون خاصية"} · ${m.status === "hold" ? "⏸️ على الانتظار (hold): لا تُختار تلقائيًا" : "✅ مفعّلة"}</p>
+        <input maxlength="80" placeholder="الخاصية (feature) — مثال: guide" value=${m.feature || ""} onBlur=${(e) => saveFeature(m, e.target.value)} />
         <textarea rows="2" maxlength="300" placeholder="اكتب ما يظهر في الشاشة" value=${m.description} onBlur=${(e) => save(m, e.target.value)}></textarea>
         <div class="actions" style="justify-content:space-between">
           <select value="" onChange=${(e) => moveTo(m, e.target.value)} title="نقل الملف إلى مشروع آخر">
             <option value="">${unassignedView ? "اختر المشروع…" : "نقل إلى مشروع…"}</option>
             ${(projects || []).filter((p) => p.id !== pid).map((p) => html`<option value=${p.id}>${p.name}</option>`)}
           </select>
+          <button onClick=${() => toggleHold(m)} title=${m.status === "hold" ? "إعادة العنصر للاختيار التلقائي" : "إيقاف العنصر عن الاختيار التلقائي دون حذفه"}>${m.status === "hold" ? "▶️ تفعيل" : "⏸️ وضع على الانتظار"}</button>
           <button class="danger" onClick=${() => del(m)}>حذف</button></div>
       </div>`)}</div>`}`;
 }
