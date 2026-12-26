@@ -220,9 +220,16 @@ def mark_published(pub: Publication, url: str | None = None) -> Publication:
 def claim_due(session: Session, now: datetime | None = None) -> uuid.UUID | None:
     """Atomically flip one due 'scheduled' publication to 'publishing'. Safe with several workers."""
     now = now or utcnow()
-    pid = session.scalar(select(Publication.id).where(
+    due = session.scalars(select(Publication).where(
         Publication.status == "scheduled", Publication.scheduled_at <= now
-    ).order_by(Publication.scheduled_at).limit(1))
+    ).order_by(Publication.scheduled_at)).all()
+    pid = None
+    for pub in due:  # a file-swap render in flight: wait for the new file, never publish the old voice
+        item = session.get(ContentItem, pub.content_item_id)
+        if item is not None and (item.design or {}).get("preserve_status"):
+            continue
+        pid = pub.id
+        break
     if pid is None:
         return None
     claimed = session.execute(update(Publication).where(

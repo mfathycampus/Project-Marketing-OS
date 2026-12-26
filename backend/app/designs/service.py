@@ -294,10 +294,11 @@ class DesignService:
             job = DesignJob(content_item_id=item.id, provider=self.provider.name,
                             idempotency_key=req.idempotency_key, attempts=0)
         job.status, job.error = "pending", None
-        if item.status == S.DRAFT.value:  # e.g. a video post turned back into an image: draft has no direct path
-            move(self.session, item, S.AI_GENERATED, "back in production for a new design")
-        if item.status != S.DESIGN_PENDING.value:
-            move(self.session, item, S.DESIGN_PENDING, "design queued")
+        if not (item.design or {}).get("preserve_status"):
+            if item.status == S.DRAFT.value:  # e.g. a video post turned back into an image: draft has no direct path
+                move(self.session, item, S.AI_GENERATED, "back in production for a new design")
+            if item.status != S.DESIGN_PENDING.value:
+                move(self.session, item, S.DESIGN_PENDING, "design queued")
         self.session.add(job)
         self.session.commit()
         return job
@@ -361,9 +362,14 @@ class DesignService:
                 self.session.add(VideoAsset(content_item_id=item.id, job_id=job.id, storage_key=vkey,
                                             width=video.width, height=video.height, duration_ms=video.duration_ms))
             job.status = "completed"
-            move(self.session, item, S.DESIGN_READY, "design ready")
-            resubmit = bool((item.design or {}).get("resubmit"))
-            if resubmit:  # withdrawn for a new render (e.g. redone in the owner's voice): straight back to approval
+            preserve = bool((item.design or {}).get("preserve_status"))
+            if preserve:  # file swap only: approval/schedule/status stay exactly as they were
+                item.design = {k: v for k, v in item.design.items()
+                               if k not in ("preserve_status", "preserve_media_type")}
+            else:
+                move(self.session, item, S.DESIGN_READY, "design ready")
+            resubmit = bool((item.design or {}).get("resubmit")) and not preserve
+            if resubmit:  # withdrawn for a new render: straight back to approval
                 item.design = {k: v for k, v in item.design.items() if k != "resubmit"}
             self.session.commit()
             if resubmit:
@@ -381,7 +387,13 @@ class DesignService:
             job = self.session.get(DesignJob, job_id)
             item = self.session.get(ContentItem, job.content_item_id)
             job.status, job.error = "failed", str(exc)[:1000]
-            if item.status == S.DESIGN_PENDING.value:
+            if (item.design or {}).get("preserve_status"):
+                restore = (item.design or {}).get("preserve_media_type")
+                if restore:  # a failed swap leaves the post exactly as it was (e.g. still an image)
+                    item.media_type = restore
+                item.design = {k: v for k, v in item.design.items()
+                               if k not in ("preserve_status", "preserve_media_type")}
+            elif item.status == S.DESIGN_PENDING.value:
                 move(self.session, item, S.AI_GENERATED, "design failed")
             self.session.commit()
             raise

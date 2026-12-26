@@ -31,7 +31,7 @@ def _approved_auto_video(client, fake_llm, session, monkeypatch, seen):
     return pid, iid
 
 
-def test_old_videos_are_redone_in_my_voice_and_come_back_for_approval(client, fake_llm, session, monkeypatch):
+def test_old_videos_are_redone_in_my_voice_keeping_approval_and_schedule(client, fake_llm, session, monkeypatch):
     seen = []
     pid, iid = _approved_auto_video(client, fake_llm, session, monkeypatch, seen)
     assert not any(seen[-1]["takes"])  # made without his voice (automatic voice, or silent)
@@ -47,18 +47,20 @@ def test_old_videos_are_redone_in_my_voice_and_come_back_for_approval(client, fa
     monkeypatch.setattr(clone, "_run", fake_engine)
     client.post(f"/api/v1/projects/{pid}/voice/training/3", files={"file": ("a.webm", recording(5), "audio/webm")})
     r = client.post(f"/api/v1/projects/{pid}/voice/revoice").json()
-    assert r == {"queued": 1, "cancelled_publications": 1, "published_kept": 0, "failed": []}
+    assert r == {"queued": 1, "cancelled_publications": 0, "published_kept": 0, "failed": []}
     session.expire_all()
     item = session.get(ContentItem, uuid.UUID(iid))
-    assert item.status == "design_pending" and vs.voice_mode(session, item.project_id) == "clone"
-    assert session.scalar(select(Publication.status).where(Publication.content_item_id == item.id)) == "cancelled"
+    # file swap only (2026-12-26): approval and schedule stay exactly as they were
+    assert item.status == "approved" and vs.voice_mode(session, item.project_id) == "clone"
+    assert session.scalar(select(Publication.status).where(Publication.content_item_id == item.id)) == "scheduled"
 
     job = session.scalar(select(DesignJob).where(DesignJob.content_item_id == item.id, DesignJob.status == "pending"))
     DesignService(session, StubProvider(), LocalStorage()).run_job(job.id)
     session.expire_all()
     item = session.get(ContentItem, uuid.UUID(iid))
     assert seen[-1]["voice"] == "" and all(seen[-1]["takes"])  # every line in his (generated) voice
-    assert item.status == "pending_approval" and "resubmit" not in item.design
+    assert item.status == "approved" and "resubmit" not in item.design and "preserve_status" not in item.design
+    assert session.scalar(select(Publication.status).where(Publication.content_item_id == item.id)) == "scheduled"
     assert client.get(f"/api/v1/projects/{pid}/voice/revoice").json()["redo"] == []
 
 
@@ -80,7 +82,7 @@ def test_published_videos_are_listed_but_never_touched(client, fake_llm, session
 
 def test_videos_turned_into_images_come_back_as_videos_in_my_voice(client, fake_llm, session, monkeypatch):
     """While the generated voice did not sound like him he turned the coming videos into images. Those (still to
-    come, not published) are made videos again, voiced again by the current engine, and sent back for approval;
+    come, not published) are made videos again, voiced again by the current engine, keeping approval and schedule;
     a post made as an image from the start is left alone."""
     from datetime import date, timedelta
 
@@ -108,17 +110,17 @@ def test_videos_turned_into_images_come_back_as_videos_in_my_voice(client, fake_
     plan = client.get(f"/api/v1/projects/{pid}/voice/revoice").json()
     assert [(r["id"], r["back_to_video"]) for r in plan["redo"]] == [(iid, True)]
     r = client.post(f"/api/v1/projects/{pid}/voice/revoice").json()
-    assert r["queued"] == 1 and r["cancelled_publications"] == 1
+    assert r["queued"] == 1 and r["cancelled_publications"] == 0
     session.expire_all()
     item = session.get(ContentItem, uuid.UUID(iid))
-    assert item.media_type == "video" and item.status == "design_pending"
+    assert item.media_type == "video" and item.status == "approved"
     fake_engine.jobs.clear()
     job = session.scalar(select(DesignJob).where(DesignJob.content_item_id == item.id, DesignJob.status == "pending"))
     DesignService(session, StubProvider(), LocalStorage()).run_job(job.id)
     session.expire_all()
     item = session.get(ContentItem, uuid.UUID(iid))
     assert fake_engine.jobs and all(t.get("v") == vs.CLONE_VERSION for t in vs.takes_of(item).values())
-    assert item.status == "pending_approval"
+    assert item.status == "approved"
     assert client.get(f"/api/v1/projects/{pid}/voice/revoice").json()["redo"] == []
 
 
@@ -195,3 +197,44 @@ def test_revoice_plan_survives_a_video_post_without_cta(client, fake_llm, sessio
     r = client.get(f"/api/v1/projects/{pid}/voice/revoice")
     assert r.status_code == 200
     assert [x["id"] for x in r.json()["redo"]] == [iid]
+
+
+def test_failed_swap_restores_image_and_due_publication_waits_for_new_file(client, fake_llm, session, monkeypatch):
+    """Review 2026-12-26: a failed image->video swap must leave an image, and a
+    publication that comes due mid-render must wait instead of publishing the old voice."""
+    from datetime import datetime, timezone
+
+    from app.publishing import service as pub_service
+
+    seen = []
+    pid, iid = _approved_auto_video(client, fake_llm, session, monkeypatch, seen)
+    item = session.get(ContentItem, uuid.UUID(iid))
+    from datetime import date, timedelta
+    item.media_type = "image"
+    item.planned_date = date.today() + timedelta(days=9)
+    item.design = {**item.design, "video_scenes": item.design.get("video_scenes") or ["مشهد"],
+                   "voice_takes": {"0": {"key": "x", "auto": True}}}
+    pub = session.scalar(select(Publication).where(Publication.content_item_id == item.id))
+    pub.scheduled_at = datetime(2020, 1, 1, tzinfo=timezone.utc)  # already due
+    session.commit()
+    monkeypatch.setattr(clone, "available", lambda: True)
+    monkeypatch.setattr(clone, "_run", fake_engine)
+    client.post(f"/api/v1/projects/{pid}/voice/training/3", files={"file": ("a.webm", recording(5), "audio/webm")})
+    assert client.post(f"/api/v1/projects/{pid}/voice/revoice").json()["queued"] == 1
+    session.expire_all()
+    assert pub_service.claim_due(session) is None  # waits for the swap, old file never goes out
+    assert session.get(Publication, pub.id).status == "scheduled"
+
+    def boom(self, req, on_progress=None):
+        raise RuntimeError("render exploded")
+    monkeypatch.setattr(renderer.VideoRenderer, "render", boom)
+    job = session.scalar(select(DesignJob).where(DesignJob.content_item_id == item.id, DesignJob.status == "pending"))
+    try:
+        DesignService(session, StubProvider(), LocalStorage()).run_job(job.id)
+    except RuntimeError:
+        pass
+    session.expire_all()
+    item = session.get(ContentItem, uuid.UUID(iid))
+    assert item.media_type == "image" and item.status == "approved"
+    assert "preserve_status" not in item.design and "preserve_media_type" not in item.design
+    assert session.get(Publication, pub.id).status == "scheduled"
