@@ -861,13 +861,14 @@ def revoice_plan(session: Session, project_id) -> dict:
 
 
 def revoice(session: Session, project_id) -> dict:
-    """Withdraw every unpublished video post that is not in his voice, cancel its open publications, switch the
-    project to his generated voice, and queue a new render; each one comes back to him for approval."""
-    from app.content.service import move
-    from app.content.state_machine import ContentStatus as S
+    """Queue a new render in his generated voice, swapping only the video file.
+
+    Approval, content status and every open publication/schedule stay exactly
+    as they are (Mohammed, 2026-12-26): the publisher reads the latest
+    VideoAsset, so a scheduled post picks up the new file at its own time.
+    """
     from app.designs.factory import get_design_provider
     from app.designs.service import DesignService
-    from app.models import Publication
 
     ready, why = clone_ready(session, project_id)
     if not ready:
@@ -879,26 +880,21 @@ def revoice(session: Session, project_id) -> dict:
     brand.video_voice = "clone"  # every later render (and every new video) uses his generated voice
     session.commit()
     svc = DesignService(session, get_design_provider(session))
-    queued, cancelled, failed = 0, 0, []
+    queued, failed = 0, []
     for row in plan["redo"]:
         item = session.get(ContentItem, uuid.UUID(row["id"]))
         try:
-            for pub in session.scalars(select(Publication).where(Publication.content_item_id == item.id,
-                                                                Publication.status.in_(OPEN_PUB))):
-                pub.status, pub.last_error = "cancelled", "أُلغي لإعادة إنتاج الفيديو بصوت صاحب العلامة"
-                cancelled += 1
-            if item.status in ("approved", "pending_approval"):
-                move(session, item, S.DRAFT, "withdrawn: video redone in the owner's voice")
-            if item.status == "draft":
-                move(session, item, S.AI_GENERATED, "video redone in the owner's voice")
-            if item.media_type == "image":  # it was a video: a video again, in his voice
+            was_image = item.media_type == "image"
+            if was_image:  # it was a video: a video again, in his voice
                 item.media_type = "video"
-            item.design = {**(item.design or {}), "resubmit": True}  # back to approval as soon as it is rendered
-            svc.enqueue(item.id, force=True)  # commits the withdrawal, the cancellations and the job together
+            item.design = {**(item.design or {}), "preserve_status": True,
+                           **({"preserve_media_type": "image"} if was_image else {})}
+            item.design.pop("resubmit", None)
+            svc.enqueue(item.id, force=True)  # commits the flag and the job; status/publications untouched
             queued += 1
         except Exception as exc:  # noqa: BLE001 - one bad item must not stop the others
             session.rollback()
             log.exception("revoice failed for %s", row["id"])
             failed.append({"id": row["id"], "error": str(exc)[:200]})
-    return {"queued": queued, "cancelled_publications": cancelled, "published_kept": len(plan["published"]),
+    return {"queued": queued, "cancelled_publications": 0, "published_kept": len(plan["published"]),
             "failed": failed}

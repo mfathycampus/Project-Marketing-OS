@@ -156,20 +156,20 @@ function Revoice({ pid, ui, onDone }) {
   const [busy, setBusy] = useState(false);
   if (!plan || (!plan.redo.length && !plan.published.length)) return null;
   const run = async () => {
-    if (!confirm(`هيتلغى نشر ${plan.redo.length} فيديو مش بصوتك (لو كان متجدول)، ويتعملوا من جديد بصوتك المولّد، ` +
-                 "ويرجعوا لك للاعتماد تاني. نكمّل؟")) return;
+    if (!confirm(`هيتعمل ${plan.redo.length} فيديو من جديد بصوتك المولّد ويتبدّل ملف الفيديو بس. ` +
+                 "الاعتماد والجدولة ومواعيد النشر هيفضلوا زي ما هم. نكمّل؟")) return;
     setBusy(true);
     try {
       const r = await api(`/projects/${pid}/voice/revoice`, { method: "POST" });
-      toast(`تمام: ${r.queued} فيديو بيتعمل بصوتك دلوقتي` + (r.cancelled_publications ? `، واتلغى ${r.cancelled_publications} نشر متجدول` : "") +
-            (r.failed.length ? ` (${r.failed.length} ما نفعش، شوف «حالة النظام»)` : "") + ". هيوصلوك للاعتماد لما يخلصوا.", true);
+      toast(`تمام: ${r.queued} فيديو بيتعمل بصوتك دلوقتي` +
+            (r.failed.length ? ` (${r.failed.length} ما نفعش، شوف «حالة النظام»)` : "") + ". الاعتماد والجدولة زي ما هم.", true);
       reload(); onDone();
     } catch {} finally { setBusy(false); }
   };
   return html`<div class="card">
     <h2>فيديوهات اتعملت مش بصوتك</h2>
     ${plan.redo.length > 0 && html`<p>${plan.redo.length} فيديو لسه ما اتنشرش، اتعمل ${plan.mode === "off" ? "من غير صوت" : "بالصوت الآلي"} أو قبل ما صوتك يجهز.
-      نقدر نعيد إنتاجهم بصوتك المولّد: النشر المتجدول ليهم هيتلغى، وكل فيديو يرجعلك للاعتماد بعد ما يخلص.
+      نقدر نعيد إنتاجهم بصوتك المولّد: بيتبدّل ملف الفيديو بس، والاعتماد والجدولة ومواعيد النشر بيفضلوا زي ما هم.
       الفيديوهات اللي حوّلتها صور (ولسه ما جاش يومها) بترجع فيديو.</p>
       <ul class="muted">${plan.redo.slice(0, 8).map((r) => html`<li key=${r.id}>${r.headline}${r.date ? ` · ${r.date}` : ""}${r.back_to_video ? " · (اتحوّل صورة: هيرجع فيديو)" : ""}</li>`)}${plan.redo.length > 8 ? html`<li>و${plan.redo.length - 8} غيرهم</li>` : ""}</ul>`}
     ${plan.published.length > 0 && html`<p class="muted">${plan.published.length} فيديو اتنشر فعلًا على المنصات، ودول مش هيتغيروا (المنصات ما بتسمحش باستبدال فيديو منشور).</p>`}
