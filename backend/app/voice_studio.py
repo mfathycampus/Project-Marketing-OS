@@ -149,6 +149,8 @@ def claude_voice_blocker(session: Session, item: ContentItem) -> str:
     existed), never on the automatic TTS metadata shown elsewhere."""
     if item.media_type != "video" or voice_mode(session, item.project_id) != "muse":
         return ""
+    if ((item.design or {}).get("manual") or {}).get("finished"):
+        return ""  # finished file from the media library / Muse upload: its voice is baked in, nothing to render
     vo = voiceover_of(item)
     if not vo.get("key") or not voiceover_path(item):
         return "الفيديو بانتظار صوت Muse: لا يُعتمد ولا يُجدول ولا يُنشر بصوت آلي"

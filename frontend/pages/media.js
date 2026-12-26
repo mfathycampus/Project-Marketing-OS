@@ -1,6 +1,44 @@
 /* Media library page: each project's screenshots, recordings, logos and music. */
 import { useState, useEffect } from "preact/hooks";
-import { html, API, api, apiResponse, FocusEditor, csrfToken, toastSetter, Busy, ProjectPicker, mediaPath, rememberedProject, useFetch, useMediaProject } from "../lib.js";
+import { html, API, api, apiResponse, FocusEditor, csrfToken, toastSetter, Busy, PLATFORMS, ProjectPicker, mediaPath, rememberedProject, useFetch, useMediaProject } from "../lib.js";
+
+/* Manual post from a finished library file: caption + platforms + planned time,
+   no AI generation and no re-processing; lands pending approval like any post. */
+function ManualPostForm({ pid, media, onDone }) {
+  const [caption, setCaption] = useState("");
+  const [headline, setHeadline] = useState(media.description || "");
+  const [platforms, setPlatforms] = useState(["instagram", "facebook"]);
+  const [plannedDate, setPlannedDate] = useState("");
+  const [plannedTime, setPlannedTime] = useState("19:00");
+  const [busy, setBusy] = useState(false);
+  const toggle = (p) => setPlatforms(platforms.includes(p) ? platforms.filter((x) => x !== p) : [...platforms, p]);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await api(`/projects/${pid}/manual-content`, { method: "POST", body: {
+        media_id: media.id, caption, headline, platforms,
+        planned_date: plannedDate || null, planned_time: plannedDate ? plannedTime : null } });
+      const warns = (r.checks || []).flatMap((c) => [...(c.errors || []), ...(c.warnings || [])]);
+      toastSetter(`أُنشئ المنشور بانتظار الاعتماد${warns.length ? " · تنبيه: " + warns.join("؛ ") : ""}`, true);
+      location.hash = `#/p/${pid}/c/${r.campaign_id}`;
+      onDone();
+    } catch (err) { toastSetter(err.message || String(err)); } finally { setBusy(false); }
+  };
+  return html`<form onSubmit=${submit} style="margin-top:8px">
+    <p class="muted" style="max-height:none">منشور يدوي من هذا الملف كما هو: بلا توليد ذكاء اصطناعي وبلا إعادة معالجة. يُنشأ بانتظار الاعتماد، ثم تعتمده وتجدوله كأي منشور.</p>
+    <input maxlength="300" placeholder="العنوان" value=${headline} onInput=${(e) => setHeadline(e.target.value)} />
+    <textarea rows="4" maxlength="5000" required placeholder="الكابشن" value=${caption} onInput=${(e) => setCaption(e.target.value)}></textarea>
+    <div class="row" style="flex-wrap:wrap;gap:8px">${Object.entries(PLATFORMS).map(([p, label]) => html`
+      <label key=${p}><input type="checkbox" checked=${platforms.includes(p)} onChange=${() => toggle(p)} /> ${label}</label>`)}</div>
+    <div class="row">
+      <div class="field"><label>تاريخ النشر المخطط</label><input type="date" value=${plannedDate} onInput=${(e) => setPlannedDate(e.target.value)} /></div>
+      <div class="field"><label>الوقت</label><input type="time" value=${plannedTime} onInput=${(e) => setPlannedTime(e.target.value)} /></div>
+    </div>
+    <div class="actions"><button class="primary" disabled=${busy || !platforms.length || !caption.trim()}>${busy ? html`<${Busy} text="جارٍ الإنشاء..." />` : "إنشاء منشور للاعتماد"}</button>
+    <button type="button" onClick=${onDone}>إلغاء</button></div>
+  </form>`;
+}
 
 export function MediaLibraryPage({ fromUrl }) {
   const [projects] = useFetch("/projects");
@@ -19,6 +57,7 @@ export function MediaLibraryPage({ fromUrl }) {
   const [upFeature, setUpFeature] = useState("");
   const [featureFilter, setFeatureFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [manualFor, setManualFor] = useState(null);
   const [busy, setBusy] = useState(false);
   const upload = async (e) => {
     e.preventDefault();
@@ -125,6 +164,9 @@ export function MediaLibraryPage({ fromUrl }) {
           </select>
           <button onClick=${() => toggleHold(m)} title=${m.status === "hold" ? "إعادة العنصر للاختيار التلقائي" : "إيقاف العنصر عن الاختيار التلقائي دون حذفه"}>${m.status === "hold" ? "▶️ تفعيل" : "⏸️ وضع على الانتظار"}</button>
           <button class="danger" onClick=${() => del(m)}>حذف</button></div>
+        ${!unassignedView && m.kind !== "audio" && (manualFor === m.id
+          ? html`<${ManualPostForm} pid=${pid} media=${m} onDone=${() => setManualFor(null)} />`
+          : html`<div class="actions"><button onClick=${() => setManualFor(m.id)} title="إنشاء منشور من هذا الملف كما هو، بكابشن ومنصات ووقت، بلا توليد">📝 إنشاء منشور يدوي</button></div>`)}
       </div>`)}</div>`}`;
 }
 
