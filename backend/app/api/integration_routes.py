@@ -22,7 +22,7 @@ from app.config import settings
 from app.content.state_machine import ContentStatus
 from app.db import get_session
 from app.media.library import AUDIO_EXT, VIDEO_EXT, MediaError, get_library
-from app.models import Campaign, ContentItem, DesignJob, Project, Publication, VideoAsset
+from app.models import Campaign, ContentItem, DesignAsset, DesignJob, Project, Publication, VideoAsset
 
 router = APIRouter(prefix="/integration", tags=["integration"])
 
@@ -171,6 +171,9 @@ def create_media_draft(project_id: uuid.UUID, file: UploadFile = File(...),
         design["voiceover"] = {"key": storage_key, "media_id": meta["id"], "source": "muse"}
     else:
         design["video_media"] = [meta["id"]]
+        # finished Muse video, voice baked in: without this stamp the Muse-voice
+        # blocker refused approval/scheduling for want of a separate voice-over file
+        design["manual"] = {"media_id": meta["id"], "finished": True, "voice": "baked-in"}
     campaign = _claude_campaign(session, project_id)
     item = ContentItem(project_id=project_id, campaign_id=campaign.id, platform=platform,
                        headline=headline, caption=caption, cta=cta, planned_date=planned_date,
@@ -187,6 +190,11 @@ def create_media_draft(project_id: uuid.UUID, file: UploadFile = File(...),
                                mime_type=file.content_type or "video/mp4",
                                width=meta.get("width") or 0, height=meta.get("height") or 0,
                                duration_ms=meta.get("duration_ms") or 0))
+        if lib.poster(meta["id"]).is_file():  # cover from the library poster; preflight requires a DesignAsset
+            session.add(DesignAsset(content_item_id=item.id, job_id=job.id, provider="muse-upload",
+                                    template_key="manual-cover",
+                                    storage_key=f"media/{meta['id']}/poster.jpg", mime_type="image/jpeg",
+                                    width=meta.get("width") or 0, height=meta.get("height") or 0))
     session.commit()
     return {"id": str(item.id), "status": item.status, "platform": item.platform,
             "media_id": meta["id"], "kind": kind, "duration_ms": meta.get("duration_ms"),

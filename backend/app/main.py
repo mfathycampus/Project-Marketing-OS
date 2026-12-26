@@ -15,6 +15,7 @@ from app.api.publishing_routes import router as publishing_router
 from app.api.routes import router
 from app.api.studio_routes import router as studio_router
 from app.api.media_routes import router as media_router
+from app.api.manual_content_routes import router as manual_content_router
 from app.api.insights_routes import router as insights_router
 from app.api.autopilot_routes import router as autopilot_router
 from app.api.auth_routes import router as auth_router
@@ -99,6 +100,7 @@ app.include_router(linkedin_router, prefix="/api/v1", dependencies=PROJECT_GUARD
 app.include_router(connect_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(studio_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(media_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
+app.include_router(manual_content_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(insights_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(autopilot_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(auth_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
