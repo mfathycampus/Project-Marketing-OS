@@ -89,17 +89,22 @@ def line_key(text: str) -> str:
 
 
 def lines_for(item: ContentItem) -> list[str]:
-    """The scene lines the video will show (and the owner reads), in order, without the emphasis marks."""
-    from app.designs.registry import build_values
+    """The scene lines the video will show (and the owner reads), in order, without the emphasis marks.
+
+    Read straight from the post's fields, never through the design template's validation: an old or
+    manual video post may lack a field the template requires (e.g. no cta), and that must not break
+    the voice lines or the revoice plan. The template is still validated where it belongs — when the
+    design itself is drawn — and refused there with a clear message."""
     from app.video.renderer import scenes_for
 
     d = item.design or {}
-    from app.designs.registry import legacy_template
-
-    key, _ = legacy_template(d.get("template_key"), item.headline, item.cta, d.get("fields") or {})
-    values = build_values(key, item.headline, item.cta, d.get("fields") or {})
-    return [s.replace("*", "").strip() for s in scenes_for(values.get("headline", ""), values.get("description", ""),
-                                                          values.get("price", ""), item.cta, d.get("video_scenes"))]
+    fields = {str(k).lower(): str(v) for k, v in (d.get("fields") or {}).items() if v is not None}
+    headline = (fields.get("headline") or item.headline or "").strip()[:60]
+    description = (fields.get("description") or "").strip()[:140]
+    price = (fields.get("price") or "").strip()[:30]
+    cta = (fields.get("cta") or item.cta or "").strip()
+    return [s.replace("*", "").strip() for s in scenes_for(headline, description, price, cta,
+                                                          d.get("video_scenes"))]
 
 
 def takes_of(item: ContentItem) -> dict:

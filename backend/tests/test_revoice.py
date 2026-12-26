@@ -178,3 +178,20 @@ def test_the_training_page_counts_what_i_recorded_since_the_model(client, fake_l
         client.post(f"/api/v1/projects/{pid}/voice/training/{i}", files={"file": ("a.webm", recording(30), "audio/webm")})
     t = client.get(f"/api/v1/projects/{pid}/voice/training").json()
     assert t["has_model"] and 0.9 <= t["new_minutes"] <= 1.1  # the two new recordings, not the one before
+
+
+def test_revoice_plan_survives_a_video_post_without_cta(client, fake_llm, session, monkeypatch):
+    """Regression 2026-12-26: an old/manual video post with no cta made GET /voice/revoice explode
+    with DesignSpecError: missing required field cta, because the voice lines were read through the
+    design template's validation. The lines come from the post's fields directly now."""
+    seen = []
+    pid, iid = _approved_auto_video(client, fake_llm, session, monkeypatch, seen)
+    item = session.get(ContentItem, uuid.UUID(iid))
+    fields = {k: v for k, v in ((item.design or {}).get("fields") or {}).items() if k.lower() != "cta"}
+    item.cta = ""
+    item.design = {**(item.design or {}), "fields": fields}
+    session.commit()
+    assert vs.lines_for(item)  # scene lines still readable without a cta
+    r = client.get(f"/api/v1/projects/{pid}/voice/revoice")
+    assert r.status_code == 200
+    assert [x["id"] for x in r.json()["redo"]] == [iid]
