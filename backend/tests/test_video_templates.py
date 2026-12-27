@@ -145,7 +145,7 @@ def test_mandatory_pinned_comment_is_unchanged():
     from app.api.integration_routes import PINNED_COMMENT
 
     assert PINNED_COMMENT == ("حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق "
-                              "وأبعت لك كود الخطة المجانية: 30 دقيقة كل شهر.")
+                              "وأبعت لك كود النسخة التجريبية المجانية: 30 دقيقة معالجة بالذكاء الاصطناعي كل شهر.")
 
 
 def test_claude_creator_presentation_grammar():

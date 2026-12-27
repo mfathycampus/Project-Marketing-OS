@@ -30,7 +30,7 @@ router = APIRouter(prefix="/integration", tags=["integration"])
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_VIDEO_BYTES = 100 * 1024 * 1024
 PINNED_COMMENT = ("حمّل معين من هنا: https://getmaeen.com/ واكتب «تجربة» في تعليق "
-                  "وأبعت لك كود الخطة المجانية: 30 دقيقة كل شهر.")
+                  "وأبعت لك كود النسخة التجريبية المجانية: 30 دقيقة معالجة بالذكاء الاصطناعي كل شهر.")
 
 
 def require_api_key(x_api_key: str = Header(default="")) -> None:

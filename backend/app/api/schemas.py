@@ -164,6 +164,7 @@ class CampaignSummary(ORM):
 class ContentPatch(BaseModel):
     headline: str | None = Field(default=None, max_length=60)
     caption: str | None = Field(default=None, max_length=5000)  # the longest platform limit (Facebook)
+    pinned_comment: str | None = Field(default=None, max_length=1000)  # mandatory first comment (design.pinned_comment)
     cta: str | None = Field(default=None, max_length=100)
     planned_date: date | None = None
     media_type: Literal["image", "video"] | None = None
