@@ -352,9 +352,18 @@ def reject_item(item_id: uuid.UUID, body: s.RejectIn, session: Session = Depends
 @router.patch("/content-items/{item_id}", response_model=s.ContentItemApi)
 def patch_item(item_id: uuid.UUID, body: s.ContentPatch, session: Session = Depends(get_session, scope="function")):
     item = _item(session, item_id)
-    if item.status in (ContentStatus.APPROVED.value, ContentStatus.ARCHIVED.value):
-        raise HTTPException(409, "approved or archived content cannot be edited")
     changes = body.model_dump(exclude_unset=True)
+    # Origin caption / mandatory first comment may be corrected after approval and
+    # scheduling (e.g. beta wording) without cancelling, unapproving or re-rendering.
+    # Anything else on approved content stays locked; publishing/published is locked.
+    copy_only = bool(changes) and set(changes) <= {"caption", "pinned_comment"}
+    if item.status == ContentStatus.ARCHIVED.value or (
+            item.status == ContentStatus.APPROVED.value and not copy_only):
+        raise HTTPException(409, "approved or archived content cannot be edited")
+    if copy_only and session.scalar(select(Publication.id).where(
+            Publication.content_item_id == item.id,
+            Publication.status.in_(("publishing", "published")))) is not None:
+        raise HTTPException(409, "publishing or published content cannot be edited")
     apply_edit(item, changes)
     if {"headline", "caption", "cta"} & set(changes):  # re-check the copy at once; layout is re-measured on re-render
         from app.content.quality import check_item
@@ -375,6 +384,9 @@ def apply_edit(item: ContentItem, changes: dict) -> None:
         vt = (changes.pop("video_template") or "").strip()
         design = {k: v for k, v in (item.design or {}).items() if k != "video_template"}
         item.design = {**design, "video_template": vt} if vt else design
+    pinned = changes.pop("pinned_comment", None)
+    if pinned is not None:
+        item.design = {**(item.design or {}), "pinned_comment": pinned.strip()[:1000]}
     texts = changes.pop("fields", None)
     if texts:
         allowed = ("eyebrow", "description", "price", "label", "footer", "before", "after", "step_1", "step_2", "step_3")
