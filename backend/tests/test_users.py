@@ -178,7 +178,7 @@ def test_security_headers_and_public_paths():
     assert r.status_code == 200 and r.headers["X-Frame-Options"] == "DENY" and "frame-ancestors" in r.headers["Content-Security-Policy"]
     assert "cdn.jsdelivr.net" not in r.headers["Content-Security-Policy"]  # CDN allowed only on docs pages
     assert "cdn.jsdelivr.net" in c.get("/docs").headers["Content-Security-Policy"]
-    docs = c.get("/docs")
+    docs = login("boss").get("/docs")
     assert docs.status_code == 200
     assert "requestInterceptor" in docs.text and "/api/v1/auth/me" in docs.text
     assert "X-CSRF-Token" in docs.text  # Swagger writes (e.g. bulk-delete) carry the session CSRF
