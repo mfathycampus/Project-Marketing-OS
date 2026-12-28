@@ -176,7 +176,7 @@ function initSwagger() {
     layout: "BaseLayout",
     requestInterceptor: (req) => {
       const method = (req.method || "GET").toUpperCase();
-      if (csrfToken && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+      if (csrfToken && new URL(req.url, location.origin).origin === location.origin && !["GET", "HEAD", "OPTIONS"].includes(method)) {
         req.headers["X-CSRF-Token"] = csrfToken;
       }
       return req;
