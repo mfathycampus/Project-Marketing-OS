@@ -176,6 +176,8 @@ def test_security_headers_and_public_paths():
     c = TestClient(app)
     r = c.get("/health")
     assert r.status_code == 200 and r.headers["X-Frame-Options"] == "DENY" and "frame-ancestors" in r.headers["Content-Security-Policy"]
+    assert "cdn.jsdelivr.net" not in r.headers["Content-Security-Policy"]  # CDN allowed only on docs pages
+    assert "cdn.jsdelivr.net" in c.get("/docs").headers["Content-Security-Policy"]
     assert c.get("/health/ready").status_code in (200, 503)  # for an outside uptime monitor
     uid = "12345678-1234-1234-1234-123456789012"
     from app.security.links import sign_query

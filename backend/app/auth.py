@@ -42,6 +42,13 @@ SECURITY_HEADERS = {
                                 "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
                                 "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
 }
+# FastAPI's Swagger/ReDoc pages load their assets from jsDelivr; allow that CDN on those two
+# documentation paths only, never on the app itself.
+DOCS_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/ https://cdn.jsdelivr.net/npm/redoc@2/; "
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/ https://fonts.googleapis.com; "
+            "img-src 'self' data: blob: https://fastapi.tiangolo.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; worker-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 
 
 def is_public(method: str, path: str, query=None) -> bool:
@@ -147,6 +154,8 @@ async def auth_middleware(request, call_next):
                     await run_in_threadpool(_audit, request, response.status_code, p)
     for k, v in SECURITY_HEADERS.items():
         response.headers.setdefault(k, v)
+    if path in ("/docs", "/redoc"):
+        response.headers["Content-Security-Policy"] = DOCS_CSP
     if request.headers.get("x-forwarded-proto") == "https":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response

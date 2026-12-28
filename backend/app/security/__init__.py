@@ -214,6 +214,7 @@ RULES: list[tuple[str, re.Pattern, str]] = [  # (methods, path below /api/v1, le
     ("DELETE", re.compile(rf"^/projects/{_A}$"), "admin"),
     ("POST", re.compile(rf"^/projects/{_A}/(archive|restore)$"), "admin"),
     ("GET", re.compile(rf"^/projects/{_A}/delete-summary$"), "admin"),
+    ("POST", re.compile(r"^/media/bulk-delete$"), "admin"),
     ("POST", re.compile(rf"^/content-items/{_A}/(approve|reject|schedule)$"), "approve"),
     ("POST", re.compile(rf"^/projects/{_A}/campaigns/{_A}/(approve-all|schedule-all)$"), "approve"),
     ("POST", re.compile(rf"^/publications/{_A}/.+$"), "approve"),

@@ -13,6 +13,14 @@ from app.models import Project
 router = APIRouter(prefix="/media")
 
 
+class BulkDelete(BaseModel):
+    project_id: uuid.UUID
+    expected_media_count: int = Field(ge=0)
+    confirm: Literal["DELETE_PROJECT_MEDIA"]
+    archive_content_name_contains: str | None = Field(default=None, min_length=2, max_length=80)
+    expected_calendar_count: int | None = Field(default=None, ge=0)
+
+
 class MediaPatch(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     feature: str | None = Field(default=None, max_length=80)  # "" clears the feature; omitted = keep
@@ -64,6 +72,101 @@ def upload(file: UploadFile = File(...), description: str = Form(""), project_id
         return lib.add_stream(file.filename or "", file.file, description, project_id=pid, feature=feature, status=status)
     except MediaError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/bulk-delete")
+def bulk_delete(body: BulkDelete, lib: MediaLibrary = Depends(get_library),
+                session: Session = Depends(get_session, scope="function")):
+    """Admin-only: delete every media item of ONE project, only when the caller confirms the exact
+    counts it just read (a stale count deletes nothing). Optionally archive that project's calendar
+    items whose headline contains a marker (e.g. "-v6"), cancelling their live publications first.
+    Any reference from another project, or from a non-archived item outside the archive set, aborts."""
+    import json
+
+    from sqlalchemy import select
+
+    from app.content import service as content_service
+    from app.content.state_machine import ContentStatus
+    from app.models import BrandProfile, ContentItem, DesignAsset, Publication, VideoAsset
+
+    if bool(body.archive_content_name_contains) != (body.expected_calendar_count is not None):
+        raise HTTPException(422, "ماركر التقويم وعدد عناصره المتوقع يُرسلان معًا")
+    pid = _project_id(session, body.project_id)
+    media = lib.list(project_id=pid)
+    if len(media) != body.expected_media_count:
+        raise HTTPException(409, f"عدد الوسائط تغيّر: المتوقع {body.expected_media_count} والحالي {len(media)}؛ لم يُحذف شيء")
+    calendar: list[ContentItem] = []
+    if body.archive_content_name_contains:
+        marker = body.archive_content_name_contains.casefold()
+        calendar = [it for it in session.scalars(select(ContentItem).where(
+            ContentItem.project_id == body.project_id,
+            ContentItem.status != ContentStatus.ARCHIVED.value))
+            if marker in (it.headline or "").casefold()]
+        if len(calendar) != body.expected_calendar_count:
+            raise HTTPException(409, f"عدد عناصر التقويم تغيّر: المتوقع {body.expected_calendar_count} "
+                                     f"والحالي {len(calendar)}؛ لم يُحذف شيء")
+    calendar_ids = {it.id for it in calendar}
+    ids = {m["id"] for m in media}
+    # every place a media id can hide: design JSON (image/video/voiceover/manual), asset storage
+    # keys, brand logo/feature topics. Outside this project, or inside a live item we are not
+    # archiving, any hit aborts before anything changes.
+    for item in session.scalars(select(ContentItem)):
+        if item.status == ContentStatus.ARCHIVED.value or item.id in calendar_ids:
+            continue
+        blob = json.dumps(item.design or {}, ensure_ascii=False)
+        if any(mid in blob for mid in ids):
+            raise HTTPException(409, "وسائط مستخدمة في منشور حي خارج مجموعة الأرشفة؛ لم يُحذف شيء")
+    for model in (DesignAsset, VideoAsset):
+        for asset, item in session.execute(select(model, ContentItem).join(
+                ContentItem, ContentItem.id == model.content_item_id)):
+            if any(asset.storage_key.startswith(f"media/{mid}/") for mid in ids) and \
+                    item.status != ContentStatus.ARCHIVED.value and item.id not in calendar_ids:
+                raise HTTPException(409, "وسائط مستخدمة في أصل منشور حي خارج مجموعة الأرشفة؛ لم يُحذف شيء")
+    brands = list(session.scalars(select(BrandProfile)))
+    for brand in brands:
+        blob = json.dumps(brand.feature_topics or [], ensure_ascii=False)
+        if str(brand.project_id) != pid and (brand.logo_media_id in ids or brand.logo_light_media_id in ids
+                                             or any(mid in blob for mid in ids)):
+            raise HTTPException(409, "وسائط مستخدمة في مشروع آخر؛ لم يُحذف شيء")
+    if calendar and session.scalar(select(Publication.id).where(
+            Publication.content_item_id.in_(calendar_ids), Publication.status == "publishing")):
+        raise HTTPException(409, "نشر جارٍ الآن لعنصر من مجموعة الأرشفة؛ لم يُحذف شيء")
+    cancelled = 0
+    for pub in session.scalars(select(Publication).where(
+            Publication.content_item_id.in_(calendar_ids) if calendar_ids else Publication.id.is_(None),
+            Publication.project_id == body.project_id,
+            Publication.status.in_(("scheduled", "awaiting_manual", "failed", "needs_check")))):
+        pub.status = "cancelled"
+        cancelled += 1
+    # deterministic archive paths, never through APPROVED (no false approval in history)
+    S = ContentStatus
+    paths = {S.DRAFT: [S.ARCHIVED], S.AI_GENERATED: [S.DRAFT, S.ARCHIVED],
+             S.DESIGN_PENDING: [S.AI_GENERATED, S.DRAFT, S.ARCHIVED],
+             S.DESIGN_READY: [S.ARCHIVED], S.PENDING_APPROVAL: [S.DRAFT, S.ARCHIVED],
+             S.APPROVED: [S.ARCHIVED], S.REJECTED: [S.ARCHIVED]}
+    for item in calendar:
+        for step in paths[S(item.status)]:
+            content_service.move(session, item, step, note="bulk-delete cleanup")
+    for model in (DesignAsset, VideoAsset):  # archived items lose assets pointing at deleted media
+        for asset in session.scalars(select(model).where(model.content_item_id.in_(calendar_ids))):
+            if any(asset.storage_key.startswith(f"media/{mid}/") for mid in ids):
+                session.delete(asset)
+    for brand in brands:
+        if str(brand.project_id) == pid and brand.feature_topics:
+            topics = []
+            for topic in brand.feature_topics:
+                topic = dict(topic or {})
+                if isinstance(topic.get("media_ids"), list):
+                    topic["media_ids"] = [x for x in topic["media_ids"] if x not in ids]
+                topics.append(topic)
+            brand.feature_topics = topics
+    for m in media:
+        clear_references(session, m["id"])
+    session.commit()
+    for m in media:
+        lib.delete(m["id"])
+    return {"deleted_media": len(media), "archived_calendar": len(calendar),
+            "cancelled_publications": cancelled}
 
 
 @router.patch("/{mid}")
