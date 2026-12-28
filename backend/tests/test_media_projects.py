@@ -154,3 +154,28 @@ def test_studio_script_uses_the_chosen_projects_media(client, fake_llm, isolated
     assert r.status_code == 200 and r.json()["media"][0] == mine["id"]
     sent = fake_llm.calls[0].user_message
     assert "شاشة أ" in sent and "شاشة ب السرية" not in sent
+
+
+def test_bulk_delete_only_confirmed_project_and_archives_marked_calendar(client, session, isolated_media_library):
+    a, b = two_projects(client)
+    for name in ("01-sajjalni-v6.png", "old.png"):
+        isolated_media_library.add(name, png(), name, project_id=a)
+    keep = isolated_media_library.add("keep.png", png("black"), "keep", project_id=b)
+    from app.models import Campaign, ContentItem
+    camp = Campaign(project_id=uuid.UUID(a), name="manual", objective="x")
+    session.add(camp); session.flush()
+    item = ContentItem(project_id=uuid.UUID(a), campaign_id=camp.id, platform="instagram",
+                       headline="01-sajjalni-v6", status="pending_approval")
+    other = ContentItem(project_id=uuid.UUID(b), campaign_id=camp.id, platform="instagram",
+                        headline="01-sajjalni-v6", status="approved")
+    session.add_all([item, other]); session.commit()
+    body = {"project_id": a, "expected_media_count": 2, "confirm": "DELETE_PROJECT_MEDIA",
+            "archive_content_name_contains": "-v6", "expected_calendar_count": 1}
+    assert client.post("/api/v1/media/bulk-delete", json={**body, "expected_media_count": 3}).status_code == 409
+    assert len(client.get(f"/api/v1/media?project_id={a}").json()) == 2
+    r = client.post("/api/v1/media/bulk-delete", json=body)
+    assert r.status_code == 200 and r.json() == {"deleted_media": 2, "archived_calendar": 1, "cancelled_publications": 0}
+    assert client.get(f"/api/v1/media?project_id={a}").json() == []
+    assert [m["id"] for m in client.get(f"/api/v1/media?project_id={b}").json()] == [keep["id"]]
+    session.refresh(item); session.refresh(other)
+    assert item.status == "archived" and other.status == "approved"
