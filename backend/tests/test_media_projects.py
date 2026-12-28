@@ -179,3 +179,22 @@ def test_bulk_delete_only_confirmed_project_and_archives_marked_calendar(client,
     assert [m["id"] for m in client.get(f"/api/v1/media?project_id={b}").json()] == [keep["id"]]
     session.refresh(item); session.refresh(other)
     assert item.status == "archived" and other.status == "approved"
+
+
+def test_bulk_delete_force_archives_all_project_content(client, session, isolated_media_library):
+    a, b = two_projects(client)
+    isolated_media_library.add("old.png", png(), "old", project_id=a)
+    keep = isolated_media_library.add("keep.png", png("black"), "keep", project_id=b)
+    from app.models import Campaign, ContentItem
+    camp = Campaign(project_id=uuid.UUID(a), name="manual", objective="x")
+    session.add(camp); session.flush()
+    items = [ContentItem(project_id=uuid.UUID(a), campaign_id=camp.id, platform="instagram",
+                         headline=h, status="approved") for h in ("2026-12-09 carousel", "other")]
+    session.add_all(items); session.commit()
+    body = {"project_id": a, "expected_media_count": 1, "confirm": "DELETE_PROJECT_MEDIA",
+            "force_archive_all": True, "expected_calendar_count": 2}
+    assert client.post("/api/v1/media/bulk-delete", json={**body, "expected_calendar_count": 1}).status_code == 409
+    r = client.post("/api/v1/media/bulk-delete", json=body)
+    assert r.status_code == 200 and r.json()["archived_calendar"] == 2
+    assert client.get(f"/api/v1/media?project_id={a}").json() == []
+    assert [m["id"] for m in client.get(f"/api/v1/media?project_id={b}").json()] == [keep["id"]]
