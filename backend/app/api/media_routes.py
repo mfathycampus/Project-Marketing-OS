@@ -19,6 +19,7 @@ class BulkDelete(BaseModel):
     confirm: Literal["DELETE_PROJECT_MEDIA"]
     archive_content_name_contains: str | None = Field(default=None, min_length=2, max_length=80)
     expected_calendar_count: int | None = Field(default=None, ge=0)
+    force_archive_all: bool = False
 
 
 class MediaPatch(BaseModel):
@@ -89,19 +90,22 @@ def bulk_delete(body: BulkDelete, lib: MediaLibrary = Depends(get_library),
     from app.content.state_machine import ContentStatus
     from app.models import BrandProfile, ContentItem, DesignAsset, Publication, VideoAsset
 
-    if bool(body.archive_content_name_contains) != (body.expected_calendar_count is not None):
+    if body.force_archive_all:
+        if body.archive_content_name_contains or body.expected_calendar_count is None:
+            raise HTTPException(422, "force_archive_all يحتاج عدد التقويم المتوقع وبلا ماركر")
+    elif bool(body.archive_content_name_contains) != (body.expected_calendar_count is not None):
         raise HTTPException(422, "ماركر التقويم وعدد عناصره المتوقع يُرسلان معًا")
     pid = _project_id(session, body.project_id)
     media = lib.list(project_id=pid)
     if len(media) != body.expected_media_count:
         raise HTTPException(409, f"عدد الوسائط تغيّر: المتوقع {body.expected_media_count} والحالي {len(media)}؛ لم يُحذف شيء")
     calendar: list[ContentItem] = []
-    if body.archive_content_name_contains:
-        marker = body.archive_content_name_contains.casefold()
+    if body.force_archive_all or body.archive_content_name_contains:
+        marker = (body.archive_content_name_contains or "").casefold()
         calendar = [it for it in session.scalars(select(ContentItem).where(
             ContentItem.project_id == body.project_id,
             ContentItem.status != ContentStatus.ARCHIVED.value))
-            if marker in (it.headline or "").casefold()]
+            if body.force_archive_all or marker in (it.headline or "").casefold()]
         if len(calendar) != body.expected_calendar_count:
             raise HTTPException(409, f"عدد عناصر التقويم تغيّر: المتوقع {body.expected_calendar_count} "
                                      f"والحالي {len(calendar)}؛ لم يُحذف شيء")
