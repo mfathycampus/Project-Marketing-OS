@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.design_routes import router as design_router
@@ -82,7 +82,7 @@ async def lifespan(_: object):
         w.stop()
 
 
-app = FastAPI(title="Project Marketing OS", lifespan=lifespan)
+app = FastAPI(title="Project Marketing OS", lifespan=lifespan, docs_url=None)
 app.middleware("http")(auth_middleware)
 from app.observability import request_id_middleware  # noqa: E402 - added last = outermost: every request gets an id
 
@@ -151,6 +151,44 @@ def _running_version() -> str:
 
 _VERSION = _running_version()
 
+
+@app.get("/docs", include_in_schema=False)
+def swagger_docs():
+    """Swagger UI that sends the session CSRF token on writes.
+
+    The token is fetched once from /api/v1/auth/me (same-origin cookie session)
+    before Swagger initializes; requestInterceptor then adds X-CSRF-Token to
+    every non-GET request, so admin actions like media bulk-delete work from
+    /docs without a manual console step. No token is embedded in the page.
+    """
+    return HTMLResponse("""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Project Marketing OS - Swagger UI</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css"></head>
+<body><div id="swagger-ui"></div>
+<script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>
+let csrfToken = "";
+function initSwagger() {
+  window.ui = SwaggerUIBundle({
+    url: "/openapi.json",
+    dom_id: "#swagger-ui",
+    presets: [SwaggerUIBundle.presets.apis],
+    layout: "BaseLayout",
+    requestInterceptor: (req) => {
+      const method = (req.method || "GET").toUpperCase();
+      if (csrfToken && new URL(req.url, location.origin).origin === location.origin && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+        req.headers["X-CSRF-Token"] = csrfToken;
+      }
+      return req;
+    }
+  });
+}
+fetch("/api/v1/auth/me", {credentials: "same-origin"})
+  .then((r) => r.json())
+  .then((d) => { csrfToken = d.csrf || ""; })
+  .catch(() => {})
+  .finally(initSwagger);
+</script></body></html>""")
 
 @app.get("/health")
 def health():
