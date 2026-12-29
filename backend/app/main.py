@@ -24,6 +24,7 @@ from app.api.dashboard_routes import router as dashboard_router
 from app.api.claim_routes import router as claim_router
 from app.api.comments_routes import router as comments_router
 from app.api.integration_routes import router as integration_router
+from app.api.balance_alert_routes import router as balance_alert_router
 from app import heartbeat
 from app.config import settings
 from app.auth import auth_middleware
@@ -109,6 +110,7 @@ app.include_router(dashboard_router, prefix="/api/v1", dependencies=PROJECT_GUAR
 app.include_router(comments_router, prefix="/api/v1", dependencies=PROJECT_GUARD)
 app.include_router(integration_router, prefix="/api/v1")  # own API-key auth, no session/project guard
 app.include_router(claim_router)  # public one-time code claim links (token is the secret)
+app.include_router(balance_alert_router, prefix="/api/v1")  # own secret-header auth
 from app.api.system_routes import router as system_router  # noqa: E402
 
 app.include_router(system_router, prefix="/api/v1", dependencies=PROJECT_GUARD)

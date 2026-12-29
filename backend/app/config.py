@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     alert_poll_interval_s: float = 300.0
     alert_webhook_url: str = ""
     integration_api_key_hash: str = ""  # SHA-256 hex of Muse API key; empty disables /integration
+    # Balance-alert webhook (license server -> here -> Zoho SMTP email).
+    # Only the SHA-256 hex of the shared secret is configured, never the raw
+    # secret; empty disables the endpoint. Recipient is fixed server-side.
+    balance_alert_secret_hash: str = ""
+    balance_alert_recipient: str = "hello@getmaeen.com"
+    smtp_host: str = "smtp.zoho.com"
+    smtp_port: int = 465
+    smtp_username: str = ""  # official Zoho mailbox that sends the alert
+    smtp_password: str = ""  # Zoho app password; server env only, never in code
+    smtp_from: str = ""  # default: smtp_username
     telegram_bot_token: str = ""  # optional: notices (approval needed, gaps, failures) to Telegram via @BotFather bot
     telegram_chat_id: str = ""  # your chat id (send /start to the bot, then see docs/autopilot-ar.md)
     ai_monthly_budget_usd: float = 30.0  # per project, unless the project sets its own (0 = no cap)

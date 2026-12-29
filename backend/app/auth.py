@@ -28,6 +28,7 @@ _PUBLIC = (
     re.compile(r"^/api/v1/auth/(login|me)$"),
     re.compile(r"^/api/v1/integration/.*$"),  # API-key checked in integration_routes
     re.compile(r"^/claim/[A-Za-z0-9_-]+$"),  # one-time code claim link; the token itself is the secret
+    re.compile(r"^/api/v1/webhooks/balance-alert$"),  # x-alert-secret checked in balance_alert_routes
     re.compile(r"^/ui(/.*)?$"),
     re.compile(r"^/$"),
 )
