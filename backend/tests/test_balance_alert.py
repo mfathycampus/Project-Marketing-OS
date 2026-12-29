@@ -76,3 +76,19 @@ def test_webhook_path_is_public_but_secret_checked():
     from app.auth import is_public
     assert is_public("POST", URL)
     assert not is_public("POST", "/api/v1/webhooks/other")
+
+
+def test_cap_and_anomaly_kinds_send(client, configured):
+    for kind in ("cap", "cap80", "anomaly"):
+        r = client.post(URL, json={"kind": kind, "text": "تنبيه"},
+                        headers={"x-alert-secret": SECRET})
+        assert r.status_code == 200 and r.json()["deduped"] is False
+    assert len(configured) == 3
+
+
+def test_test_alert_always_sends(client, configured):
+    for _ in range(2):
+        r = client.post(URL, json={"kind": "test"},
+                        headers={"x-alert-secret": SECRET})
+        assert r.json()["deduped"] is False
+    assert len(configured) == 2

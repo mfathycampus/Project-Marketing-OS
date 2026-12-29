@@ -5,9 +5,9 @@ header (``x-alert-secret``; only its SHA-256 hex digest is configured as
 BALANCE_ALERT_SECRET_HASH, never the raw secret). The recipient is fixed by
 server settings (BALANCE_ALERT_RECIPIENT, default hello@getmaeen.com); any
 recipient in the request body is ignored, so this endpoint cannot be used
-to mail arbitrary addresses. Warn/critical alerts are deduped to once per
-Riyadh day per kind (the license server also dedupes daily); test alerts
-to once per hour. If SMTP is not configured the endpoint fails explicitly
+to mail arbitrary addresses. Warn/critical/cap/anomaly alerts are deduped to once per
+Riyadh day per kind; test alerts always send so a live check never
+reports success without an email leaving. If SMTP is not configured the endpoint fails explicitly
 with 503 instead of pretending the alert was sent.
 """
 import hashlib
@@ -25,10 +25,13 @@ from app.config import settings
 
 router = APIRouter()
 
-_KINDS = {"balance_warn", "balance_critical", "test"}
+_KINDS = {"balance_warn", "balance_critical", "cap", "cap80", "anomaly", "test"}
 _SUBJECTS = {
     "balance_warn": "معين: تنبيه رصيد المعالجة — بلغ حد 10 دولارات",
     "balance_critical": "معين: تنبيه حرج — رصيد المعالجة بلغ حد 5 دولارات",
+    "cap": "معين: تنبيه حرج — بلوغ سقف الإنفاق الشهري",
+    "cap80": "معين: تنبيه — إنفاق المعالجة بلغ 80٪ من السقف الشهري",
+    "anomaly": "معين: تنبيه — استهلاك معالجة غير طبيعي",
     "test": "معين: تنبيه رصيد تجريبي — اختبار الوصول",
 }
 _last_sent: dict[str, str] = {}  # kind -> dedupe window key (in-memory; single process)
@@ -86,7 +89,7 @@ def balance_alert(body: BalanceAlertIn,
     if body.kind not in _KINDS:
         raise HTTPException(400, "unknown alert kind")
     key = _window_key(body.kind)
-    if _last_sent.get(body.kind) == key:
+    if body.kind != "test" and _last_sent.get(body.kind) == key:
         return {"ok": True, "kind": body.kind, "deduped": True,
                 "recipient": settings.balance_alert_recipient}
     lines = [body.text or _SUBJECTS[body.kind]]
