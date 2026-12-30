@@ -26,6 +26,11 @@ def main() -> int:
 
     logging.basicConfig(level=logging.INFO, format=observability.LOG_FORMAT, stream=sys.stdout)
     observability.install()
+    from app.migrate import auto_migrate_if_sqlite
+
+    # Data migrations (e.g. enabling a project autopilot) must apply even when
+    # auto-deploy restarts only the worker service, not the web service.
+    auto_migrate_if_sqlite()
     log = logging.getLogger("worker")
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
